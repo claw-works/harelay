@@ -1,5 +1,5 @@
-import { realpathSync, statSync } from "node:fs";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /**
  * realpathSync that refuses FIFOs, sockets and devices (throws): Bun's realpath opens the path, which blocks
@@ -40,4 +40,25 @@ export function botHomeId(home: string, p: string): string | undefined {
 export function clashesWithHome(root: string, p: string, allowInside?: (p: string) => boolean): boolean {
   if (isAncestorOrSelf(p, root)) return true;
   return isWithin(root, p) && !allowInside?.(p);
+}
+
+/** Realpath of p's nearest existing ancestor with the rest re-appended, so a symlink on the way can't point outside. */
+function realish(p: string): string {
+  let base = p, rest = "";
+  while (!existsSync(base) && dirname(base) !== base) { rest = rest ? join(basename(base), rest) : basename(base); base = dirname(base); }
+  try { return join(realpathSync(base), rest); } catch { return p; }
+}
+
+/**
+ * For approval kinds: true when there is at least one path and every one (relative ones against dir) is inside dir
+ * and outside any .git directory (writing hooks there is as good as running a command).
+ */
+export function editsInside(dir: string, paths: unknown[]): boolean {
+  if (!paths.length) return false;
+  const root = realish(dir);
+  return paths.every((p) => {
+    if (typeof p !== "string" || !p) return false;
+    const real = realish(resolve(dir, p));
+    return isAncestorOrSelf(root, real) && !hasGitSegment(relative(root, real));
+  });
 }

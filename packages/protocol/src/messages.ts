@@ -16,6 +16,12 @@ export type RelayToClient =
 
 // ---- end-to-end application messages (inside box) ----
 export type Decision = "allow" | "deny";
+/** How much a session auto-approves, strictest first. Missing means "normal". */
+export type ApprovalLevel = "normal" | "read" | "trust" | "yolo";
+export const APPROVAL_LEVELS: readonly ApprovalLevel[] = ["normal", "read", "trust", "yolo"];
+/** What an approval request would do; "edit" is only used for files inside the session's directory. */
+export type ApprovalKind = "read" | "edit" | "exec" | "other";
+export interface ModelInfo { id: string; name: string }
 export type SessionState = "idle" | "running" | "waiting_approval" | "dead" | "dormant";
 
 export type HarnessEvent =
@@ -24,15 +30,16 @@ export type HarnessEvent =
   | { k: "text"; text: string }
   | { k: "tool_call"; callId: string; tool: string; input: unknown }
   | { k: "tool_result"; callId: string; ok: boolean; output: string }
-  | { k: "approval_request"; approvalId: string; tool: string; input: unknown; reason?: string }
+  | { k: "approval_request"; approvalId: string; tool: string; input: unknown; reason?: string; kind: ApprovalKind; key: string } // key: what "allow for this session" remembers
+  | { k: "approval_auto"; approvalId: string; tool: string; input: unknown; why: "read" | "trust" | "session" | "yolo" } // allowed by the agent, never shown as a card
   | { k: "approval_resolved"; approvalId: string; decision: Decision }
   | { k: "turn_end"; status: "completed" | "interrupted" | "failed"; error?: string }
   | { k: "session_state"; state: SessionState }
   | { k: "error"; message: string };
 
 export interface Project { id: string; name: string; path: string; color: string; createdAt: number }
-export interface Bot { id: string; name: string; avatar: string; color: string; harness: string; instructions: string; mainSessionId?: string; createdAt: number }
-export interface SessionRecord { id: string; harness: string; cwd: string; projectId?: string; botId?: string; title: string; titleLocked?: boolean; resumeId?: string; createdAt: number; updatedAt: number; archived?: boolean }
+export interface Bot { id: string; name: string; avatar: string; color: string; harness: string; instructions: string; mainSessionId?: string; createdAt: number; model?: string; approval?: ApprovalLevel }
+export interface SessionRecord { id: string; harness: string; cwd: string; projectId?: string; botId?: string; title: string; titleLocked?: boolean; resumeId?: string; createdAt: number; updatedAt: number; archived?: boolean; model?: string; approval?: ApprovalLevel }
 /** On the wire a session is always identified by `sid`. */
 /** `epoch` names the agent's event ring for the session: fixed for the agent process, new after an agent restart (seqs restart too). */
 export type IndexSession = Omit<SessionRecord, "id"> & { sid: string; state: SessionState; lastSeq: number; epoch: string };
@@ -40,7 +47,7 @@ export interface Index { projects: (Project & { branch?: string })[]; bots: Bot[
 
 export interface SessionInfo { id: string; title: string; cwd: string; updatedAt: number }
 export type LiveSession = IndexSession;
-export interface PendingApproval { approvalId: string; tool: string; input: unknown; reason?: string }
+export interface PendingApproval { approvalId: string; tool: string; input: unknown; reason?: string; kind?: ApprovalKind; key?: string }
 export interface SeqEvent { seq: number; ev: HarnessEvent }
 
 export type WsRoot = { project: string } | { bot: string };
@@ -52,19 +59,20 @@ export type PhoneToAgent =
   | { t: "hello"; reqId: string }
   | { t: "list_projects"; reqId: string }
   | { t: "list_sessions"; reqId: string; harness: string; cwd?: string }
-  | { t: "start_session"; reqId: string; harness: string; cwd?: string; resumeId?: string; projectId?: string; botId?: string }
+  | { t: "start_session"; reqId: string; harness: string; cwd?: string; resumeId?: string; projectId?: string; botId?: string; model?: string; approval?: ApprovalLevel }
   | { t: "list_index"; reqId: string }
   | { t: "project_add"; reqId: string; path: string; name?: string; color?: string; create?: boolean } // create: make the dir if missing
   | { t: "project_update"; reqId: string; id: string; name?: string; color?: string }
   | { t: "project_remove"; reqId: string; id: string }
-  | { t: "bot_add"; reqId: string; name: string; avatar: string; color: string; harness: string; instructions: string }
-  | { t: "bot_update"; reqId: string; id: string; name?: string; avatar?: string; color?: string; harness?: string; instructions?: string }
+  | { t: "bot_add"; reqId: string; name: string; avatar: string; color: string; harness: string; instructions: string; model?: string; approval?: ApprovalLevel }
+  | { t: "bot_update"; reqId: string; id: string; name?: string; avatar?: string; color?: string; harness?: string; instructions?: string; model?: string; approval?: ApprovalLevel } // model "" clears
   | { t: "bot_remove"; reqId: string; id: string }
   | { t: "bot_open"; reqId: string; id: string }
-  | { t: "session_update"; reqId: string; sid: string; title?: string; archived?: boolean }
+  | { t: "session_update"; reqId: string; sid: string; title?: string; archived?: boolean; model?: string; approval?: ApprovalLevel } // model "" = harness default
+  | { t: "list_models"; reqId: string; harness: string }
   | { t: "send"; reqId: string; sid: string; text: string }
   | { t: "interrupt"; reqId: string; sid: string }
-  | { t: "approval_response"; reqId: string; sid: string; approvalId: string; decision: Decision; message?: string }
+  | { t: "approval_response"; reqId: string; sid: string; approvalId: string; decision: Decision; message?: string; scope?: "session" } // scope: allow this request's key for the rest of the session
   | { t: "sync"; reqId: string; sid: string; lastSeq: number }
   | { t: "close_session"; reqId: string; sid: string }
   | { t: "fs_list"; reqId: string; root: WsRoot; path: string }
@@ -85,6 +93,7 @@ export type AgentToPhone =
   | { t: "sessions"; reqId: string; harness: string; items: SessionInfo[] }
   | { t: "session_started"; reqId: string; sid: string; harness: string; cwd: string; resumeId?: string }
   | { t: "ok"; reqId: string }
+  | { t: "models"; reqId: string; harness: string; items: ModelInfo[] }
   | { t: "index"; reqId: string; index: Index }
   | { t: "index_changed" }
   | { t: "event"; sid: string; seq: number; ev: HarnessEvent; epoch?: string }

@@ -2,19 +2,21 @@ import { existsSync, mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import type {
-  AgentToPhone, Decision, HarnessEvent, IndexSession, PendingApproval, SeqEvent, SessionRecord, SessionState,
+  AgentToPhone, ApprovalKind, ApprovalLevel, Decision, HarnessEvent, IndexSession, ModelInfo, PendingApproval, SeqEvent, SessionRecord, SessionState,
 } from "@harelay/protocol";
 import type { HarnessAdapter, HarnessSession } from "./adapters/types";
 import { clampEvent } from "./clamp";
 import { HarelayError, withTimeout } from "./errors";
 import { clashesWithHome, realpathPlain } from "./paths";
-import { Registry } from "./registry";
+import { checkApproval, checkModel, Registry } from "./registry";
 import { RingBuffer } from "./ring-buffer";
 
 export { HarelayError };
 
 const DEFAULT_TITLE = "新会话";
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** Kinds each level lets through without asking (spec §2). */
+const AUTO: Record<ApprovalLevel, ApprovalKind[]> = { normal: [], read: ["read"], trust: ["read", "edit"], yolo: ["read", "edit", "exec", "other"] };
 
 interface Live {
   sid: string;
@@ -23,6 +25,8 @@ interface Live {
   epoch: string;
   ring: RingBuffer<HarnessEvent>;
   pending: Map<string, PendingApproval>;
+  /** Approval keys the user allowed for this session ("本会话都允许"); memory only, gone once the harness closes. */
+  allowKeys: Set<string>;
   state: SessionState;
   idleSince: number;
   replaying?: boolean;
@@ -50,7 +54,7 @@ export interface SessionManagerOptions {
   onStateChange?: () => void;
 }
 
-export interface StartOptions { resumeId?: string; projectId?: string; botId?: string; instructions?: string; sid?: string }
+export interface StartOptions { resumeId?: string; projectId?: string; botId?: string; instructions?: string; sid?: string; model?: string; approval?: ApprovalLevel }
 
 export class SessionManager {
   private sessions = new Map<string, Live>();
@@ -87,7 +91,7 @@ export class SessionManager {
   }
 
   private dormant(sid: string): Live {
-    return { sid, session: null, epoch: crypto.randomUUID().slice(0, 8), ring: new RingBuffer(this.bufferSize), pending: new Map(), state: "dormant", idleSince: Date.now() };
+    return { sid, session: null, epoch: crypto.randomUUID().slice(0, 8), ring: new RingBuffer(this.bufferSize), pending: new Map(), allowKeys: new Set(), state: "dormant", idleSince: Date.now() };
   }
 
   private reap() {
@@ -110,6 +114,14 @@ export class SessionManager {
 
   listSessions(harness: string, cwd?: string) {
     return withTimeout(this.adapter(harness).listSessions(cwd), this.timeouts.listMs, "harness_unavailable", `${harness} did not list sessions in time`);
+  }
+
+  /** The harness's model list, clamped; [] when it can't tell. */
+  async models(harness: string): Promise<ModelInfo[]> {
+    const a = this.adapter(harness);
+    const list = await withTimeout(Promise.resolve(a.models?.() ?? []), this.timeouts.listMs, "harness_unavailable", "").catch(() => []);
+    return (Array.isArray(list) ? list : []).filter((m) => typeof m?.id === "string" && m.id && m.id.length <= 200).slice(0, 200)
+      .map((m) => ({ id: m.id, name: typeof m.name === "string" && m.name ? m.name.slice(0, 200) : m.id }));
   }
 
   adapter(name: string): HarnessAdapter {
@@ -157,6 +169,7 @@ export class SessionManager {
     for (const v of [projectId, botId]) {
       if (v !== undefined && (typeof v !== "string" || v.length > 128)) throw new HarelayError("bad_request", "projectId and botId must be strings up to 128 chars");
     }
+    const model = checkModel(opts.model) || undefined, approval = checkApproval(opts.approval);
     if (resumeId) {
       // Same harness session as one we already have a record of (archived too): that record is the session.
       const known = this.reg.sessions().find((r) => r.harness === harness && r.resumeId === resumeId);
@@ -171,7 +184,10 @@ export class SessionManager {
     }
     const realCwd = this.checkCwd(cwd);
     const now = Date.now();
-    const rec: SessionRecord = { id: crypto.randomUUID(), harness, cwd, projectId, botId, title: DEFAULT_TITLE, resumeId, createdAt: now, updatedAt: now };
+    const rec: SessionRecord = {
+      id: crypto.randomUUID(), harness, cwd, projectId, botId, title: DEFAULT_TITLE, resumeId, createdAt: now, updatedAt: now,
+      ...(model ? { model } : {}), ...(approval ? { approval } : {}),
+    };
     const session = await this.launch(a, rec, realCwd, opts.instructions);
     // Recorded only once the harness is up, so a failed start leaves nothing behind.
     this.reg.upsertSession(rec);
@@ -196,7 +212,7 @@ export class SessionManager {
 
   private launch(a: HarnessAdapter, rec: SessionRecord, cwd: string, instructions = this.resolveInstructions?.(rec)): Promise<HarnessSession> {
     return withTimeout(
-      a.start({ cwd, resumeId: rec.resumeId, instructions }), this.timeouts.startMs, "harness_unavailable", `${a.name} did not start in time`,
+      a.start({ cwd, resumeId: rec.resumeId, instructions, model: rec.model, approval: rec.approval }), this.timeouts.startMs, "harness_unavailable", `${a.name} did not start in time`,
       (late) => void Promise.resolve(late.close()).catch(() => {}), // don't leave an orphan process behind
     );
   }
@@ -256,19 +272,26 @@ export class SessionManager {
     l.flushDeltas?.();
     l.session = null;
     l.pending.clear();
+    l.allowKeys.clear();
     this.setState(l, "dormant");
     await s.close();
   }
 
-  /** Rename (locks the title) and/or archive / unarchive. */
-  async update(sid: string, p: { title?: string; archived?: boolean }): Promise<void> {
+  /** Rename (locks the title), archive / unarchive, and/or change model ("" = harness default) and approval level. */
+  async update(sid: string, p: { title?: string; archived?: boolean; model?: string; approval?: ApprovalLevel }): Promise<void> {
     const { archived } = p;
     const title = typeof p.title === "string" ? p.title.trim() : p.title;
     if (title !== undefined && (typeof title !== "string" || !title || [...title].length > 80)) throw new HarelayError("bad_request", "title must be 1-80 chars");
     if (archived !== undefined && typeof archived !== "boolean") throw new HarelayError("bad_request", "archived must be a boolean");
+    const model = checkModel(p.model), approval = checkApproval(p.approval);
     const rec = this.reg.session(sid);
     if (!rec) throw new HarelayError("no_session", `no session ${sid}`);
     if (title !== undefined) this.reg.patchSession(sid, { title, titleLocked: true });
+    if (model !== undefined || approval !== undefined) {
+      const r = this.reg.patchSession(sid, { ...(model !== undefined ? { model: model || undefined } : {}), ...(approval ? { approval } : {}) });
+      // The level itself is read from the record on every request; the harness hears about it for its native mode.
+      await this.sessions.get(sid)?.session?.configure?.({ model: r.model, approval: r.approval });
+    }
     if (archived === true && !rec.archived) {
       const l = this.sessions.get(sid);
       this.sessions.delete(sid);
@@ -301,12 +324,16 @@ export class SessionManager {
     await l.session!.interrupt();
   }
 
-  approve(sid: string, approvalId: string, decision: Decision, message?: string): void {
+  /** scope "session": also auto-allow this request's key for the rest of the session. */
+  approve(sid: string, approvalId: string, decision: Decision, message?: string, scope?: "session"): void {
     if (decision !== "allow" && decision !== "deny") throw new HarelayError("bad_request", "decision must be allow or deny");
+    if (scope !== undefined && (scope !== "session" || decision !== "allow")) throw new HarelayError("bad_request", 'scope must be "session", and only with allow');
     if (typeof approvalId !== "string") throw new HarelayError("bad_request", "approvalId must be a string");
     if (message !== undefined && typeof message !== "string") throw new HarelayError("bad_request", "message must be a string");
     const l = this.alive(sid);
-    if (!l.pending.has(approvalId)) throw new HarelayError("no_approval", `no pending approval ${approvalId}`);
+    const p = l.pending.get(approvalId);
+    if (!p) throw new HarelayError("no_approval", `no pending approval ${approvalId}`);
+    if (scope && p.key) l.allowKeys.add(p.key);
     l.session!.respondApproval(approvalId, decision, message?.slice(0, 4096));
     l.pending.delete(approvalId);
     this.emit(l, { k: "approval_resolved", approvalId, decision });
@@ -383,6 +410,14 @@ export class SessionManager {
     try { this.onStateChange?.(); } catch (e) { this.onError(e); }
   }
 
+  /** Why the agent may answer this request itself, or undefined to ask the phone. */
+  private autoAllow(l: Live, ev: Extract<HarnessEvent, { k: "approval_request" }>): "read" | "trust" | "yolo" | "session" | undefined {
+    const level = this.reg.session(l.sid)?.approval ?? "normal";
+    if (level !== "normal" && (AUTO[level] ?? []).includes(ev.kind)) return level;
+    if (l.allowKeys.has(ev.key)) return "session";
+    return undefined;
+  }
+
   private async pump(l: Live, session: HarnessSession) {
     // Consecutive text_deltas are merged so a streaming reply stays far below the relay's frame rate limit.
     let buf = "", timer: ReturnType<typeof setTimeout> | undefined;
@@ -406,7 +441,13 @@ export class SessionManager {
         }
         flush();
         if (ev.k === "approval_request") {
-          l.pending.set(ev.approvalId, { approvalId: ev.approvalId, tool: ev.tool, input: ev.input, reason: ev.reason });
+          const why = this.autoAllow(l, ev);
+          if (why) {
+            this.emit(l, { k: "approval_auto", approvalId: ev.approvalId, tool: ev.tool, input: ev.input, why }, true);
+            session.respondApproval(ev.approvalId, "allow");
+            continue;
+          }
+          l.pending.set(ev.approvalId, { approvalId: ev.approvalId, tool: ev.tool, input: ev.input, reason: ev.reason, kind: ev.kind, key: ev.key });
         }
         this.emit(l, ev, true);
         if (ev.k === "approval_request") this.setState(l, "waiting_approval");

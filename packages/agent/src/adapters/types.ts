@@ -1,10 +1,15 @@
-import type { Decision, HarnessEvent, SessionInfo } from "@harelay/protocol";
+import type { ApprovalLevel, Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
+
+/** Model and approval level of a session; model undefined = the harness's own default. */
+export interface SessionConfig { model?: string; approval?: ApprovalLevel }
 
 export interface HarnessAdapter {
   readonly name: string;
   available(): Promise<boolean>;
   listSessions(cwd?: string): Promise<SessionInfo[]>;
-  start(opts: { cwd: string; resumeId?: string; instructions?: string }): Promise<HarnessSession>;
+  start(opts: { cwd: string; resumeId?: string; instructions?: string } & SessionConfig): Promise<HarnessSession>;
+  /** Models the user can pick; [] when unknown. */
+  models?(): Promise<ModelInfo[]>;
   /** Releases child processes; called by Agent.stop() after sessions are closed. */
   shutdown?(): Promise<void> | void;
 }
@@ -28,6 +33,8 @@ export interface HarnessSession {
   interrupt(): Promise<void>;
   respondApproval(approvalId: string, decision: Decision, message?: string): void;
   close(): Promise<void>;
+  /** The session's whole new config (not a patch); applies from the next turn. */
+  configure?(o: SessionConfig): Promise<void>;
   /** Ends when the session closes; throws if the harness process dies. */
   readonly events: AsyncIterable<HarnessEvent>;
 }

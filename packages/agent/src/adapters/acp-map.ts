@@ -1,4 +1,5 @@
-import type { HarnessEvent } from "@harelay/protocol";
+import type { ApprovalKind, HarnessEvent, ModelInfo } from "@harelay/protocol";
+import { editsInside } from "../paths";
 
 type Json = any;
 
@@ -34,4 +35,38 @@ export function stopReasonToTurnEnd(stopReason: string): HarnessEvent {
   if (stopReason === "end_turn" || stopReason === "max_tokens" || stopReason === "max_turn_requests") return { k: "turn_end", status: "completed" };
   if (stopReason === "cancelled") return { k: "turn_end", status: "interrupted" };
   return { k: "turn_end", status: "failed", error: String(stopReason) };
+}
+
+/** ACP ToolKind -> approval kind; an edit counts as "edit" only when every location is inside cwd. */
+export function acpKind(kind: unknown, locations: unknown, cwd: string): ApprovalKind {
+  if (kind === "read" || kind === "search" || kind === "fetch") return "read";
+  if (kind === "execute") return "exec";
+  if (kind !== "edit" && kind !== "delete" && kind !== "move") return "other";
+  return editsInside(cwd, Array.isArray(locations) ? locations.map((l: Json) => l?.path) : []) ? "edit" : "other";
+}
+
+/**
+ * How a session/new or session/load result says which models there are and how to pick one: the ACP
+ * `configOptions` entry of category "model" (set with session/set_config_option), or the older `models`
+ * block (session/set_model; what kiro-cli 3.10 sends).
+ */
+export type AcpModels = { list: ModelInfo[]; current?: string; set: (sessionId: string, value: string) => [string, object] };
+export function acpModels(r: Json): AcpModels | undefined {
+  const opt = Array.isArray(r?.configOptions) ? r.configOptions.find((o: Json) => o?.category === "model" && str(o.id)) : undefined;
+  if (opt) {
+    // options may be grouped: [{ group, name, options: [...] }]
+    const flat = (Array.isArray(opt.options) ? opt.options : []).flatMap((o: Json) => (Array.isArray(o?.options) ? o.options : [o]));
+    return {
+      list: flat.filter((o: Json) => str(o?.value)).map((o: Json) => ({ id: o.value, name: str(o.name) ?? o.value })),
+      current: str(opt.currentValue),
+      set: (sessionId, value) => ["session/set_config_option", { sessionId, configId: opt.id, value }],
+    };
+  }
+  const m = r?.models;
+  if (!Array.isArray(m?.availableModels)) return undefined;
+  return {
+    list: m.availableModels.filter((o: Json) => str(o?.modelId)).map((o: Json) => ({ id: o.modelId, name: str(o.name) ?? o.modelId })),
+    current: str(m.currentModelId),
+    set: (sessionId, modelId) => ["session/set_model", { sessionId, modelId }],
+  };
 }

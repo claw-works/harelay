@@ -1,5 +1,6 @@
 import type { SDKMessage, SessionMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { HarnessEvent } from "@harelay/protocol";
+import type { ApprovalKind, HarnessEvent } from "@harelay/protocol";
+import { editsInside } from "../paths";
 
 // SDK payloads are untrusted at runtime, so blocks are read loosely and every string goes through String().
 type Block = { type?: unknown; text?: unknown; id?: unknown; name?: unknown; input?: unknown; tool_use_id?: unknown; is_error?: unknown; content?: unknown };
@@ -58,4 +59,16 @@ export function mapHistoryMessage(sm: SessionMessage): HarnessEvent[] {
   if (typeof content === "string") return [{ k: "user_text", text: content }];
   const text = blocks(sm.message).filter((b) => b.type === "text").map((b) => String(b.text)).join("\n");
   return [...(text ? [{ k: "user_text", text } as const] : []), ...toolResults(sm.message)];
+}
+
+const READ_TOOLS = new Set(["Read", "Glob", "Grep", "LS", "NotebookRead", "WebSearch", "WebFetch"]);
+const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+
+/** Approval kind of a Claude tool call; an edit counts as "edit" only when its file is inside cwd. */
+export function claudeKind(tool: string, input: unknown, cwd: string): ApprovalKind {
+  if (READ_TOOLS.has(tool)) return "read";
+  if (tool === "Bash") return "exec";
+  if (!EDIT_TOOLS.has(tool)) return "other";
+  const i = (input ?? {}) as { file_path?: unknown; notebook_path?: unknown };
+  return editsInside(cwd, [i.file_path ?? i.notebook_path]) ? "edit" : "other";
 }

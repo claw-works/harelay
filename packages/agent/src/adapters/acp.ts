@@ -1,10 +1,10 @@
-import type { Decision, HarnessEvent, SessionInfo } from "@harelay/protocol";
+import type { Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
 import { HarelayError } from "../errors";
 import { AsyncQueue } from "../util/async-queue";
 import { childEnv } from "../util/env";
 import { RpcError, StdioRpc } from "../util/jsonrpc";
-import { mapAcpUpdate, stopReasonToTurnEnd, str } from "./acp-map";
-import type { HarnessAdapter, HarnessSession } from "./types";
+import { acpKind, acpModels, mapAcpUpdate, stopReasonToTurnEnd, str, type AcpModels } from "./acp-map";
+import type { HarnessAdapter, HarnessSession, SessionConfig } from "./types";
 
 type Json = any;
 type Conn = { rpc: StdioRpc; caps: Json };
@@ -26,6 +26,8 @@ export class AcpAdapter implements HarnessAdapter {
   private ready: Promise<Conn> | null = null;
   private sessions = new Map<string, AcpSession>();
   private failed?: { at: number; error: unknown };
+  /** From the latest session/new or session/load; ACP has no call that lists models without a session. */
+  private modelList: ModelInfo[] = [];
 
   constructor(readonly name: string, private o: AcpOptions) {}
 
@@ -46,34 +48,45 @@ export class AcpAdapter implements HarnessAdapter {
     }));
   }
 
-  async start(opts: { cwd: string; resumeId?: string; instructions?: string }): Promise<HarnessSession> {
+  async models(): Promise<ModelInfo[]> { return this.modelList; }
+
+  async start(opts: { cwd: string; resumeId?: string; instructions?: string } & SessionConfig): Promise<HarnessSession> {
     const { rpc, caps } = await this.conn();
     if (opts.resumeId) {
       if (!caps.loadSession) throw new HarelayError("resume_unsupported", `${this.name} cannot resume sessions`);
       // Registered before the call so the history replayed as session/update lands in this session first.
       // Instructions too: a session created but never prompted has no persona in its history yet.
-      const s = this.add(opts.resumeId, rpc, caps, opts.instructions);
+      const s = this.add(opts.resumeId, rpc, caps, opts.cwd, opts.instructions);
       try {
-        await rpc.request("session/load", { sessionId: opts.resumeId, cwd: opts.cwd, mcpServers: [] });
+        return await this.withModels(s, await rpc.request("session/load", { sessionId: opts.resumeId, cwd: opts.cwd, mcpServers: [] }), opts.model);
       } catch (e) {
         if (this.sessions.get(opts.resumeId) === s) this.sessions.delete(opts.resumeId);
         throw e;
       }
-      return s;
     }
     const r = await rpc.request("session/new", { cwd: opts.cwd, mcpServers: [] });
     // ACP's field is sessionId; Kiro also echoes it as _meta.id, accepted in case an agent only sends that.
     const id = str(r?.sessionId) ?? str(r?._meta?.id);
     if (!id) throw new Error(`${this.name}: session/new returned no sessionId`);
-    return this.add(id, rpc, caps, opts.instructions);
+    return this.withModels(this.add(id, rpc, caps, opts.cwd, opts.instructions), r, opts.model);
+  }
+
+  private async withModels(s: AcpSession, r: Json, model?: string): Promise<AcpSession> {
+    const m = acpModels(r);
+    if (m) this.modelList = m.list;
+    s.models = m;
+    s.defaultModel = m?.current;
+    // A model that can't be set is not worth failing the start over: say so and go on with the harness default.
+    await s.configure({ model }).catch((e) => s.events.push({ k: "error", message: `无法切换到模型 ${model}：${e instanceof Error ? e.message : String(e)}` }));
+    return s;
   }
 
   shutdown(): void {
     this.rpc?.close();
   }
 
-  private add(id: string, rpc: StdioRpc, caps: Json, instructions?: string): AcpSession {
-    const s = new AcpSession(id, rpc, caps, this.o.cancelGraceMs ?? 10_000, () => this.sessions.get(id) === s && this.sessions.delete(id), instructions);
+  private add(id: string, rpc: StdioRpc, caps: Json, cwd: string, instructions?: string): AcpSession {
+    const s = new AcpSession(id, rpc, caps, this.o.cancelGraceMs ?? 10_000, () => this.sessions.get(id) === s && this.sessions.delete(id), cwd, instructions);
     this.sessions.set(id, s);
     return s;
   }
@@ -134,15 +147,19 @@ class AcpSession implements HarnessSession {
   private tools = new Map<string, Json>();
   private turn: Turn | null = null;
   private closed = false;
+  models?: AcpModels;
+  /** The agent's own pick when the session opened; what clearing the model goes back to. */
+  defaultModel?: string;
+  private model?: string;
 
-  constructor(readonly id: string, readonly rpc: StdioRpc, private caps: Json, private cancelGraceMs: number, private onClose: () => boolean, private instructions?: string) {
+  constructor(readonly id: string, readonly rpc: StdioRpc, private caps: Json, private cancelGraceMs: number, private onClose: () => boolean, private cwd: string, private instructions?: string) {
     this.resumeId = Promise.resolve(id);
   }
 
   update(u: Json) {
     if ((u?.sessionUpdate === "tool_call" || u?.sessionUpdate === "tool_call_update") && str(u.toolCallId)) {
       if (u.status === "completed" || u.status === "failed") this.tools.delete(u.toolCallId);
-      else this.tools.set(u.toolCallId, { ...this.tools.get(u.toolCallId), ...Object.fromEntries(["title", "kind", "rawInput"].filter((k) => u[k] != null).map((k) => [k, u[k]])) });
+      else this.tools.set(u.toolCallId, { ...this.tools.get(u.toolCallId), ...Object.fromEntries(["title", "kind", "rawInput", "locations"].filter((k) => u[k] != null).map((k) => [k, u[k]])) });
     }
     for (const ev of mapAcpUpdate(u)) {
       if (ev.k === "user_text") this.instructions = undefined; // replayed history has a prompt, so the persona went with it
@@ -162,6 +179,7 @@ class AcpSession implements HarnessSession {
         k: "approval_request", approvalId,
         tool: str(tc.title) ?? str(known.title) ?? str(tc.kind) ?? str(known.kind) ?? "tool",
         input: tc.rawInput ?? known.rawInput ?? null, reason: str(params?.title),
+        kind: acpKind(tc.kind ?? known.kind, tc.locations ?? known.locations, this.cwd), key: str(tc.kind) ?? str(known.kind) ?? "other",
       });
     });
   }
@@ -193,6 +211,14 @@ class AcpSession implements HarnessSession {
     if (t.cancelled) return;
     t.cancelled = true;
     t.timer = setTimeout(() => t.end(INTERRUPTED), this.cancelGraceMs);
+  }
+
+  /** Model only: ACP has no approval modes, the agent answers permission requests itself. */
+  async configure(o: SessionConfig): Promise<void> {
+    const want = o.model || this.defaultModel;
+    if (!this.models || !want || want === (this.model ?? this.defaultModel)) return;
+    await this.rpc.request(...this.models.set(this.id, want), 15_000);
+    this.model = want;
   }
 
   respondApproval(approvalId: string, decision: Decision): void {

@@ -1,10 +1,15 @@
-import type { Decision, HarnessEvent, SessionInfo } from "@harelay/protocol";
+import type { Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
+import { editsInside } from "../paths";
 import { AsyncQueue } from "../util/async-queue";
 import { childEnv } from "../util/env";
 import { RpcError, StdioRpc } from "../util/jsonrpc";
 import { mapCodexHistory, mapCodexNotification } from "./codex-map";
 import type { CommandExecutionRequestApprovalParams, FileChangeRequestApprovalParams, Thread } from "./codex-types";
-import type { HarnessAdapter, HarnessSession } from "./types";
+import type { HarnessAdapter, HarnessSession, SessionConfig } from "./types";
+
+/** TurnStartParams overrides: yolo runs unsandboxed without asking. They stick to the thread, hence SAFE to undo one. */
+const YOLO = { approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } };
+const SAFE = { approvalPolicy: "on-request", sandboxPolicy: { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false } };
 
 const APPROVALS = new Set(["item/commandExecution/requestApproval", "item/fileChange/requestApproval"]);
 
@@ -34,7 +39,15 @@ export class CodexAdapter implements HarnessAdapter {
     }));
   }
 
-  async start(opts: { cwd: string; resumeId?: string; instructions?: string }): Promise<HarnessSession> {
+  async models(): Promise<ModelInfo[]> {
+    // shortcut: first page only (ignores nextCursor); page through if a provider lists more than one page.
+    const r = await (await this.ensure()).request("model/list", {});
+    return (Array.isArray(r?.data) ? r.data : []).filter((m: any) => !m?.hidden && typeof m?.model === "string")
+      .map((m: any) => ({ id: m.model, name: typeof m.displayName === "string" ? m.displayName : m.model }));
+  }
+
+  async start(opts: { cwd: string; resumeId?: string; instructions?: string } & SessionConfig): Promise<HarnessSession> {
+    const config = { model: opts.model, approval: opts.approval };
     const rpc = await this.ensure();
     // Also on resume: a thread created elsewhere may carry a looser policy or an automatic reviewer.
     const safety = { approvalPolicy: "on-request", sandbox: "workspace-write", approvalsReviewer: "user" };
@@ -42,10 +55,10 @@ export class CodexAdapter implements HarnessAdapter {
     const dev = opts.instructions ? { developerInstructions: opts.instructions } : {};
     if (!opts.resumeId) {
       const r = await rpc.request("thread/start", { cwd: opts.cwd, ...safety, ...dev });
-      return this.register(new CodexSession(rpc, r.thread.id, this.sessions));
+      return this.register(new CodexSession(rpc, r.thread.id, this.sessions, opts.cwd, config));
     }
     const r = await rpc.request("thread/resume", { threadId: opts.resumeId, cwd: opts.cwd, ...safety, ...dev });
-    const s = new CodexSession(rpc, r?.thread?.id ?? opts.resumeId, this.sessions);
+    const s = new CodexSession(rpc, r?.thread?.id ?? opts.resumeId, this.sessions, opts.cwd, config);
     try {
       const read = await rpc.request("thread/read", { threadId: s.threadId, includeTurns: true });
       for (const ev of mapCodexHistory(read.thread)) s.events.push(ev);
@@ -125,8 +138,9 @@ class CodexSession implements HarnessSession {
   private turnStart: Promise<void> = Promise.resolve();
   /** fileChange `changes` by item id, from item/started until item/completed: the approval request carries none. */
   private changes = new Map<string, unknown>();
+  private wasYolo = false;
 
-  constructor(readonly rpc: StdioRpc, readonly threadId: string, private registry: Map<string, CodexSession>) {
+  constructor(readonly rpc: StdioRpc, readonly threadId: string, private registry: Map<string, CodexSession>, private cwd: string, private config: SessionConfig) {
     this.resumeId = Promise.resolve(threadId);
   }
 
@@ -164,17 +178,27 @@ class CodexSession implements HarnessSession {
     return new Promise((resolve) => {
       this.pending.set(approvalId, resolve);
       const p = params as CommandExecutionRequestApprovalParams & FileChangeRequestApprovalParams;
+      const changes = isCmd ? undefined : this.changes.get(p.itemId);
       const input = isCmd
         ? { command: p.command, cwd: p.cwd, kind: p.kind, networkApprovalContext: p.networkApprovalContext ?? undefined }
-        : { reason: p.reason ?? undefined, changes: this.changes.get(p.itemId) };
-      this.events.push({ k: "approval_request", approvalId, tool: isCmd ? "Bash" : "Edit", input, ...(p.reason ? { reason: p.reason } : {}) });
+        : { reason: p.reason ?? undefined, changes };
+      const paths = Array.isArray(changes) ? changes.map((c) => c?.path) : [];
+      this.events.push({
+        k: "approval_request", approvalId, tool: isCmd ? "Bash" : "Edit", input, ...(p.reason ? { reason: p.reason } : {}),
+        kind: isCmd ? "exec" : editsInside(this.cwd, paths) ? "edit" : "other", key: isCmd ? "command" : "file_change",
+      });
     });
   }
 
   send(text: string) {
     this.turnOpen = true;
     this.lastError = undefined;
-    this.turnStart = this.rpc.request("turn/start", { threadId: this.threadId, input: [{ type: "text", text, text_elements: [] }] }).then(
+    // shortcut: clearing the model omits it, so the thread keeps the last one until it is reopened; send the isDefault model if that matters.
+    const model = this.config.model ? { model: this.config.model } : {};
+    // Non-yolo turns send nothing until a yolo turn happened, so the thread keeps the sandbox its config gives it.
+    const yolo = this.config.approval === "yolo", policy = yolo ? YOLO : this.wasYolo ? SAFE : {};
+    this.wasYolo ||= yolo;
+    this.turnStart = this.rpc.request("turn/start", { threadId: this.threadId, input: [{ type: "text", text, text_elements: [] }], ...policy, ...model }).then(
       (r) => { const id = r?.turn?.id; if (id && !this.ended.has(id)) this.currentTurnId ??= id; },
       (e) => this.endTurn({ k: "turn_end", status: "failed", error: e instanceof Error ? e.message : String(e) }),
     );
@@ -189,6 +213,10 @@ class CodexSession implements HarnessSession {
     if (!turnId) return ended();
     // Codex answers with turn/completed (interrupted), which becomes the turn_end.
     await this.rpc.request("turn/interrupt", { threadId: this.threadId, turnId }).then(() => {}, ended);
+  }
+
+  async configure(o: SessionConfig) {
+    this.config = { ...o }; // sent with the next turn/start
   }
 
   respondApproval(approvalId: string, decision: Decision) {

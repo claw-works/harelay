@@ -46,14 +46,14 @@ test("pending approvals follow requests, resolutions, turn_end and death", () =>
   const s = setup();
   s.applyAgentInfo("A", info([{ sid: "s1", state: "idle" }]));
   const k = sessionKey("A", "s1");
-  s.applyEvent("A", ev("s1", 1, { k: "approval_request", approvalId: "a1", tool: "Bash", input: {} }));
-  s.applyEvent("A", ev("s1", 2, { k: "approval_request", approvalId: "a2", tool: "Bash", input: {} }));
+  s.applyEvent("A", ev("s1", 1, { k: "approval_request", approvalId: "a1", tool: "Bash", input: {}, kind: "exec", key: "Bash" }));
+  s.applyEvent("A", ev("s1", 2, { k: "approval_request", approvalId: "a2", tool: "Bash", input: {}, kind: "exec", key: "Bash" }));
   expect(s.sessions.value[k].pending.map((p) => p.approvalId)).toEqual(["a1", "a2"]);
   s.applyEvent("A", ev("s1", 3, { k: "approval_resolved", approvalId: "a1", decision: "allow" }));
   expect(s.sessions.value[k].pending.map((p) => p.approvalId)).toEqual(["a2"]);
   s.applyEvent("A", ev("s1", 4, { k: "turn_end", status: "completed" }));
   expect(s.sessions.value[k].pending).toEqual([]);
-  s.applyEvent("A", ev("s1", 5, { k: "approval_request", approvalId: "a3", tool: "Bash", input: {} }));
+  s.applyEvent("A", ev("s1", 5, { k: "approval_request", approvalId: "a3", tool: "Bash", input: {}, kind: "exec", key: "Bash" }));
   s.applyEvent("A", ev("s1", 6, { k: "session_state", state: "dead" }));
   expect(s.sessions.value[k]).toMatchObject({ pending: [], state: "dead" });
 });
@@ -114,7 +114,7 @@ test("applyAgentInfo returns the sids whose agent lastSeq is ahead of ours", () 
 test("a session that arrives dead has no pending approvals", () => {
   const s = setup();
   s.applyAgentInfo("A", info([{ sid: "s1", state: "idle" }]));
-  s.applyEvent("A", ev("s1", 1, { k: "approval_request", approvalId: "a1", tool: "Bash", input: {} }));
+  s.applyEvent("A", ev("s1", 1, { k: "approval_request", approvalId: "a1", tool: "Bash", input: {}, kind: "exec", key: "Bash" }));
   s.applyAgentInfo("A", info([{ sid: "s1", state: "dead", lastSeq: 1 }]));
   expect(s.sessions.value[sessionKey("A", "s1")]).toMatchObject({ state: "dead", pending: [] });
 });

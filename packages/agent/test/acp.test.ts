@@ -73,7 +73,7 @@ test("approval: allow picks only allow_once; deny picks reject_once, else reject
     s.respondApproval("t1", d);
   }
   await until(() => evs.some((e) => e.k === "turn_end"));
-  expect(evs.find((e) => e.k === "approval_request")).toEqual({ k: "approval_request", approvalId: "t1", tool: "rm it", input: { command: "rm x" } });
+  expect(evs.find((e) => e.k === "approval_request")).toEqual({ k: "approval_request", approvalId: "t1", tool: "rm it", input: { command: "rm x" }, kind: "exec", key: "execute" });
   expect(answers(evs)).toEqual([
     { jsonrpc: "2.0", id: 1000, result: { outcome: { outcome: "selected", optionId: "ao" } } },
     { jsonrpc: "2.0", id: 1001, result: { outcome: { outcome: "selected", optionId: "ro" } } },
@@ -93,7 +93,7 @@ test("approval card is filled from the earlier tool_call; a repeated request for
   const { evs } = collect(s);
   s.send("go");
   await until(() => evs.some((e) => e.k === "approval_request"));
-  expect(evs.find((e) => e.k === "approval_request")).toEqual({ k: "approval_request", approvalId: "t1", tool: "Delete x", input: { command: "rm x" } });
+  expect(evs.find((e) => e.k === "approval_request")).toEqual({ k: "approval_request", approvalId: "t1", tool: "Delete x", input: { command: "rm x" }, kind: "exec", key: "execute" });
   s.send("again"); // adapter-level only: SessionManager never overlaps turns, but the agent may re-ask for one toolCallId
   await until(() => evs.filter((e) => e.k === "approval_request").length === 2);
   await until(() => answers(evs).length === 1);
@@ -276,4 +276,49 @@ test("closing a session superseded by a resume of the same id sends no session/c
   await cur.close();
   await until(() => cb.evs.length === 1);
   expect(texts(cb.evs)).toEqual(["close $params.sessionId"]);
+});
+
+test("models: cached from session/new; start with a model and configure switch it with session/set_model; clearing goes back to the agent's pick", async () => {
+  const models = { currentModelId: "auto", availableModels: [{ modelId: "auto", name: "auto" }, { modelId: "haiku", name: "Haiku" }] };
+  const a = adapter({
+    "session/new": [{ reply: { sessionId: "$params.cwd", models } }],
+    "session/set_model": [chunk("$line"), { reply: {} }],
+  });
+  expect(await a.models()).toEqual([]); // no session yet
+  const s = await a.start({ cwd: "/w", model: "haiku" });
+  const { evs } = collect(s);
+  expect(await a.models()).toEqual([{ id: "auto", name: "auto" }, { id: "haiku", name: "Haiku" }]);
+  await s.configure!({ model: "haiku", approval: "yolo" }); // unchanged model: nothing sent
+  await s.configure!({});
+  await until(() => texts(evs).length === 2);
+  expect(texts(evs).map((t) => JSON.parse(t).params)).toEqual([{ sessionId: "/w", modelId: "haiku" }, { sessionId: "/w", modelId: "auto" }]);
+});
+
+test("models: configOptions use session/set_config_option; a start whose model can't be set still starts", async () => {
+  const configOptions = [{ id: "model", category: "model", currentValue: "auto", options: [{ value: "auto", name: "Auto" }, { value: "big", name: "Big" }] }];
+  const a = adapter({
+    "session/new": [{ reply: { sessionId: "$params.cwd", configOptions } }],
+    "session/set_config_option": [chunk("$line"), { error: { code: -32602, message: "nope" } }],
+  });
+  const s = await a.start({ cwd: "/w", model: "big" });
+  const { evs } = collect(s);
+  await until(() => evs.some((e) => e.k === "error"));
+  expect(JSON.parse(texts(evs)[0]).params).toEqual({ sessionId: "/w", configId: "model", value: "big" });
+  expect(evs.find((e) => e.k === "error")).toMatchObject({ message: expect.stringContaining("big") });
+});
+
+test("approval kind and key come from the tool_call's kind and locations", async () => {
+  const toolCall = (kind: string, path: string) => ({ notify: { method: "session/update", params: { sessionId: "$params.sessionId", update: {
+    sessionUpdate: "tool_call", toolCallId: "t1", title: "w", kind, status: "pending", locations: [{ path }],
+  } } } });
+  const partial = { request: { method: "session/request_permission", params: { sessionId: "$params.sessionId", toolCall: { toolCallId: "t1" }, options: OPTIONS } } };
+  const a = adapter({ "session/prompt": [toolCall("edit", "note.txt"), partial, toolCall("edit", "/etc/x"), partial, { reply: { stopReason: "end_turn" } }] });
+  const s = await a.start({ cwd: "/w" });
+  const { evs } = collect(s);
+  s.send("go");
+  await until(() => evs.some((e) => e.k === "approval_request"));
+  s.respondApproval("t1", "allow");
+  await until(() => evs.filter((e) => e.k === "approval_request").length === 2);
+  s.respondApproval("t1", "allow");
+  expect(evs.filter((e) => e.k === "approval_request").map((e) => e.k === "approval_request" && [e.kind, e.key])).toEqual([["edit", "edit"], ["other", "edit"]]);
 });

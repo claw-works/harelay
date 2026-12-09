@@ -20,7 +20,7 @@ test("big tool input is replaced by preview", () => {
   const input = { command: "x".repeat(20000) };
   for (const ev of [
     { k: "tool_call", callId: "c", tool: "Bash", input },
-    { k: "approval_request", approvalId: "a", tool: "Bash", input },
+    { k: "approval_request", approvalId: "a", tool: "Bash", input, kind: "exec", key: "Bash" },
   ] as const) {
     const r = clampEvent(ev) as any;
     expect(r.input).toEqual({ truncated: true, preview: JSON.stringify(input).slice(0, 16384) });
