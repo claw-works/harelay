@@ -1,5 +1,5 @@
 import type { ApprovalKind, HarnessEvent, ModelInfo } from "@harelay/protocol";
-import { editsInside } from "../paths";
+import { insideProject } from "../paths";
 
 type Json = any;
 
@@ -37,12 +37,13 @@ export function stopReasonToTurnEnd(stopReason: string): HarnessEvent {
   return { k: "turn_end", status: "failed", error: String(stopReason) };
 }
 
-/** ACP ToolKind -> approval kind; an edit counts as "edit" only when every location is inside cwd. */
+/** ACP ToolKind -> approval kind; reads and edits count only when every location is inside cwd, fetch is "other". */
 export function acpKind(kind: unknown, locations: unknown, cwd: string): ApprovalKind {
-  if (kind === "read" || kind === "search" || kind === "fetch") return "read";
   if (kind === "execute") return "exec";
-  if (kind !== "edit" && kind !== "delete" && kind !== "move") return "other";
-  return editsInside(cwd, Array.isArray(locations) ? locations.map((l: Json) => l?.path) : []) ? "edit" : "other";
+  const inside = () => insideProject(cwd, Array.isArray(locations) ? locations.map((l: Json) => l?.path) : []);
+  if (kind === "read" || kind === "search") return inside() ? "read" : "other";
+  if (kind === "edit" || kind === "delete" || kind === "move") return inside() ? "edit" : "other";
+  return "other";
 }
 
 /**

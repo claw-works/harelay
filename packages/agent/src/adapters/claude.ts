@@ -3,15 +3,16 @@ import type {
   CanUseTool, Options, PermissionMode, PermissionResult, Query, SDKUserMessage, getSessionMessages, listSessions, query,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { ApprovalLevel, Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
+import { withTimeout } from "../errors";
 import { AsyncQueue } from "../util/async-queue";
 import { childEnv } from "../util/env";
 import { claudeKind, mapHistoryMessage, mapSdkMessage } from "./claude-map";
 import type { HarnessAdapter, HarnessSession, SessionConfig } from "./types";
 
 export interface ClaudeOptions { executable?: string } // config.claude.executable; default: the CLI bundled with the SDK
-export interface ClaudeDeps { query?: typeof query; listSessions?: typeof listSessions; getSessionMessages?: typeof getSessionMessages } // test injection
+export interface ClaudeDeps { query?: typeof query; listSessions?: typeof listSessions; getSessionMessages?: typeof getSessionMessages; modelsTimeoutMs?: number } // test injection
 
-type Sdk = Required<ClaudeDeps>;
+type Sdk = Required<Omit<ClaudeDeps, "modelsTimeoutMs">>;
 const ASK_DENIED = "当前客户端不支持选项式提问，请直接在回复文字里提出问题，用户会在聊天里回答。";
 const USER_DENIED = "用户在手机上拒绝了这个操作";
 const INTERRUPTED = "已中断";
@@ -19,6 +20,8 @@ const SUPERSEDED = "同一个工具调用又请求了一次审批，旧的请求
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** Claude's own mode for a level; read is handled by the agent (default mode asks for out-of-project reads). */
 const mode = (a?: ApprovalLevel): PermissionMode => (a === "trust" ? "acceptEdits" : a === "yolo" ? "bypassPermissions" : "default");
+/** How much a mode lets through without canUseTool; a mode we don't map (auto, dontAsk...) counts as the widest. */
+const rank = (m: PermissionMode) => ({ default: 0, acceptEdits: 1, bypassPermissions: 2 } as Record<string, number>)[m] ?? 3;
 
 export class ClaudeAdapter implements HarnessAdapter {
   readonly name = "claude";
@@ -31,7 +34,8 @@ export class ClaudeAdapter implements HarnessAdapter {
       const input = new AsyncQueue<SDKUserMessage>(), abort = new AbortController();
       const q = (await this.sdk()).query({ prompt: input, options: { cwd: tmpdir(), env: childEnv(), permissionMode: "default", pathToClaudeCodeExecutable: this.opts.executable, abortController: abort } });
       try {
-        return (await q.supportedModels()).map((m) => ({ id: m.value, name: m.displayName || m.value }));
+        const list = await withTimeout(q.supportedModels(), this.deps.modelsTimeoutMs ?? 15_000, "harness_unavailable", "Claude did not list its models in time");
+        return list.map((m) => ({ id: m.value, name: m.displayName || m.value }));
       } finally {
         input.end();
         q.close();
@@ -88,9 +92,12 @@ class ClaudeSession implements HarnessSession {
   private setId?: (id: string) => void;
   private q: Query;
   private cwd: string;
+  /** The permission mode Claude is (as far as we know) in. */
+  private mode: PermissionMode;
 
   constructor(run: typeof query, options: Options, history: HarnessEvent[], resumeId: string | undefined, private config: SessionConfig) {
     this.cwd = options.cwd ?? "";
+    this.mode = options.permissionMode ?? "default";
     // Stays pending if the process dies before reporting an id; SessionManager marks the session dead anyway.
     this.resumeId = resumeId ? Promise.resolve(resumeId) : new Promise((r) => (this.setId = r));
     for (const ev of history) this.events.push(ev);
@@ -150,11 +157,19 @@ class ClaudeSession implements HarnessSession {
       await this.q.setModel(o.model);
       this.config.model = o.model;
     }
-    if (mode(o.approval) !== mode(this.config.approval)) {
-      // Refused (e.g. bypassPermissions without allowDangerouslySkipPermissions at start): the agent-side policy still auto-allows.
-      await this.q.setPermissionMode(mode(o.approval)).catch(() => {});
-      this.config.approval = o.approval;
+    const want = mode(o.approval);
+    if (want === this.mode) return;
+    if (rank(want) > rank(this.mode)) {
+      // Widening may be refused (bypassPermissions needs allowDangerouslySkipPermissions at start): the agent-side policy
+      // still auto-allows. Unconfirmed counts as done, so a later narrowing is never skipped as a no-op.
+      const r = await this.q.setPermissionMode(want).catch(() => null);
+      if (r !== null) this.mode = r?.mode ?? want;
+      return;
     }
+    // Narrowing must be confirmed, else the harness may keep skipping approvals; SessionManager restarts it on this error.
+    const r = await this.q.setPermissionMode(want);
+    if (r?.mode !== want) throw new Error(`Claude did not switch to permission mode ${want} (now ${r?.mode ?? "unknown"})`);
+    this.mode = want;
   }
 
   respondApproval(approvalId: string, decision: Decision, message?: string) {

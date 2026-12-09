@@ -706,3 +706,22 @@ test("approval levels and models over the relay: read level, allow-for-session, 
   expect(fake.started.at(-1)).toMatchObject({ model: "fake-small", approval: "normal" });
   expect(await p.request(agentId, { t: "bot_update", id: bot.id, model: "x".repeat(201) })).toMatchObject({ t: "error", code: "bad_request" });
 });
+
+test("start_session inherits the bot's model only on the bot's own harness (the level always)", async () => {
+  const p = await phone();
+  const home = makeHome("box-bot-model");
+  const { url, done } = startPairing(home);
+  const agentId = await p.pair(await url);
+  await done;
+  const fake = new FakeAdapter(PROJ), other = new FakeAdapter(PROJ, "fake2");
+  const agent = new Agent(home, [fake, other], () => {});
+  cleanup.push(() => agent.stop());
+  await agent.start();
+  const bots = (await p.request(agentId, { t: "bot_add", name: "B", avatar: "🤖", color: "#112233", harness: "fake", instructions: "", model: "fake-small", approval: "read" })) as any;
+  const botId = bots.index.bots[0].id;
+  await p.request(agentId, { t: "start_session", harness: "fake2", botId });
+  expect(other.started.at(-1)).toMatchObject({ approval: "read" });
+  expect(other.started.at(-1)?.model).toBeUndefined();
+  await p.request(agentId, { t: "start_session", harness: "fake", botId });
+  expect(fake.started.at(-1)).toMatchObject({ model: "fake-small", approval: "read" });
+});

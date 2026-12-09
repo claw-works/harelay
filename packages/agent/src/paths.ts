@@ -1,4 +1,4 @@
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /**
@@ -42,23 +42,38 @@ export function clashesWithHome(root: string, p: string, allowInside?: (p: strin
   return isWithin(root, p) && !allowInside?.(p);
 }
 
-/** Realpath of p's nearest existing ancestor with the rest re-appended, so a symlink on the way can't point outside. */
-function realish(p: string): string {
+/**
+ * Realpath of p's nearest existing ancestor with the rest re-appended, so a symlink on the way can't point outside.
+ * lstat, not exists: a dangling symlink exists too, and writing through it creates its (maybe outside) target.
+ * null when an existing path can't be resolved (dangling link, loop): callers treat that as outside.
+ */
+function realOrNull(p: string): string | null {
   let base = p, rest = "";
-  while (!existsSync(base) && dirname(base) !== base) { rest = rest ? join(basename(base), rest) : basename(base); base = dirname(base); }
-  try { return join(realpathSync(base), rest); } catch { return p; }
+  for (;;) {
+    try { lstatSync(base); break; } catch { /* missing: go up */ }
+    if (dirname(base) === base) return null;
+    rest = rest ? join(basename(base), rest) : basename(base);
+    base = dirname(base);
+  }
+  try { return join(realpathSync(base), rest); } catch { return null; }
 }
+
+/** Segments that configure git or a harness: writing there is as good as running a command. */
+const CONFIG_DIRS = new Set([".git", ".claude", ".kiro", ".codex"]);
 
 /**
  * For approval kinds: true when there is at least one path and every one (relative ones against dir) is inside dir
- * and outside any .git directory (writing hooks there is as good as running a command).
+ * and is not git/harness config (.git, .claude, .kiro, .codex, .mcp.json; any case). Any ".." is outside: the OS
+ * resolves a symlink before it, a lexical check doesn't.
  */
-export function editsInside(dir: string, paths: unknown[]): boolean {
-  if (!paths.length) return false;
-  const root = realish(dir);
+export function insideProject(dir: string, paths: unknown[]): boolean {
+  const root = realOrNull(dir);
+  if (!root || !paths.length) return false;
   return paths.every((p) => {
-    if (typeof p !== "string" || !p) return false;
-    const real = realish(resolve(dir, p));
-    return isAncestorOrSelf(root, real) && !hasGitSegment(relative(root, real));
+    if (typeof p !== "string" || !p || p.split(/[\\/]/).includes("..")) return false;
+    const real = realOrNull(resolve(dir, p));
+    if (!real || !isAncestorOrSelf(root, real)) return false;
+    const segs = relative(root, real).toLowerCase().split(sep);
+    return !segs.some((s) => CONFIG_DIRS.has(s)) && segs.at(-1) !== ".mcp.json";
   });
 }

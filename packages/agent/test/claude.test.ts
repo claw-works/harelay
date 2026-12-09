@@ -25,7 +25,7 @@ const TOUCH = "toolu_bdrk_01Jks79NNYwQUA3QyTaQB9TG";
  * `__canUseTool` lines call options.canUseTool (awaited, or collected when `nowait` until an `__await` line);
  * `__hang` waits until the abortController fires, then throws; `__throw` throws.
  */
-function fake(script: any[][], opts: { interruptRejects?: boolean; refuseMode?: boolean } = {}) {
+function fake(script: any[][], opts: { interruptRejects?: boolean; refuseMode?: boolean; modeReply?: (m: string) => unknown; hangModels?: boolean } = {}) {
   const calls: any[] = [], decisions: any[] = [], signals: AbortController[] = [], controls: unknown[][] = [];
   const query = (params: { prompt: AsyncIterable<unknown>; options: any }) => {
     calls.push(params);
@@ -64,8 +64,8 @@ function fake(script: any[][], opts: { interruptRejects?: boolean; refuseMode?: 
         if (active) stop = true; // like the real SDK, interrupting an idle query is a no-op
       },
       setModel: async (m?: string) => { controls.push(["setModel", m]); },
-      setPermissionMode: async (m: string) => { controls.push(["setPermissionMode", m]); if (opts.refuseMode) throw new Error("refused"); },
-      supportedModels: async () => { controls.push(["supportedModels"]); return [{ value: "opus", displayName: "Opus", description: "" }, { value: "x", displayName: "", description: "" }]; },
+      setPermissionMode: async (m: string) => { controls.push(["setPermissionMode", m]); if (opts.refuseMode) throw new Error("refused"); return opts.modeReply ? opts.modeReply(m) : { mode: m }; },
+      supportedModels: async () => { controls.push(["supportedModels"]); if (opts.hangModels) await new Promise(() => {}); return [{ value: "opus", displayName: "Opus", description: "" }, { value: "x", displayName: "", description: "" }]; },
       close: () => { controls.push(["close"]); },
     });
   };
@@ -318,4 +318,27 @@ test("models() asks a prompt-less query once, maps and caches", async () => {
   expect(await a.models()).toEqual([{ id: "opus", name: "Opus" }, { id: "x", name: "x" }]);
   expect(f.calls.length).toBe(1);
   expect(f.controls).toEqual([["supportedModels"], ["close"]]);
+});
+
+test("configure: narrowing the mode must take effect; refused or a different mode in effect is an error", async () => {
+  for (const o of [{ refuseMode: true }, { modeReply: () => ({ mode: "bypassPermissions" }) }, { modeReply: () => undefined }]) {
+    const f = fake([], o);
+    s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/w", approval: "yolo" });
+    await expect(s.configure!({ approval: "normal" })).rejects.toThrow();
+    await s.close();
+  }
+  const f = fake([]);
+  s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/w", approval: "yolo" });
+  await s.configure!({ approval: "trust" });
+  await s.configure!({ approval: "read" });
+  expect(f.controls).toEqual([["setPermissionMode", "acceptEdits"], ["setPermissionMode", "default"]]);
+});
+
+test("models(): a probe that never answers times out, is closed, and the next call tries again", async () => {
+  const f = fake([], { hangModels: true });
+  const a = new ClaudeAdapter({}, { ...f.deps, modelsTimeoutMs: 50 });
+  await expect(a.models()).rejects.toThrow();
+  expect(f.controls).toEqual([["supportedModels"], ["close"]]);
+  await expect(a.models()).rejects.toThrow();
+  expect(f.calls.length).toBe(2);
 });

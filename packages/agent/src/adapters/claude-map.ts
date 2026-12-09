@@ -1,6 +1,6 @@
 import type { SDKMessage, SessionMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { ApprovalKind, HarnessEvent } from "@harelay/protocol";
-import { editsInside } from "../paths";
+import { insideProject } from "../paths";
 
 // SDK payloads are untrusted at runtime, so blocks are read loosely and every string goes through String().
 type Block = { type?: unknown; text?: unknown; id?: unknown; name?: unknown; input?: unknown; tool_use_id?: unknown; is_error?: unknown; content?: unknown };
@@ -61,14 +61,25 @@ export function mapHistoryMessage(sm: SessionMessage): HarnessEvent[] {
   return [...(text ? [{ k: "user_text", text } as const] : []), ...toolResults(sm.message)];
 }
 
-const READ_TOOLS = new Set(["Read", "Glob", "Grep", "LS", "NotebookRead", "WebSearch", "WebFetch"]);
-const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+/** Where each file tool reads or writes; Grep/Glob default to cwd. */
+const READS: Record<string, (i: Record<string, unknown>, cwd: string) => unknown> = {
+  Read: (i) => i.file_path, NotebookRead: (i) => i.notebook_path, LS: (i) => i.path, Grep: (i, cwd) => i.path ?? cwd,
+  // A Glob pattern is a path too: an absolute or ../ pattern searches outside.
+  Glob: (i, cwd) => (typeof i.pattern === "string" && (i.pattern.startsWith("/") || i.pattern.split("/").includes("..")) ? undefined : i.path ?? cwd),
+};
+const EDITS: Record<string, (i: Record<string, unknown>) => unknown> = {
+  Edit: (i) => i.file_path, Write: (i) => i.file_path, MultiEdit: (i) => i.file_path, NotebookEdit: (i) => i.notebook_path,
+};
 
-/** Approval kind of a Claude tool call; an edit counts as "edit" only when its file is inside cwd. */
+/**
+ * Approval kind of a Claude tool call. Reads and edits count only inside cwd (insideProject), else "other";
+ * so do network fetches (WebFetch/WebSearch): the read level is for the project, not the internet.
+ */
 export function claudeKind(tool: string, input: unknown, cwd: string): ApprovalKind {
-  if (READ_TOOLS.has(tool)) return "read";
+  const i = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
   if (tool === "Bash") return "exec";
-  if (!EDIT_TOOLS.has(tool)) return "other";
-  const i = (input ?? {}) as { file_path?: unknown; notebook_path?: unknown };
-  return editsInside(cwd, [i.file_path ?? i.notebook_path]) ? "edit" : "other";
+  // hasOwn: a tool named "toString" must not find Object.prototype's
+  if (Object.hasOwn(READS, tool)) return insideProject(cwd, [READS[tool](i, cwd)]) ? "read" : "other";
+  if (Object.hasOwn(EDITS, tool)) return insideProject(cwd, [EDITS[tool](i)]) ? "edit" : "other";
+  return "other";
 }

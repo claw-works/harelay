@@ -11,12 +11,14 @@ import type { HarnessAdapter, HarnessSession, SessionConfig } from "./types";
  *   anything else   -> echoes back as streamed text
  */
 export class FakeAdapter implements HarnessAdapter {
-  readonly name = "fake";
+
   /** instructions received by each start(), for tests */
   readonly started: ({ cwd: string; resumeId?: string; instructions?: string } & SessionConfig)[] = [];
   /** every configure() call on any of its sessions, for tests */
   readonly configured: SessionConfig[] = [];
-  constructor(private historyCwd = tmpdir()) {}
+  /** when set, configure() records the call and then throws this */
+  configureError?: Error;
+  constructor(private historyCwd = tmpdir(), readonly name = "fake") {}
   async available() { return true; }
   async listSessions(): Promise<SessionInfo[]> {
     return [{ id: "fake-history-1", title: "Fake history", cwd: this.historyCwd, updatedAt: 1 }];
@@ -26,7 +28,7 @@ export class FakeAdapter implements HarnessAdapter {
   }
   async start(opts: { cwd: string; resumeId?: string; instructions?: string } & SessionConfig): Promise<HarnessSession> {
     this.started.push(opts);
-    const s = new FakeSession(opts.resumeId ?? `fake-${crypto.randomUUID()}`, this.configured);
+    const s = new FakeSession(opts.resumeId ?? `fake-${crypto.randomUUID()}`, this.configured, () => this.configureError);
     if (opts.resumeId) s.events.push({ k: "user_text", text: "[history]" }); // stands in for a real harness's replay
     return s;
   }
@@ -38,7 +40,7 @@ class FakeSession implements HarnessSession {
   private pending = new Map<string, (d: Decision) => void>();
   private n = 0;
 
-  constructor(id: string, private configured: SessionConfig[]) {
+  constructor(id: string, private configured: SessionConfig[], private configureError: () => Error | undefined) {
     this.resumeId = Promise.resolve(id);
   }
 
@@ -80,6 +82,8 @@ class FakeSession implements HarnessSession {
 
   async configure(o: SessionConfig) {
     this.configured.push(o);
+    const e = this.configureError();
+    if (e) throw e;
   }
 
   async close() {

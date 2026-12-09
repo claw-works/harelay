@@ -230,7 +230,8 @@ export class Agent {
         const cwd = m.cwd ?? project?.path ?? (bot && this.registry.botHome(bot.id));
         if (cwd === undefined) throw new HarelayError("bad_request", "one of cwd, projectId or botId is required");
         const { sid } = await this.sessions.start(m.harness, cwd, {
-          resumeId: m.resumeId, projectId: project?.id, botId: bot?.id, model: m.model ?? bot?.model, approval: m.approval ?? bot?.approval,
+          resumeId: m.resumeId, projectId: project?.id, botId: bot?.id, approval: m.approval ?? bot?.approval,
+          model: m.model ?? (bot?.harness === m.harness ? bot.model : undefined), // a model id means nothing to another harness
         });
         return reply({ t: "session_started", reqId: m.reqId, sid, harness: m.harness, cwd: this.sessions.index().find((s) => s.sid === sid)?.cwd ?? cwd, resumeId: m.resumeId });
       }

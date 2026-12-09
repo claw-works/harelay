@@ -17,6 +17,9 @@ const DEFAULT_TITLE = "新会话";
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** Kinds each level lets through without asking (spec §2). */
 const AUTO: Record<ApprovalLevel, ApprovalKind[]> = { normal: [], read: ["read"], trust: ["read", "edit"], yolo: ["read", "edit", "exec", "other"] };
+const RANK: Record<string, number> = { normal: 0, read: 1, trust: 2, yolo: 3 };
+/** Allowances are per kind and key: allowing an in-project Edit must not cover an Edit classed "other" (outside). */
+const allowKey = (p: { kind?: ApprovalKind; key?: string }) => `${p.kind}\0${p.key}`;
 
 interface Live {
   sid: string;
@@ -25,7 +28,7 @@ interface Live {
   epoch: string;
   ring: RingBuffer<HarnessEvent>;
   pending: Map<string, PendingApproval>;
-  /** Approval keys the user allowed for this session ("本会话都允许"); memory only, gone once the harness closes. */
+  /** kind+key pairs the user allowed for this session ("本会话都允许"); memory only, gone once the harness closes or dies. */
   allowKeys: Set<string>;
   state: SessionState;
   idleSince: number;
@@ -287,11 +290,7 @@ export class SessionManager {
     const rec = this.reg.session(sid);
     if (!rec) throw new HarelayError("no_session", `no session ${sid}`);
     if (title !== undefined) this.reg.patchSession(sid, { title, titleLocked: true });
-    if (model !== undefined || approval !== undefined) {
-      const r = this.reg.patchSession(sid, { ...(model !== undefined ? { model: model || undefined } : {}), ...(approval ? { approval } : {}) });
-      // The level itself is read from the record on every request; the harness hears about it for its native mode.
-      await this.sessions.get(sid)?.session?.configure?.({ model: r.model, approval: r.approval });
-    }
+    if (model !== undefined || approval !== undefined) await this.reconfigure(sid, rec, model, approval);
     if (archived === true && !rec.archived) {
       const l = this.sessions.get(sid);
       this.sessions.delete(sid);
@@ -301,6 +300,31 @@ export class SessionManager {
       this.reg.patchSession(sid, { archived: false });
       this.sessions.set(sid, this.dormant(sid));
     }
+  }
+
+  /**
+   * The level is read from the record on every request; the harness hears about changes for its native mode.
+   * Normally the harness goes first and the record follows only if it agreed. A lowered level is recorded at once
+   * (agent-side auto-allow tightens immediately) and, if the harness can't follow, the harness is closed so the
+   * next wake starts it with the stored level.
+   */
+  private async reconfigure(sid: string, rec: SessionRecord, model: string | undefined, approval: ApprovalLevel | undefined) {
+    const patch = { ...(model !== undefined ? { model: model || undefined } : {}), ...(approval ? { approval } : {}) };
+    const next = { model: rec.model, approval: rec.approval, ...patch };
+    const lowered = approval !== undefined && RANK[approval] < (RANK[rec.approval ?? "normal"] ?? 0);
+    const l = this.sessions.get(sid);
+    if (lowered) {
+      this.reg.patchSession(sid, patch);
+      l?.allowKeys.clear();
+    }
+    try {
+      await l?.session?.configure?.(next);
+    } catch (e) {
+      if (!lowered) throw e;
+      if (l) await this.toDormant(l).catch(() => {});
+      return;
+    }
+    if (!lowered) this.reg.patchSession(sid, patch);
   }
 
   async send(sid: string, text: string): Promise<void> {
@@ -333,7 +357,7 @@ export class SessionManager {
     const l = this.alive(sid);
     const p = l.pending.get(approvalId);
     if (!p) throw new HarelayError("no_approval", `no pending approval ${approvalId}`);
-    if (scope && p.key) l.allowKeys.add(p.key);
+    if (scope && p.key) l.allowKeys.add(allowKey(p));
     l.session!.respondApproval(approvalId, decision, message?.slice(0, 4096));
     l.pending.delete(approvalId);
     this.emit(l, { k: "approval_resolved", approvalId, decision });
@@ -414,7 +438,7 @@ export class SessionManager {
   private autoAllow(l: Live, ev: Extract<HarnessEvent, { k: "approval_request" }>): "read" | "trust" | "yolo" | "session" | undefined {
     const level = this.reg.session(l.sid)?.approval ?? "normal";
     if (level !== "normal" && (AUTO[level] ?? []).includes(ev.kind)) return level;
-    if (l.allowKeys.has(ev.key)) return "session";
+    if (l.allowKeys.has(allowKey(ev))) return "session";
     return undefined;
   }
 
@@ -464,6 +488,7 @@ export class SessionManager {
     flush();
     if (l.session !== session) return; // closed on purpose, not a crash
     l.pending.clear();
+    l.allowKeys.clear();
     this.setState(l, "dead");
   }
 }

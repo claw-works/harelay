@@ -54,8 +54,11 @@ test("stopReason mapping", () => {
   expect(stopReasonToTurnEnd("refusal")).toEqual({ k: "turn_end", status: "failed", error: "refusal" });
 });
 
-test("acpKind: read/search/fetch, execute, edits only inside cwd, the rest other", () => {
-  expect(["read", "search", "fetch", "execute", "think", undefined].map((k) => acpKind(k, [], "/w"))).toEqual(["read", "read", "read", "exec", "other", "other"]);
+test("acpKind: read/search and edits only inside cwd, execute, fetch and the rest other", () => {
+  expect(["read", "search", "fetch", "execute", "think", undefined].map((k) => acpKind(k, [{ path: "a.ts" }], "/w"))).toEqual(["read", "read", "other", "exec", "other", "other"]);
+  expect(acpKind("read", [], "/w")).toBe("other"); // reads, like edits, must name where
+  expect(acpKind("search", [{ path: "/etc" }], "/w")).toBe("other");
+  expect(acpKind("edit", [{ path: ".kiro/agents/a.json" }], "/w")).toBe("other");
   expect(acpKind("edit", [{ path: "note.txt" }, { path: "/w/a/b" }], "/w")).toBe("edit");
   expect(acpKind("delete", [{ path: "../x" }], "/w")).toBe("other");
   expect(acpKind("move", [{ path: ".git/config" }], "/w")).toBe("other");

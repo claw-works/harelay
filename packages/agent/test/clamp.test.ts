@@ -35,3 +35,8 @@ test("small events unchanged", () => {
   ] as const;
   for (const e of evs) expect(clampEvent(e)).toEqual(e);
 });
+
+test("approval key is capped at 200 chars", () => {
+  const r = clampEvent({ k: "approval_request", approvalId: "a", tool: "T", input: {}, kind: "other", key: "k".repeat(300) });
+  expect(r.k === "approval_request" && r.key.length).toBe(200);
+});

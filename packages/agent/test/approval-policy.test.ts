@@ -119,3 +119,52 @@ test("models: adapter list, clamped; failures are an empty list", async () => {
   const odd = new SessionManager({ adapters: [{ name: "o", available: async () => true, listSessions: async () => [], start: async () => { throw new Error("x"); }, models: async () => [{ id: "a", name: "" }, { id: 3 } as never, { id: "x".repeat(300), name: "long" }] }], broadcast: () => {} });
   expect(await odd.models("o")).toEqual([{ id: "a", name: "a" }]);
 });
+
+test("allow-for-session is keyed by kind too: an in-project Edit allowance doesn't cover an outside (other) Edit", async () => {
+  const { sm, ask, finish } = setup();
+  const { sid } = await sm.start("fake", tmpdir());
+  const r = await ask(sid, "edit", "Edit");
+  sm.approve(sid, (r as { approvalId: string }).approvalId, "allow", undefined, "session");
+  await finish(sid);
+  const outside = await ask(sid, "other", "Edit");
+  expect(outside).toMatchObject({ k: "approval_request", kind: "other", key: "Edit" });
+  await finish(sid, (outside as { approvalId: string }).approvalId);
+  expect(await ask(sid, "edit", "Edit")).toMatchObject({ k: "approval_auto", why: "session" });
+});
+
+test("allowances are dropped when the harness dies and when the level is lowered", async () => {
+  const { sm, ask, finish, until } = setup();
+  const { sid } = await sm.start("fake", tmpdir(), { approval: "read" });
+  const allow = async () => {
+    const r = await ask(sid, "exec", "Bash");
+    sm.approve(sid, (r as { approvalId: string }).approvalId, "allow", undefined, "session");
+    await finish(sid);
+  };
+  await allow();
+  await sm.send(sid, "crash");
+  await until(sid, (e) => e.k === "session_state" && e.state === "dead");
+  await sm.start("fake", tmpdir(), { sid });
+  const r = await ask(sid, "exec", "Bash");
+  expect(r.k).toBe("approval_request");
+  sm.approve(sid, (r as { approvalId: string }).approvalId, "allow", undefined, "session");
+  await finish(sid);
+  await sm.update(sid, { approval: "trust" }); // widening keeps them
+  expect(await ask(sid, "exec", "Bash")).toMatchObject({ k: "approval_auto", why: "session" });
+  await finish(sid);
+  await sm.update(sid, { approval: "normal" });
+  expect(await ask(sid, "exec", "Bash")).toMatchObject({ k: "approval_request" });
+});
+
+test("configure failure: a lowered level is still recorded and the harness restarts with it; anything else changes nothing", async () => {
+  const { sm, fake } = setup();
+  const { sid } = await sm.start("fake", tmpdir(), { approval: "yolo" });
+  fake.configureError = new Error("refused");
+  await sm.update(sid, { approval: "normal" });
+  expect(sm.index().find((s) => s.sid === sid)).toMatchObject({ approval: "normal", state: "dormant" });
+  await sm.send(sid, "hi");
+  expect(fake.started.at(-1)).toMatchObject({ approval: "normal" });
+  await expect(sm.update(sid, { approval: "yolo" })).rejects.toThrow("refused");
+  await expect(sm.update(sid, { model: "fake-large" })).rejects.toThrow("refused");
+  expect(sm.index().find((s) => s.sid === sid)).toMatchObject({ approval: "normal" });
+  expect(sm.index().find((s) => s.sid === sid)?.model).toBeUndefined();
+});

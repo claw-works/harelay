@@ -1,5 +1,5 @@
 import type { Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
-import { editsInside } from "../paths";
+import { insideProject } from "../paths";
 import { AsyncQueue } from "../util/async-queue";
 import { childEnv } from "../util/env";
 import { RpcError, StdioRpc } from "../util/jsonrpc";
@@ -182,10 +182,13 @@ class CodexSession implements HarnessSession {
       const input = isCmd
         ? { command: p.command, cwd: p.cwd, kind: p.kind, networkApprovalContext: p.networkApprovalContext ?? undefined }
         : { reason: p.reason ?? undefined, changes };
-      const paths = Array.isArray(changes) ? changes.map((c) => c?.path) : [];
+      // An update can also move the file (PatchChangeKind.move_path): the destination must be inside too.
+      const paths = Array.isArray(changes) ? changes.flatMap((c) => [c?.path, ...[c?.kind?.move_path, c?.kind?.movePath].filter((m) => m != null)]) : [];
+      const network = isCmd && p.networkApprovalContext != null;
       this.events.push({
         k: "approval_request", approvalId, tool: isCmd ? "Bash" : "Edit", input, ...(p.reason ? { reason: p.reason } : {}),
-        kind: isCmd ? "exec" : editsInside(this.cwd, paths) ? "edit" : "other", key: isCmd ? "command" : "file_change",
+        kind: isCmd ? (network ? "other" : "exec") : insideProject(this.cwd, paths) ? "edit" : "other",
+        key: network ? "network" : isCmd ? "command" : "file_change",
       });
     });
   }

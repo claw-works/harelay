@@ -82,7 +82,7 @@ test("command and file approvals answer accept / decline back to the server", as
   const s = await a.start({ cwd: "/tmp/ap" });
   s.send("go");
   expect(await collect(s, (e) => e.length === 1)).toEqual([
-    { k: "approval_request", approvalId: "c1", tool: "Bash", input: { command: "ls", cwd: "/w", kind: "command", networkApprovalContext: { host: "x.dev", protocol: "https" } }, reason: "why", kind: "exec", key: "command" },
+    { k: "approval_request", approvalId: "c1", tool: "Bash", input: { command: "ls", cwd: "/w", kind: "command", networkApprovalContext: { host: "x.dev", protocol: "https" } }, reason: "why", kind: "other", key: "network" },
   ]);
   s.respondApproval("c1", "allow");
   expect(await collect(s, (e) => e.length === 2)).toEqual([
@@ -361,4 +361,32 @@ test("models() maps model/list, hidden ones dropped", async () => {
     { id: "a", model: "gpt-a", displayName: "GPT A", hidden: false }, { id: "h", model: "gpt-h", displayName: "Hidden", hidden: true }, { id: "n", model: 5 },
   ], nextCursor: null } }] });
   expect(await a.models()).toEqual([{ id: "gpt-a", name: "GPT A" }]);
+});
+
+test("a file change that moves a file out of cwd is other, not edit; a network approval has its own key", async () => {
+  const changes = [{ path: "/tmp/in/a.txt", kind: { type: "update", move_path: "/Users/someone/.zshenv" }, diff: "x" }];
+  const camel = [{ path: "/tmp/in/a.txt", kind: { type: "update", movePath: "/etc/x" }, diff: "x" }];
+  const inside = [{ path: "/tmp/in/a.txt", kind: { type: "update", move_path: "/tmp/in/b.txt" }, diff: "x" }];
+  const fileAsk = (id: string, c: object) => [
+    N("item/started", { item: { type: "fileChange", id, changes: c, status: "inProgress" } }),
+    { request: { method: "item/fileChange/requestApproval", params: { threadId: "$params.threadId", turnId: "u1", itemId: id } } },
+  ];
+  const a = fake({
+    ...newThread,
+    "turn/start": [
+      { reply: { turn: { id: "u1" } } }, ...fileAsk("f1", changes), ...fileAsk("f2", camel), ...fileAsk("f3", inside),
+      { request: { method: "item/commandExecution/requestApproval", params: { threadId: "$params.threadId", turnId: "u1", itemId: "c1", command: "curl x", networkApprovalContext: { host: "x.dev", protocol: "https" } } } },
+    ],
+  });
+  const s = await a.start({ cwd: "/tmp/in" });
+  s.send("go");
+  const got: unknown[] = [];
+  for (const id of ["f1", "f2", "f3", "c1"]) {
+    const evs = await collect(s, (e) => e.some((x) => x.k === "approval_request"));
+    const r = evs.find((e) => e.k === "approval_request")!;
+    if (r.k === "approval_request") got.push([r.approvalId, r.kind, r.key]);
+    s.respondApproval(id, "allow");
+  }
+  expect(got).toEqual([["f1", "other", "file_change"], ["f2", "other", "file_change"], ["f3", "edit", "file_change"], ["c1", "other", "network"]]);
+  await s.close();
 });
