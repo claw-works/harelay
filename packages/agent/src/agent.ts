@@ -235,7 +235,7 @@ export class Agent {
       case "list_index":
         return reply({ t: "index", reqId: m.reqId, index: this.index() });
       case "project_add":
-        this.registry.addProject({ path: m.path, name: m.name, color: m.color });
+        this.registry.addProject({ path: m.path, name: m.name, color: m.color, create: m.create === true });
         return reply({ t: "index", reqId: m.reqId, index: this.index() });
       case "project_update":
         this.registry.updateProject(checkId(m.id), { name: m.name, color: m.color });

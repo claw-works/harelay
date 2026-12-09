@@ -1,5 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import { getNet } from "../../../app";
+import { RequestError } from "../../../lib/net";
 import { agentReady, type AgentView } from "../../../lib/store";
 import { baseName } from "../../parts";
 import { Dialog, Swatches, useAction } from "./Dialog";
@@ -23,7 +24,16 @@ export function ProjectAdd(props: { a: AgentView; onClose: () => void }) {
 
   const known = new Set(a.projects.map((p) => p.path));
   const candidates = a.dirs.filter((d) => !known.has(d.path)).slice(0, 20);
-  const add = async (p: string, n?: string, c?: string) => { if (await go(() => net.addProject(a.id, p, n, c))) onClose(); };
+  // A typed path that doesn't exist yet: offer to create it (the agent re-checks where it may go).
+  const [missing, setMissing] = useState<string | null>(null);
+  const add = async (p: string, n?: string, c?: string, create = false) => {
+    setMissing(null);
+    const ok = await go(() => net.addProject(a.id, p, n, c, create).catch((e) => {
+      if (!create && e instanceof RequestError && e.code === "not_found") setMissing(p);
+      throw e;
+    }));
+    if (ok) onClose();
+  };
 
   return (
     <Dialog title="添加项目" wide dismissOnBackdrop={false} onClose={onClose} onSubmit={() => path.trim() && add(path.trim(), name.trim() || undefined, color)} footer={<>
@@ -54,6 +64,9 @@ export function ProjectAdd(props: { a: AgentView; onClose: () => void }) {
       </label>
       <div class="dk-field"><span>颜色（可选）</span><Swatches value={color} onChange={setColor} label="颜色" /></div>
       {err && <div class="dk-err" role="alert">{err}</div>}
+      {missing && missing === path.trim() && (
+        <button type="button" class="dk-btn" disabled={busy} onClick={() => add(missing, name.trim() || undefined, color, true)}>创建目录并添加</button>
+      )}
     </Dialog>
   );
 }

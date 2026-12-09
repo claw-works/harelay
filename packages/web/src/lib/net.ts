@@ -218,7 +218,7 @@ export class Net {
     this.takeIndex(agentId, index);
   }
 
-  addProject(agentId: DeviceId, path: string, name?: string, color?: string) { return this.indexRequest(agentId, { t: "project_add", path, name, color }); }
+  addProject(agentId: DeviceId, path: string, name?: string, color?: string, create?: boolean) { return this.indexRequest(agentId, { t: "project_add", path, name, color, create }); }
   updateProject(agentId: DeviceId, id: string, p: { name?: string; color?: string }) { return this.indexRequest(agentId, { t: "project_update", id, ...p }); }
   removeProject(agentId: DeviceId, id: string) { return this.indexRequest(agentId, { t: "project_remove", id }); }
   addBot(agentId: DeviceId, b: BotFields) { return this.indexRequest(agentId, { t: "bot_add", ...b }); }

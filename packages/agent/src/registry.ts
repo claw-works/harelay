@@ -1,5 +1,5 @@
-import { chmodSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
-import { basename, isAbsolute, join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { Bot, Project, SessionRecord } from "@harelay/protocol";
 import { HarelayError } from "./errors";
 import { botHomeId, clashesWithHome, hasGitSegment, realpathPlain } from "./paths";
@@ -86,24 +86,43 @@ export class Registry {
   bots(): Bot[] { return this.data.bots.map((x) => ({ ...x })); }
   sessions(): SessionRecord[] { return this.data.sessions.map((x) => ({ ...x })); }
 
-  private realProjectPath(path: unknown): string {
+  /** Realpath of a project dir. With create, a missing dir (and its parents) is made once the would-be path passes the same checks. */
+  private realProjectPath(path: unknown, create = false): string {
     if (typeof path !== "string" || path.length > 4096 || !isAbsolute(path)) throw bad("项目路径必须是绝对路径");
+    if (create && !existsSync(path)) this.createProjectDir(path);
+    if (!existsSync(path)) throw new HarelayError("not_found", `目录不存在: ${path}`); // stat only: never opens a FIFO
     let real: string;
     try {
       real = realpathPlain(path);
       if (!statSync(real).isDirectory()) throw 0;
-    } catch { throw bad(`项目路径不是已存在的目录: ${path}`); }
+    } catch { throw bad(`项目路径不是目录: ${path}`); }
+    this.checkProjectDir(real);
+    return real;
+  }
+
+  private checkProjectDir(real: string) {
     let h = this.home;
     try { h = realpathPlain(this.home); } catch { /* home not created yet */ }
     const isBotHome = (p: string) => { const id = botHomeId(h, p); return this.data.bots.some((b) => b.id === id); };
     if (hasGitSegment(real)) throw bad("项目目录不能是 .git 目录或其中的目录");
     if (clashesWithHome(h, real, isBotHome)) throw bad("项目目录不能是 harelay 配置目录、它的上级目录或其中的目录（Bot 家目录除外）");
-    return real;
   }
 
-  addProject(input: { path: string; name?: string; color?: string }): Project {
+  private createProjectDir(path: string) {
+    const target = resolve(path); // drops "." / ".." segments
+    let base = dirname(target);
+    while (!existsSync(base)) base = dirname(base);
+    let realBase: string;
+    try { realBase = realpathPlain(base); } catch { throw bad(`无法创建目录: ${path}`); }
+    if (!statSync(realBase).isDirectory()) throw bad(`无法创建目录，路径上有同名文件: ${base}`);
+    this.checkProjectDir(join(realBase, relative(base, target))); // refuse before anything is created
+    try { mkdirSync(target, { recursive: true, mode: 0o755 }); }
+    catch (e) { throw bad(`没有权限创建目录或创建失败: ${path}（${(e as NodeJS.ErrnoException).code ?? "error"}）`); }
+  }
+
+  addProject(input: { path: string; name?: string; color?: string; create?: boolean }): Project {
     if (this.data.projects.length >= MAX_PROJECTS) throw bad(`项目最多 ${MAX_PROJECTS} 个`);
-    const real = this.realProjectPath(input.path);
+    const real = this.realProjectPath(input.path, input.create === true);
     for (const p of this.data.projects) {
       try { if (realpathPlain(p.path) === real) throw bad("该目录已经添加过了"); } catch (e) { if (e instanceof HarelayError) throw e; }
     }

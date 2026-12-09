@@ -54,7 +54,7 @@ export type PhoneToAgent =
   | { t: "list_sessions"; reqId: string; harness: string; cwd?: string }
   | { t: "start_session"; reqId: string; harness: string; cwd?: string; resumeId?: string; projectId?: string; botId?: string }
   | { t: "list_index"; reqId: string }
-  | { t: "project_add"; reqId: string; path: string; name?: string; color?: string }
+  | { t: "project_add"; reqId: string; path: string; name?: string; color?: string; create?: boolean } // create: make the dir if missing
   | { t: "project_update"; reqId: string; id: string; name?: string; color?: string }
   | { t: "project_remove"; reqId: string; id: string }
   | { t: "bot_add"; reqId: string; name: string; avatar: string; color: string; harness: string; instructions: string }

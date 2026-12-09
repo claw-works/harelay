@@ -40,7 +40,8 @@ test("project path validation", () => {
   const r = new Registry({ home });
   const file = join(root, "f"); writeFileSync(file, "x");
   const link = join(root, "link"); symlinkSync(proj, link);
-  for (const path of ["rel/dir", join(root, "nope"), file, home, root, 5 as any]) expect(code(() => r.addProject({ path }))).toBe("bad_request");
+  for (const path of ["rel/dir", file, home, root, 5 as any]) expect(code(() => r.addProject({ path }))).toBe("bad_request");
+  expect(code(() => r.addProject({ path: join(root, "nope") }))).toBe("not_found"); // the UI offers to create it
   const p = r.addProject({ path: proj });
   expect(p.path).toBe(proj);
   expect(code(() => r.addProject({ path: proj }))).toBe("bad_request");
@@ -184,4 +185,28 @@ test.skipIf(process.platform === "win32")("a FIFO project path is rejected witho
   Bun.spawnSync(["mkfifo", ff]);
   symlinkSync(ff, join(root, "lf"));
   for (const path of [ff, join(root, "lf")]) expect(code(() => r.addProject({ path }))).toBe("bad_request");
+});
+
+test("create: makes a missing project directory (and parents), but never where a project couldn't live", () => {
+  const r = new Registry({ home, debounceMs: 0 });
+  const want = join(root, "new/deep/app");
+  const p = r.addProject({ path: want, create: true });
+  expect(statSync(want).isDirectory()).toBe(true);
+  expect(p.name).toBe("app");
+  expect(code(() => r.addProject({ path: join(root, "x/../y"), create: true }))).toBe("none"); // normalised, created as root/y
+  expect(statSync(join(root, "y")).isDirectory()).toBe(true);
+  // forbidden targets are refused before anything is created
+  for (const path of [join(home, "sub"), join(proj, ".git/hooks/x"), join(root, "a/.git")]) {
+    expect(code(() => r.addProject({ path, create: true }))).toBe("bad_request");
+  }
+  expect(() => statSync(join(home, "sub"))).toThrow();
+  expect(() => statSync(join(root, "a"))).toThrow();
+  // a file in the way, and no permission
+  writeFileSync(join(root, "f"), "x");
+  expect(code(() => r.addProject({ path: join(root, "f/sub"), create: true }))).toBe("bad_request");
+  if (process.getuid?.() !== 0) {
+    mkdirSync(join(root, "ro")); chmodSync(join(root, "ro"), 0o500);
+    expect(code(() => r.addProject({ path: join(root, "ro/sub"), create: true }))).toBe("bad_request");
+    chmodSync(join(root, "ro"), 0o700);
+  }
 });
