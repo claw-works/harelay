@@ -1,7 +1,8 @@
-import type { Bot } from "@harelay/protocol";
+import type { ApprovalLevel, Bot } from "@harelay/protocol";
 import { useState } from "preact/hooks";
 import { getNet } from "../../../app";
 import type { AgentView } from "../../../lib/store";
+import { LevelSelect, ModelSelect } from "../../chat/SessionControls";
 import { PALETTE } from "../state";
 import { BOT_DELETE } from "../Sidebar";
 import { Dialog, Swatches, useAction } from "./Dialog";
@@ -18,6 +19,8 @@ export function BotEditor(props: { a: AgentView; bot?: Bot; onClose: () => void 
   const [avatar, setAvatar] = useState(bot?.avatar ?? EMOJI[0]);
   const [color, setColor] = useState(bot?.color ?? PALETTE[0]);
   const [harness, setHarness] = useState(bot?.harness ?? a.harnesses[0] ?? "");
+  const [model, setModel] = useState(bot?.model ?? "");
+  const [approval, setApproval] = useState<ApprovalLevel>(bot?.approval ?? "normal");
   const [instructions, setInstructions] = useState(bot?.instructions ?? "");
   const [confirming, setConfirming] = useState(false);
   const { go, busy, err } = useAction();
@@ -26,7 +29,7 @@ export function BotEditor(props: { a: AgentView; bot?: Bot; onClose: () => void 
 
   const save = async () => {
     if (!ok) return;
-    const f = { name: name.trim(), avatar, color, harness, instructions };
+    const f = { name: name.trim(), avatar, color, harness, instructions, model, approval };
     if (await go(() => (bot ? net.updateBot(a.id, bot.id, f) : net.addBot(a.id, f)))) onClose();
   };
   const remove = async () => { if (bot && (await go(() => net.removeBot(a.id, bot.id)))) onClose(); };
@@ -48,9 +51,17 @@ export function BotEditor(props: { a: AgentView; bot?: Bot; onClose: () => void 
           <input value={name} maxLength={40} placeholder="例如：文档助手" onInput={(e) => setName(e.currentTarget.value)} />
         </label>
         <label class="dk-field"><span>默认 harness</span>
-          <select value={harness} onChange={(e) => setHarness(e.currentTarget.value)}>
+          <select value={harness} onChange={(e) => { setHarness(e.currentTarget.value); setModel(""); }}>
             {harnesses.map((h) => <option key={h} value={h}>{h}</option>)}
           </select>
+        </label>
+      </div>
+      <div class="dk-inline">
+        <label class="dk-field grow"><span>默认模型</span>
+          <ModelSelect agentId={a.id} harness={harness} value={model} onChange={setModel} label="默认模型" />
+        </label>
+        <label class="dk-field grow"><span>默认审批</span>
+          <LevelSelect value={approval} onChange={setApproval} label="默认审批" />
         </label>
       </div>
       <div class="dk-field"><span>头像</span>

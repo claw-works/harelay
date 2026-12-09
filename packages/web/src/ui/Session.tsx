@@ -2,6 +2,7 @@ import { navigate } from "../router";
 import { getNet, run, store } from "../app";
 import { sessionKey, sessionTitle } from "../lib/store";
 import { Composer } from "./chat/Composer";
+import { SessionControls } from "./chat/SessionControls";
 import { Transcript, useSessionSync } from "./chat/Transcript";
 import { Bar, Banner, StateBadge } from "./parts";
 
@@ -29,6 +30,7 @@ export function Session(props: { agentId: string; sid: string }) {
       </Bar>
       <Banner />
       <main class="session">
+        <SessionControls agentId={agentId} sid={sid} />
         <div class="sub wrap">{a.name} · {s.harness} · {s.cwd}</div>
         <Transcript agentId={agentId} sid={sid} />
         {s.state === "dead" && (

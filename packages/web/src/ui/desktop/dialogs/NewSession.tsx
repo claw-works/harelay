@@ -1,7 +1,9 @@
 import { useState } from "preact/hooks";
+import type { ApprovalLevel } from "@harelay/protocol";
 import { getNet, store } from "../../../app";
 import type { AgentView } from "../../../lib/store";
 import { dialog, openSession } from "../state";
+import { LevelSelect, ModelSelect } from "../../chat/SessionControls";
 import { Dialog, useAction } from "./Dialog";
 
 /** Target is a project ("p:<id>") or a bot's home directory ("b:<id>"). */
@@ -13,16 +15,22 @@ export function NewSession(props: { a: AgentView; onClose: () => void }) {
   const [target, setTarget] = useState(first);
   const [harnessPick, setHarness] = useState("");
   const [asBot, setAsBot] = useState("");
+  const [modelPick, setModel] = useState<string | null>(null); // null: the bot's default
+  const [levelPick, setLevel] = useState<ApprovalLevel | null>(null);
   const { go, busy, err } = useAction();
 
   const [kind, id] = [target.slice(0, 1), target.slice(2)];
   const targetBot = kind === "b" ? a.bots.find((b) => b.id === id) : undefined;
   const harness = harnessPick || (targetBot && a.harnesses.includes(targetBot.harness) ? targetBot.harness : a.harnesses[0] ?? "");
   const none = !a.projects.length && !a.bots.length;
+  const defBot = targetBot ?? a.bots.find((b) => b.id === asBot);
+  // the bot's model belongs to its harness
+  const model = modelPick ?? (defBot?.harness === harness ? defBot.model ?? "" : "");
+  const approval = levelPick ?? defBot?.approval ?? "normal";
 
   const start = async () => {
     if (!target || !harness) return;
-    const o = kind === "p" ? { projectId: id, botId: asBot || undefined } : { botId: id };
+    const o = { ...(kind === "p" ? { projectId: id, botId: asBot || undefined } : { botId: id }), model, approval };
     await go(async () => {
       const sid = await getNet().startSession(a.id, harness, undefined, o);
       openSession(a.id, sid, true);
@@ -46,25 +54,33 @@ export function NewSession(props: { a: AgentView; onClose: () => void }) {
       ) : (
         <>
           <label class="dk-field"><span>在哪里</span>
-            <select value={target} onChange={(e) => { setTarget(e.currentTarget.value); setHarness(""); setAsBot(""); }}>
+            <select value={target} onChange={(e) => { setTarget(e.currentTarget.value); setHarness(""); setAsBot(""); setModel(null); setLevel(null); }}>
               {a.projects.length > 0 && <optgroup label="项目">{a.projects.map((p) => <option key={p.id} value={`p:${p.id}`}>项目 · {p.name}</option>)}</optgroup>}
               {a.bots.length > 0 && <optgroup label="Bot 家目录">{a.bots.map((b) => <option key={b.id} value={`b:${b.id}`}>Bot · {b.name}</option>)}</optgroup>}
             </select>
           </label>
           <label class="dk-field"><span>harness</span>
-            <select value={harness} onChange={(e) => setHarness(e.currentTarget.value)} disabled={!a.harnesses.length}>
+            <select value={harness} onChange={(e) => { setHarness(e.currentTarget.value); setModel(null); }} disabled={!a.harnesses.length}>
               {a.harnesses.map((h) => <option key={h} value={h}>{h}</option>)}
             </select>
           </label>
           {!a.harnesses.length && <div class="dk-err">电脑上没有可用的 harness。</div>}
           {kind === "p" && a.bots.length > 0 && (
             <label class="dk-field"><span>以 Bot 身份参与</span>
-              <select value={asBot} onChange={(e) => setAsBot(e.currentTarget.value)}>
+              <select value={asBot} onChange={(e) => { setAsBot(e.currentTarget.value); setModel(null); setLevel(null); }}>
                 <option value="">无</option>
                 {a.bots.map((b) => <option key={b.id} value={b.id}>{b.avatar} {b.name}</option>)}
               </select>
             </label>
           )}
+          <div class="dk-inline">
+            <label class="dk-field grow"><span>模型</span>
+              <ModelSelect agentId={a.id} harness={harness} value={model} onChange={setModel} />
+            </label>
+            <label class="dk-field grow"><span>审批</span>
+              <LevelSelect value={approval} onChange={setLevel} />
+            </label>
+          </div>
         </>
       )}
       {!a.reachable && <div class="dk-err">电脑现在不在线。</div>}

@@ -293,3 +293,15 @@ test("sessionTitle: untitled sessions show the dir name, except in a bot home (a
   expect(sessionTitle({ ...base, cwd: "/p/proj", botId: "b", projectId: "p" })).toBe("proj");
   expect(sessionTitle({ ...base, cwd: "/p/proj", title: "修 bug" })).toBe("修 bug");
 });
+
+test("model and approval follow the index, cleared when it drops them; pending approvals keep their key", () => {
+  const s = setup();
+  s.applyIndex("A", idx([{ sid: "s1", model: "m1", approval: "trust" }]));
+  expect(s.sessions.value[sessionKey("A", "s1")]).toMatchObject({ model: "m1", approval: "trust" });
+  const before = s.sessionsListKey.value;
+  s.applyIndex("A", idx([{ sid: "s1" }]));
+  expect(s.sessions.value[sessionKey("A", "s1")]).toMatchObject({ model: undefined, approval: undefined });
+  expect(s.sessionsListKey.value).not.toBe(before); // controls re-render on it
+  s.applyEvent("A", ev("s1", 1, { k: "approval_request", approvalId: "a1", tool: "Bash", input: {}, kind: "exec", key: "Bash" }));
+  expect(s.sessions.value[sessionKey("A", "s1")].pending[0]).toMatchObject({ kind: "exec", key: "Bash" });
+});

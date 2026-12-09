@@ -1,4 +1,4 @@
-import { generateIdentity, identityFromJson, identityToJson, type DeviceId, type Identity, type Index, type IndexSession } from "@harelay/protocol";
+import { APPROVAL_LEVELS, generateIdentity, identityFromJson, identityToJson, type DeviceId, type Identity, type Index, type IndexSession } from "@harelay/protocol";
 
 /** The subset of Web Storage we use; localStorage in the browser, memoryKV() in tests. */
 export interface KV {
@@ -63,6 +63,7 @@ export function cleanIndex(x: any): Index | null {
       .filter((l: any) => l && str(l.sid) && str(l.harness) && str(l.cwd) && str(l.state))
       .map((l: any): IndexSession => ({
         ...l, title: str(l.title) ? l.title : "", epoch: str(l.epoch) ? l.epoch : "", lastSeq: typeof l.lastSeq === "number" ? l.lastSeq : 0,
+        model: str(l.model) ? l.model : undefined, approval: APPROVAL_LEVELS.includes(l.approval) ? l.approval : undefined,
       })),
   };
 }

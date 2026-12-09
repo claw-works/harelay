@@ -2,7 +2,7 @@ import type { Decision } from "@harelay/protocol";
 import { formatInput, isTruncatedInput, type Item } from "../../lib/transcript";
 
 /** `live`: still pending in the store. The transcript can say pending while the store no longer has it (stale after a sync): not actionable. */
-export function ApprovalCard(props: { item: Extract<Item, { kind: "approval" }>; live: boolean; busy: boolean; onDecide: (approvalId: string, d: Decision) => void }) {
+export function ApprovalCard(props: { item: Extract<Item, { kind: "approval" }>; live: boolean; busy: boolean; onDecide: (approvalId: string, d: Decision, scope?: "session") => void }) {
   const it = props.item;
   const done = !props.live;
   return (
@@ -17,6 +17,7 @@ export function ApprovalCard(props: { item: Extract<Item, { kind: "approval" }>;
         <div class="actions">
           <button class="danger" disabled={props.busy} onClick={() => props.onDecide(it.approvalId, "deny")}>拒绝</button>
           <button disabled={props.busy} onClick={() => props.onDecide(it.approvalId, "allow")}>允许</button>
+          {it.scopeKey && <button class="ghost" disabled={props.busy} onClick={() => props.onDecide(it.approvalId, "allow", "session")}>本会话都允许</button>}
         </div>
       )}
     </div>

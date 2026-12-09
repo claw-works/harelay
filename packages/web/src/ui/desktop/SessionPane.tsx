@@ -2,6 +2,7 @@ import { getNet, run, store } from "../../app";
 import { sessionTitle, type AgentView } from "../../lib/store";
 import { relativeTime } from "../../lib/desktop";
 import { Composer } from "../chat/Composer";
+import { SessionControls } from "../chat/SessionControls";
 import { Transcript, useSessionSync } from "../chat/Transcript";
 import { StateBadge } from "../parts";
 import { BotAvatar, HarnessGlyph, StatusIcon } from "./icons";
@@ -32,6 +33,7 @@ export function SessionPane(props: { agentId: string; sid: string }) {
         {project?.branch && <span class="mono">· {project.branch}</span>}
         {bot && <span class="dk-crumb-bot"><BotAvatar bot={bot} />{bot.name}</span>}
         <span class="grow" />
+        <SessionControls agentId={agentId} sid={sid} />
         <StateBadge state={s.state} />
       </div>
       <div class="dk-scroll">

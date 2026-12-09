@@ -1,7 +1,7 @@
 import { effect } from "@preact/signals-core";
 import {
   PeerCrypto, RelayClient, deviceIdOf, publicKeyOf,
-  type AgentToPhone, type Decision, type DeviceId, type ErrorCode, type Identity, type Index, type PairPayload, type PhoneToAgent, type WsRoot,
+  type AgentToPhone, type ApprovalLevel, type Decision, type DeviceId, type ErrorCode, type Identity, type Index, type ModelInfo, type PairPayload, type PhoneToAgent, type WsRoot,
 } from "@harelay/protocol";
 import { tabKey } from "./desktop";
 import { sessionKey, type Store } from "./store";
@@ -29,7 +29,9 @@ export interface NetOptions {
   cache?: KV;
 }
 
-type BotFields = { name: string; avatar: string; color: string; harness: string; instructions: string };
+/** model "" = the harness default. */
+type Config = { model?: string; approval?: ApprovalLevel };
+type BotFields = { name: string; avatar: string; color: string; harness: string; instructions: string } & Config;
 
 function randomPrefix(): string {
   const b = crypto.getRandomValues(new Uint8Array(6)); // 6 bytes = 8 base64 chars
@@ -46,6 +48,7 @@ export class Net {
   private pairWaiters = new Map<DeviceId, { relay: string; resolve: (agentName: string) => void; reject: (e: Error) => void }>();
   private syncing = new Set<string>();
   private refreshing = new Map<DeviceId, Promise<void>>();
+  private models = new Map<string, Promise<ModelInfo[]>>();
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private running = false;
@@ -224,7 +227,24 @@ export class Net {
   addBot(agentId: DeviceId, b: BotFields) { return this.indexRequest(agentId, { t: "bot_add", ...b }); }
   updateBot(agentId: DeviceId, id: string, b: Partial<BotFields>) { return this.indexRequest(agentId, { t: "bot_update", id, ...b }); }
   removeBot(agentId: DeviceId, id: string) { return this.indexRequest(agentId, { t: "bot_remove", id }); }
-  updateSession(agentId: DeviceId, sid: string, p: { title?: string; archived?: boolean }) { return this.indexRequest(agentId, { t: "session_update", sid, ...p }); }
+  updateSession(agentId: DeviceId, sid: string, p: { title?: string; archived?: boolean } & Config) { return this.indexRequest(agentId, { t: "session_update", sid, ...p }); }
+
+  /** Cached per computer and harness; an empty list (or a failure) is asked again next time: Kiro lists models only once one of its sessions opened. */
+  listModels(agentId: DeviceId, harness: string): Promise<ModelInfo[]> {
+    const k = `${agentId}\u0000${harness}`;
+    let p = this.models.get(k);
+    if (!p) {
+      p = this.request(agentId, { t: "list_models", harness }).then((r) => {
+        if (r.t !== "models" || !Array.isArray(r.items)) throw new RequestError("internal", "意外的回复");
+        const items = r.items.filter((m) => m && typeof m.id === "string" && typeof m.name === "string");
+        if (!items.length) this.models.delete(k);
+        return items;
+      });
+      p.catch(() => this.models.delete(k));
+      this.models.set(k, p);
+    }
+    return p;
+  }
 
   // workspace: error replies (forbidden, conflict, too_large, not_git…) arrive as RequestError with that code
   async fsList(agentId: DeviceId, root: WsRoot, path: string) {
@@ -273,7 +293,7 @@ export class Net {
   }
 
   /** With a known resumeId the agent wakes that session and answers with its existing sid. */
-  async startSession(agentId: DeviceId, harness: string, cwd?: string, o: { resumeId?: string; projectId?: string; botId?: string } = {}): Promise<string> {
+  async startSession(agentId: DeviceId, harness: string, cwd?: string, o: { resumeId?: string; projectId?: string; botId?: string } & Config = {}): Promise<string> {
     const r = await this.request(agentId, { t: "start_session", harness, cwd, ...o });
     if (r.t !== "session_started") throw new RequestError("internal", "意外的回复");
     this.store.ensureSession(agentId, { sid: r.sid, harness: r.harness, cwd: r.cwd, resumeId: r.resumeId, projectId: o.projectId, botId: o.botId });
@@ -286,8 +306,9 @@ export class Net {
     try { await this.request(agentId, { t: "send", sid, text }); } finally { this.store.clearWaking(agentId, sid); } // the agent answers once the harness is up
   }
   async interrupt(agentId: DeviceId, sid: string) { await this.request(agentId, { t: "interrupt", sid }); }
-  async approve(agentId: DeviceId, sid: string, approvalId: string, decision: Decision) {
-    await this.request(agentId, { t: "approval_response", sid, approvalId, decision });
+  /** scope "session" (allow only): also allow this request's kind of action for the rest of the session. */
+  async approve(agentId: DeviceId, sid: string, approvalId: string, decision: Decision, scope?: "session") {
+    await this.request(agentId, { t: "approval_response", sid, approvalId, decision, ...(scope && decision === "allow" ? { scope } : {}) });
   }
   /** The agent closes the harness; the session stays listed as dormant. */
   async closeSession(agentId: DeviceId, sid: string) { await this.request(agentId, { t: "close_session", sid }); }

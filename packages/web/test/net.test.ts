@@ -96,6 +96,34 @@ test("approvals flow through the store", async () => {
   expect(session(store, agentId, sid).events.some((e) => e.ev.k === "tool_result" && e.ev.ok)).toBe(true);
 });
 
+test("allow for this session: the next request of that kind is allowed by the agent and shown as approval_auto", async () => {
+  const { store, net } = phone();
+  const { agentId } = await pairedAgent([net], "box-scope");
+  const sid = await net.startSession(agentId, "fake", PROJ);
+  await net.send(agentId, sid, "approve ls");
+  await until(() => session(store, agentId, sid).pending.length === 1);
+  expect(session(store, agentId, sid).pending[0]).toMatchObject({ kind: "exec", key: "Bash" });
+  await net.approve(agentId, sid, session(store, agentId, sid).pending[0].approvalId, "allow", "session");
+  await until(() => session(store, agentId, sid).state === "idle");
+  await net.send(agentId, sid, "approve pwd");
+  await until(() => session(store, agentId, sid).events.some((e) => e.ev.k === "approval_auto" && e.ev.why === "session"));
+  expect(session(store, agentId, sid).pending).toEqual([]);
+});
+
+test("models are listed per harness and cached; model and level are set at start and changed later", async () => {
+  const { store, net } = phone();
+  const { agentId } = await pairedAgent([net], "box-models");
+  const models = await net.listModels(agentId, "fake");
+  expect(models.map((m) => m.id)).toEqual(["fake-small", "fake-large"]);
+  expect(await net.listModels(agentId, "fake")).toBe(models);
+  await expect(net.listModels(agentId, "nope")).rejects.toMatchObject({ code: "harness_unavailable" });
+  const sid = await net.startSession(agentId, "fake", PROJ, { model: "fake-large", approval: "read" });
+  await until(() => session(store, agentId, sid).model === "fake-large");
+  expect(session(store, agentId, sid).approval).toBe("read");
+  await net.updateSession(agentId, sid, { model: "", approval: "yolo" });
+  expect(session(store, agentId, sid)).toMatchObject({ model: undefined, approval: "yolo" });
+});
+
 test("errors from the agent reject with their code", async () => {
   const { net } = phone();
   const { agentId } = await pairedAgent([net], "box-errors");
@@ -268,14 +296,15 @@ test("index: a project added on one phone reaches the other; the index is cached
 test("index: bots are added, opened (same main chat twice) and removed", async () => {
   const { store, net } = phone();
   const { agentId } = await pairedAgent([net], "box-bots");
-  await net.addBot(agentId, { name: "Ann", avatar: "🤖", color: "#123456", harness: "fake", instructions: "be brief" });
+  await net.addBot(agentId, { name: "Ann", avatar: "🤖", color: "#123456", harness: "fake", instructions: "be brief", model: "fake-small", approval: "trust" });
   const bot = store.agents.value[agentId].bots[0];
-  expect(bot).toMatchObject({ name: "Ann", instructions: "be brief" });
+  expect(bot).toMatchObject({ name: "Ann", instructions: "be brief", model: "fake-small", approval: "trust" });
   const sid = await net.openBot(agentId, bot.id);
   expect(await net.openBot(agentId, bot.id)).toBe(sid);
   expect(session(store, agentId, sid).botId).toBe(bot.id);
-  await net.updateBot(agentId, bot.id, { name: "Bea" });
-  expect(store.agents.value[agentId].bots[0].name).toBe("Bea");
+  await net.updateBot(agentId, bot.id, { name: "Bea", model: "" });
+  expect(store.agents.value[agentId].bots[0]).toMatchObject({ name: "Bea", approval: "trust" });
+  expect(store.agents.value[agentId].bots[0].model).toBeUndefined();
   await net.removeBot(agentId, bot.id);
   expect(store.agents.value[agentId].bots).toEqual([]);
 });

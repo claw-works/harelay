@@ -108,3 +108,22 @@ test("a repeated approval id expires the older card; only the newest is pending"
   ]));
   expect(items.map((i) => (i as any).status)).toEqual(["expired", "allow"]);
 });
+
+test("approval_auto is one muted line with the tool and a short input summary", () => {
+  const items = buildTranscript(seq([
+    { k: "approval_auto", approvalId: "a1", tool: "Edit", input: { file_path: "src/a.ts", old_string: "x" }, why: "trust" },
+    { k: "approval_auto", approvalId: "a2", tool: "Bash", input: undefined, why: "session" },
+  ]));
+  expect(items).toEqual([
+    { kind: "auto", key: "1", text: "自动允许（会话信任）· Edit src/a.ts" },
+    { kind: "auto", key: "2", text: "自动允许（本会话）· Bash" },
+  ]);
+});
+
+test("an approval card offers allow-for-session only when the request says what to remember", () => {
+  const items = buildTranscript(seq([
+    { k: "approval_request", approvalId: "a1", tool: "Bash", input: {}, kind: "exec", key: "Bash" },
+    { k: "approval_request", approvalId: "a2", tool: "Bash", input: {} } as HarnessEvent, // an older agent
+  ]));
+  expect(items.map((i) => (i as any).scopeKey)).toEqual(["Bash", undefined]);
+});
