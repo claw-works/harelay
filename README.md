@@ -46,6 +46,20 @@ bun run agent unpair <id-prefix|name>
 
 Agent state (identity key, config, paired peers) lives in `~/.harelay`; set `HARELAY_HOME` to use another directory. For public use put a TLS reverse proxy (Caddy, nginx) in front of the relay and use a `wss://` URL.
 
+### `harelay` command and running in the background
+
+```sh
+(cd packages/agent && bun link)   # once: puts `harelay` on your PATH (same as `bun run agent`)
+
+# keep the agent running after you close the terminal / SSH session
+nohup harelay start > ~/harelay-agent.log 2>&1 &
+
+tail -f ~/harelay-agent.log       # watch it
+pkill -f "harelay start"          # stop it (do this before starting it again; two agents compete)
+```
+
+`harelay pair` can run while the agent is running. `nohup` doesn't survive a reboot; for that use a systemd user service or tmux.
+
 ## Real harnesses
 
 `bun run agent start` registers `claude` (Claude Code via the Agent SDK), `codex` (`codex app-server`) and `kiro` (`kiro-cli acp`), and prints the ones that are actually available, e.g. `harnesses: claude, codex, kiro`. Set `HARELAY_FAKE=1` to also register the demo harness.
