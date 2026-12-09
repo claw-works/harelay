@@ -42,8 +42,15 @@ test("any .. segment is outside, even one that lands back inside (a symlink befo
 
 test("harness and git config inside the project are not plain edits, in any case", () => {
   const { proj } = tree();
-  for (const p of [".git/hooks/pre-commit", ".GIT/config", ".claude/settings.json", ".Kiro/agents/x.json", ".codex/config.toml", ".mcp.json", "sub/.MCP.json"]) {
+  for (const p of [".amazonq/mcp.json", ".git/hooks/pre-commit", ".GIT/config", ".claude/settings.json", ".Kiro/agents/x.json", ".codex/config.toml", ".mcp.json", "sub/.MCP.json"]) {
     expect([p, insideProject(proj, [p])]).toEqual([p, false]);
   }
   expect(insideProject(proj, ["CLAUDE.md", "docs/.mcp.json.bak"])).toBe(true);
+});
+
+test("a leading ~ is outside: a harness expands it to the home directory", () => {
+  const { proj } = tree();
+  expect(insideProject(proj, ["~/.zshenv"])).toBe(false);
+  expect(insideProject(proj, ["~"])).toBe(false);
+  expect(insideProject(proj, ["src/~notes.md"])).toBe(true); // only a leading ~ expands
 });

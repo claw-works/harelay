@@ -59,18 +59,18 @@ function realOrNull(p: string): string | null {
 }
 
 /** Segments that configure git or a harness: writing there is as good as running a command. */
-const CONFIG_DIRS = new Set([".git", ".claude", ".kiro", ".codex"]);
+const CONFIG_DIRS = new Set([".git", ".claude", ".kiro", ".codex", ".amazonq"]);
 
 /**
  * For approval kinds: true when there is at least one path and every one (relative ones against dir) is inside dir
- * and is not git/harness config (.git, .claude, .kiro, .codex, .mcp.json; any case). Any ".." is outside: the OS
- * resolves a symlink before it, a lexical check doesn't.
+ * and is not git/harness config (.git, .claude, .kiro, .codex, .amazonq, .mcp.json; any case). Any ".." is outside: the OS
+ * resolves a symlink before it, a lexical check doesn't. A leading "~" is outside: harnesses expand it to $HOME.
  */
 export function insideProject(dir: string, paths: unknown[]): boolean {
   const root = realOrNull(dir);
   if (!root || !paths.length) return false;
   return paths.every((p) => {
-    if (typeof p !== "string" || !p || p.split(/[\\/]/).includes("..")) return false;
+    if (typeof p !== "string" || !p || p.startsWith("~") || p.split(/[\\/]/).includes("..")) return false;
     const real = realOrNull(resolve(dir, p));
     if (!real || !isAncestorOrSelf(root, real)) return false;
     const segs = relative(root, real).toLowerCase().split(sep);

@@ -92,3 +92,11 @@ test("claudeKind: reads and edits only inside cwd, network fetches and unknown t
     k("NotebookEdit", { file_path: "/w/n.ipynb", notebook_path: "/etc/n.ipynb" }), k("Bash", { command: "ls" }), k("Task", {}),
   ]).toEqual(["edit", "other", "edit", "other", "exec", "other"]);
 });
+
+test("claudeKind: ~ paths and Glob patterns with ~, { or .. are other", () => {
+  const k = (tool: string, input: object) => claudeKind(tool, input, "/w");
+  expect([
+    k("Read", { file_path: "~/.ssh/id_rsa" }), k("Write", { file_path: "~/.zshenv" }), k("Glob", { pattern: "~/**" }), k("Glob", { pattern: "{src,/etc}/*" }),
+    k("Glob", { pattern: "src/..*/x" }), k("Glob", { pattern: "*.ts", path: "~" }), k("Glob", { pattern: "src/**/*.ts" }),
+  ]).toEqual(["other", "other", "other", "other", "other", "other", "read"]);
+});

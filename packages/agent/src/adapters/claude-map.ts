@@ -64,8 +64,8 @@ export function mapHistoryMessage(sm: SessionMessage): HarnessEvent[] {
 /** Where each file tool reads or writes; Grep/Glob default to cwd. */
 const READS: Record<string, (i: Record<string, unknown>, cwd: string) => unknown> = {
   Read: (i) => i.file_path, NotebookRead: (i) => i.notebook_path, LS: (i) => i.path, Grep: (i, cwd) => i.path ?? cwd,
-  // A Glob pattern is a path too: an absolute or ../ pattern searches outside.
-  Glob: (i, cwd) => (typeof i.pattern === "string" && (i.pattern.startsWith("/") || i.pattern.split("/").includes("..")) ? undefined : i.path ?? cwd),
+  // A Glob pattern is a path too: absolute, ~, .. or {a,b} (a brace can hide either) may search outside.
+  Glob: (i, cwd) => (typeof i.pattern === "string" && /^[/~]|\.\.|\{/.test(i.pattern) ? undefined : i.path ?? cwd),
 };
 const EDITS: Record<string, (i: Record<string, unknown>) => unknown> = {
   Edit: (i) => i.file_path, Write: (i) => i.file_path, MultiEdit: (i) => i.file_path, NotebookEdit: (i) => i.notebook_path,

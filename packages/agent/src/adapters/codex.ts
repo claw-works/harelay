@@ -139,6 +139,8 @@ class CodexSession implements HarnessSession {
   /** fileChange `changes` by item id, from item/started until item/completed: the approval request carries none. */
   private changes = new Map<string, unknown>();
   private wasYolo = false;
+  /** The open turn was started with the yolo policy. */
+  private turnYolo = false;
 
   constructor(readonly rpc: StdioRpc, readonly threadId: string, private registry: Map<string, CodexSession>, private cwd: string, private config: SessionConfig) {
     this.resumeId = Promise.resolve(threadId);
@@ -201,6 +203,7 @@ class CodexSession implements HarnessSession {
     // Non-yolo turns send nothing until a yolo turn happened, so the thread keeps the sandbox its config gives it.
     const yolo = this.config.approval === "yolo", policy = yolo ? YOLO : this.wasYolo ? SAFE : {};
     this.wasYolo ||= yolo;
+    this.turnYolo = yolo;
     this.turnStart = this.rpc.request("turn/start", { threadId: this.threadId, input: [{ type: "text", text, text_elements: [] }], ...policy, ...model }).then(
       (r) => { const id = r?.turn?.id; if (id && !this.ended.has(id)) this.currentTurnId ??= id; },
       (e) => this.endTurn({ k: "turn_end", status: "failed", error: e instanceof Error ? e.message : String(e) }),
@@ -219,6 +222,9 @@ class CodexSession implements HarnessSession {
   }
 
   async configure(o: SessionConfig) {
+    // A running yolo turn keeps "never" + dangerFullAccess until it ends; lowering must not wait for that.
+    // Throwing makes SessionManager close the session (close() interrupts the turn) and restart it with the new level.
+    if (this.turnOpen && this.turnYolo && o.approval !== "yolo") throw new Error("Codex 正在以 yolo 运行这一回合，需要重启会话才能降级");
     this.config = { ...o }; // sent with the next turn/start
   }
 

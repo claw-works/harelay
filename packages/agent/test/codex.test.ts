@@ -390,3 +390,35 @@ test("a file change that moves a file out of cwd is other, not edit; a network a
   expect(got).toEqual([["f1", "other", "file_change"], ["f2", "other", "file_change"], ["f3", "edit", "file_change"], ["c1", "other", "network"]]);
   await s.close();
 });
+
+test("lowering from yolo while a yolo turn runs throws (so the session is restarted); otherwise configure just stores", async () => {
+  const a = fake({ ...newThread, "turn/start": [{ reply: { turn: { id: "u1" } } }, N("turn/started", { turn: { id: "u1" } })] });
+  const s = await a.start({ cwd: "/tmp/dn", approval: "yolo" });
+  await s.configure!({ approval: "trust" }); // no turn running: next turn/start carries the safe policy
+  await s.configure!({ approval: "yolo" });
+  s.send("go");
+  await collect(s, () => true);
+  await Bun.sleep(50); // turn/started arrives
+  await s.configure!({ approval: "yolo", model: "m" }); // still yolo: fine
+  await expect(s.configure!({ approval: "normal" })).rejects.toThrow();
+  await s.close();
+});
+
+test("a grantRoot file approval is declined outright, inside cwd or not, never classified", async () => {
+  for (const grantRoot of ["/tmp/gr", "/elsewhere"]) {
+    const a = fake({
+      ...newThread,
+      "turn/start": [
+        { reply: { turn: { id: "u1" } } },
+        { request: { method: "item/fileChange/requestApproval", params: { threadId: "$params.threadId", turnId: "u1", itemId: "f1", grantRoot } } },
+        N("item/agentMessage/delta", { delta: "$answer.result" }),
+      ],
+    });
+    const s = await a.start({ cwd: "/tmp/gr", approval: "yolo" });
+    s.send("go");
+    const evs = await collect(s, (e) => e.some((x) => x.k === "text_delta"));
+    expect(evs.some((e) => e.k === "approval_request")).toBe(false);
+    expect(evs.find((e) => e.k === "text_delta")).toEqual({ k: "text_delta", text: { decision: "decline" } as any });
+    await s.close();
+  }
+});
