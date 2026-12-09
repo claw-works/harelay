@@ -1,0 +1,97 @@
+import type { DeviceId } from "./identity";
+
+// ---- relay framing (visible to relay) ----
+export type ClientToRelay =
+  | { t: "auth"; deviceId: DeviceId; sig: string }
+  | { t: "env"; to: DeviceId; box: string }
+  | { t: "ping" };
+
+export type RelayToClient =
+  | { t: "challenge"; nonce: string }
+  | { t: "auth_ok" }
+  | { t: "env"; from: DeviceId; box: string }
+  | { t: "peer_offline"; to: DeviceId }
+  | { t: "pong" }
+  | { t: "error"; message: string };
+
+// ---- end-to-end application messages (inside box) ----
+export type Decision = "allow" | "deny";
+export type SessionState = "idle" | "running" | "waiting_approval" | "dead" | "dormant";
+
+export type HarnessEvent =
+  | { k: "user_text"; text: string }
+  | { k: "text_delta"; text: string }
+  | { k: "text"; text: string }
+  | { k: "tool_call"; callId: string; tool: string; input: unknown }
+  | { k: "tool_result"; callId: string; ok: boolean; output: string }
+  | { k: "approval_request"; approvalId: string; tool: string; input: unknown; reason?: string }
+  | { k: "approval_resolved"; approvalId: string; decision: Decision }
+  | { k: "turn_end"; status: "completed" | "interrupted" | "failed"; error?: string }
+  | { k: "session_state"; state: SessionState }
+  | { k: "error"; message: string };
+
+export interface Project { id: string; name: string; path: string; color: string; createdAt: number }
+export interface Bot { id: string; name: string; avatar: string; color: string; harness: string; instructions: string; mainSessionId?: string; createdAt: number }
+export interface SessionRecord { id: string; harness: string; cwd: string; projectId?: string; botId?: string; title: string; titleLocked?: boolean; resumeId?: string; createdAt: number; updatedAt: number; archived?: boolean }
+/** On the wire a session is always identified by `sid`. */
+/** `epoch` names the agent's event ring for the session: fixed for the agent process, new after an agent restart (seqs restart too). */
+export type IndexSession = Omit<SessionRecord, "id"> & { sid: string; state: SessionState; lastSeq: number; epoch: string };
+export interface Index { projects: (Project & { branch?: string })[]; bots: Bot[]; sessions: IndexSession[] }
+
+export interface SessionInfo { id: string; title: string; cwd: string; updatedAt: number }
+export type LiveSession = IndexSession;
+export interface PendingApproval { approvalId: string; tool: string; input: unknown; reason?: string }
+export interface SeqEvent { seq: number; ev: HarnessEvent }
+
+export type WsRoot = { project: string } | { bot: string };
+export interface FsEntry { name: string; kind: "file" | "dir" | "link"; size?: number }
+export interface GitEntry { path: string; status: string } // "M" "A" "D" "R" "??" etc., path relative to root
+
+export type PhoneToAgent =
+  | { t: "pair_request"; token: string; name: string }
+  | { t: "hello"; reqId: string }
+  | { t: "list_projects"; reqId: string }
+  | { t: "list_sessions"; reqId: string; harness: string; cwd?: string }
+  | { t: "start_session"; reqId: string; harness: string; cwd?: string; resumeId?: string; projectId?: string; botId?: string }
+  | { t: "list_index"; reqId: string }
+  | { t: "project_add"; reqId: string; path: string; name?: string; color?: string }
+  | { t: "project_update"; reqId: string; id: string; name?: string; color?: string }
+  | { t: "project_remove"; reqId: string; id: string }
+  | { t: "bot_add"; reqId: string; name: string; avatar: string; color: string; harness: string; instructions: string }
+  | { t: "bot_update"; reqId: string; id: string; name?: string; avatar?: string; color?: string; harness?: string; instructions?: string }
+  | { t: "bot_remove"; reqId: string; id: string }
+  | { t: "bot_open"; reqId: string; id: string }
+  | { t: "session_update"; reqId: string; sid: string; title?: string; archived?: boolean }
+  | { t: "send"; reqId: string; sid: string; text: string }
+  | { t: "interrupt"; reqId: string; sid: string }
+  | { t: "approval_response"; reqId: string; sid: string; approvalId: string; decision: Decision; message?: string }
+  | { t: "sync"; reqId: string; sid: string; lastSeq: number }
+  | { t: "close_session"; reqId: string; sid: string }
+  | { t: "fs_list"; reqId: string; root: WsRoot; path: string }
+  | { t: "fs_read"; reqId: string; root: WsRoot; path: string }
+  | { t: "fs_write"; reqId: string; root: WsRoot; path: string; content: string; baseHash?: string }
+  | { t: "git_status"; reqId: string; root: WsRoot }
+  | { t: "git_diff"; reqId: string; root: WsRoot; path?: string };
+
+export type ErrorCode =
+  | "bad_request" | "bad_cwd" | "busy" | "harness_unavailable" | "no_session"
+  | "session_dead" | "no_approval" | "resume_unsupported" | "resume_failed" | "not_found" | "pair_rejected" | "internal"
+  | "forbidden" | "conflict" | "too_large" | "not_git";
+
+export type AgentToPhone =
+  | { t: "pair_ok"; agentName: string }
+  | { t: "agent_info"; reqId: string; agentName: string; harnesses: string[]; liveSessions: LiveSession[] }
+  | { t: "projects"; reqId: string; items: { path: string; lastUsed?: number }[] }
+  | { t: "sessions"; reqId: string; harness: string; items: SessionInfo[] }
+  | { t: "session_started"; reqId: string; sid: string; harness: string; cwd: string; resumeId?: string }
+  | { t: "ok"; reqId: string }
+  | { t: "index"; reqId: string; index: Index }
+  | { t: "index_changed" }
+  | { t: "event"; sid: string; seq: number; ev: HarnessEvent; epoch?: string }
+  | { t: "sync_reply"; reqId: string; sid: string; events: SeqEvent[]; pendingApprovals: PendingApproval[]; truncated: boolean; epoch?: string }
+  | { t: "fs_entries"; reqId: string; entries: FsEntry[]; truncated: boolean }
+  | { t: "fs_file"; reqId: string; content?: string; hash: string; size: number; binary: boolean }
+  | { t: "fs_written"; reqId: string; hash: string }
+  | { t: "git_status"; reqId: string; branch?: string; entries: GitEntry[]; truncated: boolean }
+  | { t: "git_diff"; reqId: string; diff: string; truncated: boolean }
+  | { t: "error"; reqId?: string; code: ErrorCode; message: string };

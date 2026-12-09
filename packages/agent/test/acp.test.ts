@@ -1,0 +1,279 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { HarnessEvent } from "@harelay/protocol";
+import { AcpAdapter } from "../src/adapters/acp";
+import type { HarnessSession } from "../src/adapters/types";
+
+const FAKE = join(import.meta.dir, "fixtures/fake-rpc.ts");
+const until = async (f: () => boolean) => { for (let i = 0; i < 400 && !f(); i++) await Bun.sleep(5); expect(f()).toBe(true); };
+const opened: AcpAdapter[] = [];
+afterEach(() => { for (const a of opened.splice(0)) a.shutdown(); });
+
+const INIT = { reply: { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, close: {} } } } };
+// Session ids are the cwd, so two sessions on one fake get different ids.
+const NEW = { reply: { sessionId: "$params.cwd", _meta: { id: "ignored" } } };
+const chunk = (text: unknown, sessionId: unknown = "$params.sessionId") =>
+  ({ notify: { method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } } });
+// Reports the client's answer to the preceding { request } step as a tool_result output.
+const ANSWER = { notify: { method: "session/update", params: { sessionId: "$params.sessionId", update: { sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed", rawOutput: "$answer" } } } };
+const perm = (options: object[]) => ({ request: { method: "session/request_permission", params: {
+  sessionId: "$params.sessionId", toolCall: { toolCallId: "t1", title: "rm it", kind: "execute", rawInput: { command: "rm x" } }, options,
+} } });
+const OPTIONS = [
+  { optionId: "aa", name: "Always", kind: "allow_always" }, { optionId: "ao", name: "Yes", kind: "allow_once" },
+  { optionId: "ra", name: "Never", kind: "reject_always" }, { optionId: "ro", name: "No", kind: "reject_once" },
+];
+
+function adapter(on: Record<string, object[]>, o: { cancelGraceMs?: number; retryMs?: number } = {}) {
+  const a = new AcpAdapter("kiro", { command: "bun", args: [FAKE, JSON.stringify({ jsonrpc2: true, on: { initialize: [INIT], "session/new": [NEW], ...on } })], ...o });
+  opened.push(a);
+  return a;
+}
+function collect(s: HarnessSession) {
+  const evs: HarnessEvent[] = [];
+  const done = (async () => { for await (const e of s.events) evs.push(e); })();
+  done.catch(() => {}); // sessions still open at shutdown fail; only some tests await this
+  return { evs, done };
+}
+const answers = (evs: HarnessEvent[]) => evs.flatMap((e) => (e.k === "tool_result" ? [JSON.parse(e.output)] : []));
+const outcomes = (evs: HarnessEvent[]) => answers(evs).map((a) => a.result?.outcome);
+const turnEnds = (evs: HarnessEvent[]) => evs.filter((e) => e.k === "turn_end");
+const texts = (evs: HarnessEvent[]) => evs.flatMap((e) => (e.k === "text_delta" ? [e.text] : []));
+
+test("new + prompt streams text and ends completed; messages carry jsonrpc 2.0; _kiro notifications ignored", async () => {
+  const a = adapter({ "session/prompt": [
+    { notify: { method: "_kiro/sessions/changed", params: { sessionId: "$params.sessionId" } } },
+    chunk("$line"), { reply: { stopReason: "end_turn" } },
+  ] });
+  expect(await a.available()).toBe(true);
+  const s = await a.start({ cwd: "/w" });
+  expect(await s.resumeId).toBe("/w");
+  const { evs } = collect(s);
+  s.send("hello");
+  await until(() => evs.some((e) => e.k === "turn_end"));
+  expect(evs.length).toBe(2);
+  const line = JSON.parse((evs[0] as { text: string }).text);
+  expect(line).toMatchObject({ jsonrpc: "2.0", method: "session/prompt", params: { sessionId: "/w", prompt: [{ type: "text", text: "hello" }] } });
+  expect(evs[1]).toEqual({ k: "turn_end", status: "completed" });
+});
+
+test("approval: allow picks only allow_once; deny picks reject_once, else reject_always; otherwise cancelled", async () => {
+  const only = (kind: string) => perm([{ optionId: kind, name: kind, kind }]);
+  const a = adapter({ "session/prompt": [
+    perm(OPTIONS), ANSWER, perm(OPTIONS), ANSWER, only("allow_always"), ANSWER, only("reject_always"), ANSWER, only("allow_once"), ANSWER,
+    { reply: { stopReason: "end_turn" } },
+  ] });
+  const s = await a.start({ cwd: "/w" });
+  const { evs } = collect(s);
+  s.send("go");
+  for (const [i, d] of (["allow", "deny", "allow", "deny", "deny"] as const).entries()) {
+    await until(() => evs.filter((e) => e.k === "approval_request").length === i + 1);
+    s.respondApproval("t1", d);
+  }
+  await until(() => evs.some((e) => e.k === "turn_end"));
+  expect(evs.find((e) => e.k === "approval_request")).toEqual({ k: "approval_request", approvalId: "t1", tool: "rm it", input: { command: "rm x" } });
+  expect(answers(evs)).toEqual([
+    { jsonrpc: "2.0", id: 1000, result: { outcome: { outcome: "selected", optionId: "ao" } } },
+    { jsonrpc: "2.0", id: 1001, result: { outcome: { outcome: "selected", optionId: "ro" } } },
+    { jsonrpc: "2.0", id: 1002, result: { outcome: { outcome: "cancelled" } } },
+    { jsonrpc: "2.0", id: 1003, result: { outcome: { outcome: "selected", optionId: "reject_always" } } },
+    { jsonrpc: "2.0", id: 1004, result: { outcome: { outcome: "cancelled" } } },
+  ]);
+});
+
+test("approval card is filled from the earlier tool_call; a repeated request for the same tool cancels the first", async () => {
+  const toolCall = { notify: { method: "session/update", params: { sessionId: "$params.sessionId", update: {
+    sessionUpdate: "tool_call", toolCallId: "t1", title: "Delete x", kind: "execute", status: "pending", rawInput: { command: "rm x" },
+  } } } };
+  const partial = { request: { method: "session/request_permission", params: { sessionId: "$params.sessionId", toolCall: { toolCallId: "t1" }, options: OPTIONS } } };
+  const a = adapter({ "session/prompt": [toolCall, partial, ANSWER, { reply: { stopReason: "end_turn" } }] });
+  const s = await a.start({ cwd: "/w" });
+  const { evs } = collect(s);
+  s.send("go");
+  await until(() => evs.some((e) => e.k === "approval_request"));
+  expect(evs.find((e) => e.k === "approval_request")).toEqual({ k: "approval_request", approvalId: "t1", tool: "Delete x", input: { command: "rm x" } });
+  s.send("again"); // adapter-level only: SessionManager never overlaps turns, but the agent may re-ask for one toolCallId
+  await until(() => evs.filter((e) => e.k === "approval_request").length === 2);
+  await until(() => answers(evs).length === 1);
+  s.respondApproval("t1", "allow");
+  await until(() => answers(evs).length === 2);
+  expect(outcomes(evs)).toEqual([{ outcome: "cancelled" }, { outcome: "selected", optionId: "ao" }]);
+});
+
+test("interrupt sends session/cancel and cancels the pending approval; prompt ends interrupted", async () => {
+  const a = adapter({
+    "session/prompt": [perm(OPTIONS), ANSWER, { reply: { stopReason: "cancelled" } }],
+    "session/cancel": [chunk("$line")],
+  });
+  const s = await a.start({ cwd: "/w" });
+  const { evs } = collect(s);
+  s.send("go");
+  await until(() => evs.some((e) => e.k === "approval_request"));
+  await s.interrupt();
+  await until(() => evs.some((e) => e.k === "turn_end") && evs.some((e) => e.k === "text_delta"));
+  expect(JSON.parse((evs.find((e) => e.k === "text_delta") as { text: string }).text))
+    .toEqual({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: "/w" } });
+  expect(answers(evs)).toEqual([{ jsonrpc: "2.0", id: 1000, result: { outcome: { outcome: "cancelled" } } }]);
+  expect(evs.at(-1)).toEqual({ k: "turn_end", status: "interrupted" });
+  expect(turnEnds(evs).length).toBe(1);
+  // no prompt running: interrupt ends the (non-existent) turn right away and still tells the agent
+  await s.interrupt();
+  expect(evs.at(-1)).toEqual({ k: "turn_end", status: "interrupted" });
+  await until(() => texts(evs).length === 2);
+});
+
+test("after cancel, an error reply still ends the turn interrupted, exactly once", async () => {
+  const a = adapter({ "session/prompt": [perm(OPTIONS), { error: { code: -32603, message: "aborted" } }] });
+  const s = await a.start({ cwd: "/w" });
+  const { evs } = collect(s);
+  s.send("go");
+  await until(() => evs.some((e) => e.k === "approval_request"));
+  await s.interrupt();
+  await until(() => turnEnds(evs).length > 0);
+  await Bun.sleep(50);
+  expect(turnEnds(evs)).toEqual([{ k: "turn_end", status: "interrupted" }]);
+});
+
+test("an agent that ignores cancel: turn ends interrupted after the grace period, the late reply is ignored", async () => {
+  const a = adapter({ "session/prompt": [chunk("working"), { sleep: 300 }, { reply: { stopReason: "end_turn" } }] }, { cancelGraceMs: 50 });
+  const s = await a.start({ cwd: "/w" });
+  const { evs } = collect(s);
+  s.send("go");
+  await until(() => evs.length > 0);
+  await s.interrupt();
+  await Bun.sleep(150);
+  expect(turnEnds(evs)).toEqual([{ k: "turn_end", status: "interrupted" }]);
+  await Bun.sleep(300);
+  expect(turnEnds(evs)).toEqual([{ k: "turn_end", status: "interrupted" }]);
+});
+
+test("close during a prompt sends session/cancel then session/close and cancels the pending approval", async () => {
+  // Session /a is the one closed; everything the fake sees is reported into session /b.
+  const report = (v: unknown) => chunk(v, "/b");
+  const a = adapter({
+    "session/prompt": [perm(OPTIONS), { notify: { method: "session/update", params: { sessionId: "/b", update: { sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed", rawOutput: "$answer" } } } }],
+    "session/cancel": [report("cancel $params.sessionId")],
+    "session/close": [report("close $params.sessionId"), { reply: null }],
+  });
+  const [sa, sb] = [await a.start({ cwd: "/a" }), await a.start({ cwd: "/b" })];
+  const ca = collect(sa), cb = collect(sb);
+  sa.send("go");
+  await until(() => ca.evs.some((e) => e.k === "approval_request"));
+  await sa.close();
+  await ca.done;
+  await until(() => cb.evs.length === 3);
+  expect(texts(cb.evs)).toEqual(["cancel $params.sessionId", "close $params.sessionId"]); // cancel goes out before close
+  expect(outcomes(cb.evs)).toEqual([{ outcome: "cancelled" }]);
+});
+
+test("resume via session/load puts replayed history first; unsupported loadSession -> resume_unsupported", async () => {
+  const user = { notify: { method: "session/update", params: { sessionId: "$params.sessionId", update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "earlier" } } } } };
+  const a = adapter({ "session/load": [user, chunk("reply"), { reply: null }], "session/prompt": [{ reply: { stopReason: "end_turn" } }] });
+  const s = await a.start({ cwd: "/w", resumeId: "old-1" });
+  expect(await s.resumeId).toBe("old-1");
+  const { evs } = collect(s);
+  s.send("again");
+  await until(() => evs.some((e) => e.k === "turn_end"));
+  expect(evs).toEqual([{ k: "user_text", text: "earlier" }, { k: "text_delta", text: "reply" }, { k: "turn_end", status: "completed" }]);
+
+  const b = new AcpAdapter("kiro", { command: "bun", args: [FAKE, JSON.stringify({ jsonrpc2: true, on: { initialize: [{ reply: { agentCapabilities: {} } }] } })] });
+  opened.push(b);
+  await expect(b.start({ cwd: "/w", resumeId: "old-1" })).rejects.toMatchObject({ code: "resume_unsupported" });
+  expect(await b.listSessions()).toEqual([]);
+});
+
+test("fs/*, terminal/* and _kiro/* requests get -32601; permission for an unknown session is cancelled", async () => {
+  const ask = (method: string, params: object = {}) => [{ request: { method, params: { sessionId: "$params.sessionId", ...params } } }, ANSWER];
+  const a = adapter({ "session/prompt": [
+    ...ask("fs/read_text_file", { path: "/etc/passwd" }), ...ask("terminal/create", { command: "ls" }), ...ask("_kiro/whatever"),
+    ...ask("session/request_permission", { sessionId: "nope", toolCall: { toolCallId: "z" }, options: OPTIONS }),
+    { reply: { stopReason: "end_turn" } },
+  ] });
+  const s = await a.start({ cwd: "/w" });
+  const { evs } = collect(s);
+  s.send("go");
+  await until(() => evs.some((e) => e.k === "turn_end"));
+  expect(answers(evs).map((x) => x.error?.code ?? x.result.outcome)).toEqual([-32601, -32601, -32601, { outcome: "cancelled" }]);
+  expect(evs.some((e) => e.k === "approval_request")).toBe(false);
+});
+
+test("a failed session/load leaves no session registered", async () => {
+  const a = adapter({ "session/load": [chunk("ghost"), { error: { code: -32002, message: "no such session" } }] });
+  await expect(a.start({ cwd: "/w", resumeId: "gone" })).rejects.toThrow("no such session");
+  expect((a as unknown as { sessions: Map<string, unknown> }).sessions.size).toBe(0);
+});
+
+test("failed initialize: available() does not block; unavailable once failed, cached during the backoff, respawned after it", async () => {
+  const count = join(mkdtempSync(join(tmpdir(), "harelay-acp-")), "spawns");
+  const script = JSON.stringify({ jsonrpc2: true, on: { initialize: [{ error: { code: -32000, message: "not logged in" } }] } });
+  const a = new AcpAdapter("kiro", { command: "sh", args: ["-c", 'echo x >> "$0"; exec bun "$1" "$2"', count, FAKE, script], retryMs: 100 });
+  opened.push(a);
+  const spawns = () => readFileSync(count, "utf8").trim().split("\n").length;
+  expect(await a.available()).toBe(true); // optimistic: initialize runs in the background
+  await expect(a.listSessions()).rejects.toThrow("not logged in");
+  expect(await a.available()).toBe(false);
+  expect(spawns()).toBe(1);
+  await Bun.sleep(150);
+  expect(await a.available()).toBe(true); // backoff over: respawns
+  await expect(a.listSessions()).rejects.toThrow("not logged in");
+  expect(spawns()).toBe(2);
+});
+
+test("events of different sessions do not cross; listSessions maps session/list", async () => {
+  const a = adapter({
+    "session/prompt": [chunk("$params.sessionId"), { reply: { stopReason: "end_turn" } }],
+    "session/close": [{ reply: null }],
+    "session/list": [{ reply: { sessions: [{ sessionId: "s9", cwd: "/w", title: "", updatedAt: "2026-12-08T15:15:22.427Z" }, { sessionId: 7 }, null] } }],
+  });
+  const [s1, s2] = [await a.start({ cwd: "/a" }), await a.start({ cwd: "/b" })];
+  const c1 = collect(s1), c2 = collect(s2);
+  s1.send("x");
+  s2.send("y");
+  await until(() => c1.evs.length === 2 && c2.evs.length === 2);
+  expect(c1.evs[0]).toEqual({ k: "text_delta", text: "/a" });
+  expect(c2.evs[0]).toEqual({ k: "text_delta", text: "/b" });
+  expect(await a.listSessions("/w")).toEqual([{ id: "s9", title: "s9", cwd: "/w", updatedAt: Date.parse("2026-12-08T15:15:22.427Z") }]);
+  await s1.close();
+  await c1.done;
+});
+
+test("child exit fails live sessions; the next start relaunches the agent", async () => {
+  const a = adapter({ "session/prompt": [{ exit: 1 }] });
+  const s = await a.start({ cwd: "/w" });
+  const { done } = collect(s);
+  s.send("die");
+  await expect(done).rejects.toThrow("exited");
+  const s2 = await a.start({ cwd: "/w2" });
+  expect(await s2.resumeId).toBe("/w2");
+});
+
+test("available() returns before a slow initialize completes", async () => {
+  const a = adapter({ initialize: [{ sleep: 1500 }, { reply: { agentCapabilities: {} } }] });
+  const t = Date.now();
+  expect(await a.available()).toBe(true);
+  expect(Date.now() - t).toBeLessThan(500);
+});
+
+test("unavailable when the command is missing", async () => {
+  expect(await new AcpAdapter("x", { command: "harelay-no-such-binary" }).available()).toBe(false);
+});
+
+test("closing a session superseded by a resume of the same id sends no session/close", async () => {
+  const report = (v: unknown) => chunk(v, "/b");
+  const a = adapter({
+    "session/load": [{ reply: {} }],
+    "session/close": [report("close $params.sessionId"), { reply: null }],
+  });
+  const sb = await a.start({ cwd: "/b" });
+  const cb = collect(sb);
+  const old = await a.start({ cwd: "/w", resumeId: "/x" });
+  const cur = await a.start({ cwd: "/w", resumeId: "/x" }); // takes over the id (the first was a late start)
+  await old.close();
+  await Bun.sleep(100);
+  expect(cb.evs).toEqual([]);
+  await cur.close();
+  await until(() => cb.evs.length === 1);
+  expect(texts(cb.evs)).toEqual(["close $params.sessionId"]);
+});

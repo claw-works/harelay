@@ -1,0 +1,443 @@
+import { effect } from "@preact/signals-core";
+import {
+  PeerCrypto, RelayClient, deviceIdOf, publicKeyOf,
+  type AgentToPhone, type Decision, type DeviceId, type ErrorCode, type Identity, type Index, type PairPayload, type PhoneToAgent, type WsRoot,
+} from "@harelay/protocol";
+import { tabKey } from "./desktop";
+import { sessionKey, type Store } from "./store";
+import { cleanIndex, saveCache, type KV, type SavedAgent } from "./storage";
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+export type Req = DistributiveOmit<Extract<PhoneToAgent, { reqId: string }>, "reqId">;
+
+export class RequestError extends Error {
+  constructor(readonly code: ErrorCode | "timeout" | "offline", message: string) {
+    super(message);
+  }
+}
+
+interface Pending {
+  agentId: DeviceId;
+  resolve: (m: AgentToPhone) => void;
+  reject: (e: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export interface NetOptions {
+  requestTimeoutMs?: number; heartbeatMs?: number; maxBackoffMs?: number; pairGraceMs?: number;
+  /** Where each computer's index is cached (localStorage in the app). */
+  cache?: KV;
+}
+
+type BotFields = { name: string; avatar: string; color: string; harness: string; instructions: string };
+
+function randomPrefix(): string {
+  const b = crypto.getRandomValues(new Uint8Array(6)); // 6 bytes = 8 base64 chars
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+/** One RelayClient per relay URL, one PeerCrypto for the phone; requests, events, pairing and resync. */
+export class Net {
+  readonly deviceId: DeviceId;
+  private crypto: PeerCrypto;
+  private relays = new Map<string, RelayClient>();
+  private agentRelay = new Map<DeviceId, string>();
+  private pending = new Map<string, Pending>();
+  private pairWaiters = new Map<DeviceId, { relay: string; resolve: (agentName: string) => void; reject: (e: Error) => void }>();
+  private syncing = new Set<string>();
+  private refreshing = new Map<DeviceId, Promise<void>>();
+  private heartbeat: ReturnType<typeof setInterval> | null = null;
+  private timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private running = false;
+  private beating = false;
+  private n = 0;
+  private prefix = randomPrefix();
+
+  constructor(private identity: Identity, private store: Store, private opts: NetOptions = {}) {
+    this.deviceId = deviceIdOf(identity);
+    this.crypto = new PeerCrypto(identity, "phone");
+    effect(() => { // tab changes are cached too
+      for (const id of Object.keys(this.store.tabsByAgent.value)) this.cacheSoon(id);
+    });
+  }
+
+  start() {
+    this.running = true;
+    for (const r of this.relays.values()) r.start();
+    if (this.heartbeat) return;
+    this.heartbeat = setInterval(async () => {
+      if (this.beating) return; // previous round still running
+      this.beating = true;
+      try {
+        for (const id of [...this.agentRelay.keys()]) await this.refresh(id).catch(() => {});
+      } finally {
+        this.beating = false;
+      }
+    }, this.opts.heartbeatMs ?? 15_000);
+  }
+
+  stop() {
+    this.running = false;
+    if (this.heartbeat) clearInterval(this.heartbeat);
+    this.heartbeat = null;
+    for (const t of this.timers.values()) clearTimeout(t);
+    this.timers.clear();
+    for (const r of this.relays.values()) r.stop();
+    this.failWhere(null, "已断开");
+  }
+
+  /** Rejects in-flight requests and pairings on one relay (all relays when null). */
+  private failWhere(relayUrl: string | null, message: string) {
+    for (const [id, p] of this.pending) {
+      if (relayUrl !== null && this.agentRelay.get(p.agentId) !== relayUrl) continue;
+      clearTimeout(p.timer);
+      this.pending.delete(id);
+      p.reject(new RequestError("offline", message));
+    }
+    for (const [id, w] of this.pairWaiters) {
+      if (relayUrl !== null && w.relay !== relayUrl) continue;
+      this.pairWaiters.delete(id);
+      w.reject(new RequestError("offline", message));
+    }
+  }
+
+  /** Current status of the relay connection for a URL (not reactive; used while pairing). */
+  relayStatus(url: string) { return this.relays.get(url)?.status; }
+
+  addAgent(a: SavedAgent) {
+    this.store.addAgent(a);
+    this.agentRelay.set(a.id, a.relay);
+    // the relay may already be online (e.g. after pairing); its status event predates this agent
+    this.store.setRelayStatus(a.relay, this.relayFor(a.relay).status);
+  }
+
+  removeAgent(id: DeviceId) {
+    for (const [rid, p] of this.pending) {
+      if (p.agentId !== id) continue;
+      clearTimeout(p.timer);
+      this.pending.delete(rid);
+      p.reject(new RequestError("offline", "已移除"));
+    }
+    const url = this.agentRelay.get(id);
+    this.agentRelay.delete(id);
+    this.store.removeAgent(id);
+    if (url && ![...this.agentRelay.values()].includes(url)) {
+      this.relays.get(url)?.stop();
+      this.relays.delete(url);
+    }
+  }
+
+  // ---- requests ----
+
+  request(agentId: DeviceId, msg: Req, timeoutMs = this.opts.requestTimeoutMs ?? 15_000): Promise<AgentToPhone> {
+    const url = this.agentRelay.get(agentId);
+    if (!url) return Promise.reject(new RequestError("bad_request", "未知的电脑"));
+    const relay = this.relayFor(url);
+    const reqId = `q${this.prefix}-${++this.n}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(reqId);
+        reject(new RequestError("timeout", "请求超时：请检查电脑是否在线，以及手机和电脑的时钟是否准确"));
+      }, timeoutMs);
+      this.pending.set(reqId, { agentId, resolve, reject, timer });
+      if (!relay.send(agentId, this.crypto.seal(agentId, { ...msg, reqId } as PhoneToAgent))) {
+        clearTimeout(timer);
+        this.pending.delete(reqId);
+        reject(new RequestError("offline", "还没有连上 relay"));
+      }
+    });
+  }
+
+  /** hello + list_index, then sync every session the agent has newer events for. Concurrent calls share one run. */
+  refresh(agentId: DeviceId): Promise<void> {
+    let p = this.refreshing.get(agentId);
+    if (!p) {
+      p = this.doRefresh(agentId).finally(() => this.refreshing.delete(agentId));
+      this.refreshing.set(agentId, p);
+    }
+    return p;
+  }
+
+  private async doRefresh(agentId: DeviceId, quiet = false): Promise<void> {
+    let r: AgentToPhone, ix: AgentToPhone | null;
+    try {
+      // hello still carries the name and harnesses; agents that predate list_index answer it with bad_request
+      [r, ix] = await Promise.all([
+        this.request(agentId, { t: "hello" }),
+        this.request(agentId, { t: "list_index" }).catch((e) => {
+          if (e instanceof RequestError && e.code === "bad_request") return null;
+          throw e;
+        }),
+      ]);
+    } catch (e) {
+      if (!quiet && e instanceof RequestError && e.code === "timeout") this.store.setReachable(agentId, false);
+      throw e;
+    }
+    if (r.t !== "agent_info" || !Array.isArray(r.liveSessions) || !Array.isArray(r.harnesses) || typeof r.agentName !== "string") return;
+    const index = ix?.t === "index" ? cleanIndex(ix.index) : null;
+    const liveSessions = cleanIndex({ projects: [], bots: [], sessions: r.liveSessions })!.sessions;
+    const behind = index
+      ? (this.store.applyAgentInfo(agentId, { ...r, liveSessions }, false), this.takeIndex(agentId, index))
+      : this.store.applyAgentInfo(agentId, { ...r, liveSessions });
+    for (const sid of behind) await this.sync(agentId, sid).catch(() => {});
+  }
+
+  /** Applies an index from the agent and caches it (debounced). */
+  private takeIndex(agentId: DeviceId, index: Index): string[] {
+    const behind = this.store.applyIndex(agentId, index);
+    this.cacheSoon(agentId);
+    return behind;
+  }
+
+  /** Saves the agent's index and open tabs (debounced); not before the first real index arrived. */
+  private cacheSoon(agentId: DeviceId) {
+    const kv = this.opts.cache;
+    if (!kv) return;
+    this.debounce(`cache:${agentId}`, 500, () => {
+      const a = this.store.agents.value[agentId];
+      if (!a?.confirmed || !this.agentRelay.has(agentId)) return;
+      const { tabs, active } = this.store.tabsByAgent.value[agentId] ?? { tabs: [], active: -1 };
+      saveCache(kv, agentId, { index: { projects: a.projects, bots: a.bots, sessions: a.live }, openTabs: tabs, activeTab: tabs[active] ? tabKey(tabs[active]) : null });
+    });
+  }
+
+  private debounce(key: string, ms: number, fn: () => void) {
+    clearTimeout(this.timers.get(key));
+    this.timers.set(key, setTimeout(() => { this.timers.delete(key); fn(); }, ms));
+  }
+
+  private onIndexChanged(agentId: DeviceId) {
+    this.debounce(`index:${agentId}`, 300, () => void this.refresh(agentId).catch(() => {}));
+  }
+
+  /** Sends a request whose answer is the new index and applies it. */
+  private async indexRequest(agentId: DeviceId, msg: Req): Promise<void> {
+    const r = await this.request(agentId, msg);
+    const index = r.t === "index" ? cleanIndex(r.index) : null;
+    if (!index) throw new RequestError("internal", "意外的回复");
+    this.takeIndex(agentId, index);
+  }
+
+  addProject(agentId: DeviceId, path: string, name?: string, color?: string) { return this.indexRequest(agentId, { t: "project_add", path, name, color }); }
+  updateProject(agentId: DeviceId, id: string, p: { name?: string; color?: string }) { return this.indexRequest(agentId, { t: "project_update", id, ...p }); }
+  removeProject(agentId: DeviceId, id: string) { return this.indexRequest(agentId, { t: "project_remove", id }); }
+  addBot(agentId: DeviceId, b: BotFields) { return this.indexRequest(agentId, { t: "bot_add", ...b }); }
+  updateBot(agentId: DeviceId, id: string, b: Partial<BotFields>) { return this.indexRequest(agentId, { t: "bot_update", id, ...b }); }
+  removeBot(agentId: DeviceId, id: string) { return this.indexRequest(agentId, { t: "bot_remove", id }); }
+  updateSession(agentId: DeviceId, sid: string, p: { title?: string; archived?: boolean }) { return this.indexRequest(agentId, { t: "session_update", sid, ...p }); }
+
+  // workspace: error replies (forbidden, conflict, too_large, not_git…) arrive as RequestError with that code
+  async fsList(agentId: DeviceId, root: WsRoot, path: string) {
+    const r = await this.request(agentId, { t: "fs_list", root, path });
+    if (r.t !== "fs_entries") throw new RequestError("internal", "意外的回复");
+    return r;
+  }
+  async fsRead(agentId: DeviceId, root: WsRoot, path: string) {
+    const r = await this.request(agentId, { t: "fs_read", root, path });
+    if (r.t !== "fs_file") throw new RequestError("internal", "意外的回复");
+    return r;
+  }
+  /** `baseHash`: the hash read before editing; the agent answers `conflict` if the file changed since. */
+  async fsWrite(agentId: DeviceId, root: WsRoot, path: string, content: string, baseHash?: string) {
+    const r = await this.request(agentId, { t: "fs_write", root, path, content, baseHash });
+    if (r.t !== "fs_written") throw new RequestError("internal", "意外的回复");
+    return r;
+  }
+  async gitStatus(agentId: DeviceId, root: WsRoot) {
+    const r = await this.request(agentId, { t: "git_status", root });
+    if (r.t !== "git_status") throw new RequestError("internal", "意外的回复");
+    return r;
+  }
+  async gitDiff(agentId: DeviceId, root: WsRoot, path?: string) {
+    const r = await this.request(agentId, { t: "git_diff", root, path });
+    if (r.t !== "git_diff") throw new RequestError("internal", "意外的回复");
+    return r;
+  }
+
+  /** The bot's main chat (created on first open); not woken until it is synced or sent to. */
+  async openBot(agentId: DeviceId, botId: string): Promise<string> {
+    const r = await this.request(agentId, { t: "bot_open", id: botId });
+    if (r.t !== "session_started") throw new RequestError("internal", "意外的回复");
+    this.store.ensureSession(agentId, { sid: r.sid, harness: r.harness, cwd: r.cwd, resumeId: r.resumeId, botId });
+    return r.sid;
+  }
+
+  async loadProjects(agentId: DeviceId): Promise<void> {
+    const r = await this.request(agentId, { t: "list_projects" });
+    if (r.t === "projects" && Array.isArray(r.items)) this.store.applyDirs(agentId, r.items);
+  }
+
+  async loadHistory(agentId: DeviceId, harness: string, cwd: string): Promise<void> {
+    const r = await this.request(agentId, { t: "list_sessions", harness, cwd });
+    if (r.t === "sessions" && Array.isArray(r.items)) this.store.applyHistory(agentId, harness, cwd, r.items);
+  }
+
+  /** With a known resumeId the agent wakes that session and answers with its existing sid. */
+  async startSession(agentId: DeviceId, harness: string, cwd?: string, o: { resumeId?: string; projectId?: string; botId?: string } = {}): Promise<string> {
+    const r = await this.request(agentId, { t: "start_session", harness, cwd, ...o });
+    if (r.t !== "session_started") throw new RequestError("internal", "意外的回复");
+    this.store.ensureSession(agentId, { sid: r.sid, harness: r.harness, cwd: r.cwd, resumeId: r.resumeId, projectId: o.projectId, botId: o.botId });
+    await this.sync(agentId, r.sid).catch(() => {});
+    return r.sid;
+  }
+
+  async send(agentId: DeviceId, sid: string, text: string) {
+    this.store.markWaking(agentId, sid);
+    try { await this.request(agentId, { t: "send", sid, text }); } finally { this.store.clearWaking(agentId, sid); } // the agent answers once the harness is up
+  }
+  async interrupt(agentId: DeviceId, sid: string) { await this.request(agentId, { t: "interrupt", sid }); }
+  async approve(agentId: DeviceId, sid: string, approvalId: string, decision: Decision) {
+    await this.request(agentId, { t: "approval_response", sid, approvalId, decision });
+  }
+  /** The agent closes the harness; the session stays listed as dormant. */
+  async closeSession(agentId: DeviceId, sid: string) { await this.request(agentId, { t: "close_session", sid }); }
+
+  async sync(agentId: DeviceId, sid: string): Promise<void> {
+    const k = sessionKey(agentId, sid);
+    if (this.syncing.has(k)) return;
+    this.syncing.add(k);
+    // the agent wakes a dormant session only when its buffer is empty (otherwise the sync just reads it)
+    if (this.store.agents.value[agentId]?.live.find((l) => l.sid === sid)?.lastSeq === 0) this.store.markWaking(agentId, sid);
+    try {
+      // a second round only when the reply came from a new epoch (seq restarted) and we asked from the middle
+      for (let round = 0; round < 2; round++) {
+        const s = this.store.sessions.value[k];
+        const sent = { lastSeq: s?.lastSeq ?? 0, epoch: s?.epoch ?? "" };
+        const r = await this.request(agentId, { t: "sync", sid, lastSeq: sent.lastSeq });
+        if (r.t !== "sync_reply" || r.sid !== sid || !Array.isArray(r.events) || !Array.isArray(r.pendingApprovals)) return;
+        const again = this.store.applySync(agentId, {
+          ...r,
+          epoch: typeof r.epoch === "string" ? r.epoch : undefined,
+          events: r.events.filter((e) => e && typeof e.seq === "number" && e.ev && typeof e.ev.k === "string"),
+          pendingApprovals: r.pendingApprovals.filter((a) => a && typeof a.approvalId === "string" && typeof a.tool === "string"),
+        }, sent);
+        if (!again) return;
+      }
+    } finally {
+      this.store.clearWaking(agentId, sid); // the agent wakes before it replies, so nothing is pending now
+      this.syncing.delete(k);
+    }
+  }
+
+  // ---- pairing ----
+
+  /** Sends pair_request and waits without a timeout (a human confirms on the computer). */
+  async pair(p: PairPayload, phoneName: string, signal?: AbortSignal): Promise<SavedAgent> {
+    if (Date.now() > p.exp) throw new RequestError("bad_request", "配对链接已过期，请在电脑上重新运行 harelay pair");
+    let schemeOk = false;
+    try { schemeOk = ["ws:", "wss:"].includes(new URL(p.relay).protocol); } catch { /* invalid URL */ }
+    if (!schemeOk || publicKeyOf(p.agentId) === null) throw new RequestError("bad_request", "配对链接无效");
+    if (signal?.aborted) throw new RequestError("bad_request", "已取消");
+    if (this.pairWaiters.has(p.agentId)) throw new RequestError("bad_request", "正在配对这台电脑");
+    const relay = this.relayFor(p.relay);
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    const aborted = new Promise<never>((_, reject) => {
+      signal?.addEventListener("abort", () => reject(new RequestError("bad_request", "已取消")), { once: true });
+      // the computer gives up at exp; never wait much longer than that
+      deadline = setTimeout(
+        () => reject(new RequestError("timeout", "配对超时，请在电脑上重新运行 harelay pair")),
+        Math.max(0, p.exp + (this.opts.pairGraceMs ?? 30_000) - Date.now()),
+      );
+    });
+    aborted.catch(() => {}); // only observed through the races below
+    try {
+      await Promise.race([relay.online(), aborted]);
+      const agentName = await Promise.race([
+        new Promise<string>((resolve, reject) => {
+          this.pairWaiters.set(p.agentId, { relay: p.relay, resolve, reject });
+          if (!relay.send(p.agentId, this.crypto.seal(p.agentId, { t: "pair_request", token: p.token, name: phoneName }))) {
+            reject(new RequestError("offline", "还没有连上 relay"));
+          }
+        }),
+        aborted,
+      ]);
+      const saved: SavedAgent = { id: p.agentId, name: agentName, relay: p.relay, pairedAt: Date.now() };
+      this.addAgent(saved);
+      // show 在线 right away; unshared and quiet so a slow answer cannot clobber later refreshes
+      void this.doRefresh(saved.id, true).catch(() => {});
+      return saved;
+    } finally {
+      clearTimeout(deadline);
+      this.pairWaiters.delete(p.agentId);
+      // a relay no saved agent uses is dropped again on failure
+      if (![...this.agentRelay.values()].includes(p.relay)) {
+        this.relays.get(p.relay)?.stop();
+        this.relays.delete(p.relay);
+      }
+    }
+  }
+
+  // ---- inbound ----
+
+  private relayFor(url: string): RelayClient {
+    let r = this.relays.get(url);
+    if (r) return r;
+    r = new RelayClient({
+      url,
+      identity: this.identity,
+      maxBackoffMs: this.opts.maxBackoffMs,
+      onEnvelope: (from, box) => this.onEnvelope(from, box),
+      onPeerOffline: (to) => this.onPeerOffline(to),
+      onStatus: (s) => {
+        this.store.setRelayStatus(url, s);
+        if (s === "offline") this.failWhere(url, "与 relay 的连接已断开");
+        if (s === "online") void this.resync(url);
+      },
+    });
+    this.relays.set(url, r);
+    if (this.running) r.start();
+    return r;
+  }
+
+  /** After (re)connecting: hello every agent on this relay (refresh syncs whatever is behind). */
+  private async resync(url: string) {
+    for (const [id, u] of this.agentRelay) {
+      if (u !== url) continue;
+      await this.refresh(id).catch(() => {});
+    }
+  }
+
+  private onPeerOffline(to: DeviceId) {
+    this.store.setReachable(to, false);
+    for (const [reqId, p] of this.pending) {
+      if (p.agentId !== to) continue;
+      clearTimeout(p.timer);
+      this.pending.delete(reqId);
+      p.reject(new RequestError("offline", "电脑不在线"));
+    }
+    this.pairWaiters.get(to)?.reject(new RequestError("offline", "电脑不在线，请确认 harelay pair 仍在运行"));
+  }
+
+  private onEnvelope(from: DeviceId, box: string) {
+    if (!this.agentRelay.has(from) && !this.pairWaiters.has(from)) return; // only known agents
+    const m = this.crypto.open<AgentToPhone>(from, box);
+    if (!m || typeof m.t !== "string") return;
+
+    if (m.t === "pair_ok" || (m.t === "error" && m.code === "pair_rejected")) {
+      const w = this.pairWaiters.get(from);
+      if (!w) return;
+      if (m.t === "pair_ok" && typeof m.agentName === "string") w.resolve(m.agentName);
+      else if (m.t === "pair_ok") w.reject(new RequestError("internal", "电脑返回了无效的回复"));
+      else w.reject(new RequestError("pair_rejected", "电脑上拒绝了这次配对"));
+      return;
+    }
+    if (!this.agentRelay.has(from)) return;
+    this.store.setReachable(from, true);
+
+    if ("reqId" in m && typeof m.reqId === "string") {
+      const p = this.pending.get(m.reqId);
+      if (!p || p.agentId !== from) return;
+      clearTimeout(p.timer);
+      this.pending.delete(m.reqId);
+      if (m.t === "error") p.reject(new RequestError(m.code, m.message));
+      else p.resolve(m);
+      return;
+    }
+    if (m.t === "index_changed") return this.onIndexChanged(from);
+    if (m.t === "event") {
+      const r = this.store.applyEvent(from, { ...m, epoch: typeof m.epoch === "string" ? m.epoch : undefined });
+      if (r === "gap") this.sync(from, m.sid).catch(() => {});
+      else if (r === "unknown") this.refresh(from).catch(() => {});
+    }
+  }
+}

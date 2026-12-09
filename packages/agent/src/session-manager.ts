@@ -1,0 +1,428 @@
+import { existsSync, mkdtempSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
+import type {
+  AgentToPhone, Decision, HarnessEvent, IndexSession, PendingApproval, SeqEvent, SessionRecord, SessionState,
+} from "@harelay/protocol";
+import type { HarnessAdapter, HarnessSession } from "./adapters/types";
+import { clampEvent } from "./clamp";
+import { HarelayError, withTimeout } from "./errors";
+import { clashesWithHome, realpathPlain } from "./paths";
+import { Registry } from "./registry";
+import { RingBuffer } from "./ring-buffer";
+
+export { HarelayError };
+
+const DEFAULT_TITLE = "新会话";
+const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+interface Live {
+  sid: string;
+  session: HarnessSession | null; // null while dormant
+  /** Names this ring of events; fixed for the life of the Live (seqs are only comparable within one epoch). */
+  epoch: string;
+  ring: RingBuffer<HarnessEvent>;
+  pending: Map<string, PendingApproval>;
+  state: SessionState;
+  idleSince: number;
+  replaying?: boolean;
+  flushDeltas?: () => void;
+}
+
+export interface SessionManagerOptions {
+  adapters: HarnessAdapter[];
+  broadcast: (m: AgentToPhone) => void;
+  /** Defaults to a throwaway registry in a temp dir (tests). */
+  registry?: Registry;
+  bufferSize?: number;
+  onError?: (e: unknown) => void;
+  coalesceMs?: number;
+  timeouts?: { startMs?: number; listMs?: number; availableMs?: number };
+  /** A session cwd may not be one of these, an ancestor of one, or inside one (unless isAllowedInside says so). */
+  forbiddenRoots?: string[];
+  /** Gets the realpath of a cwd inside a forbidden root; true lets it through (e.g. a registered bot's home). */
+  isAllowedInside?: (realCwd: string) => boolean;
+  /** Bot persona for a session; called whenever its harness is (re)started. */
+  resolveInstructions?: (rec: SessionRecord) => string | undefined;
+  /** An idle session's harness is closed (back to dormant) after this long. */
+  idleMs?: number;
+  /** Called whenever a session's state value actually changes. */
+  onStateChange?: () => void;
+}
+
+export interface StartOptions { resumeId?: string; projectId?: string; botId?: string; instructions?: string; sid?: string }
+
+export class SessionManager {
+  private sessions = new Map<string, Live>();
+  private adapters: Map<string, HarnessAdapter>;
+  private reg: Registry;
+  private broadcast: (m: AgentToPhone) => void;
+  private bufferSize: number;
+  private onError: (e: unknown) => void;
+  private coalesceMs: number;
+  private timeouts: { startMs: number; listMs: number; availableMs: number };
+  private forbiddenRoots: string[];
+  private isAllowedInside?: (realCwd: string) => boolean;
+  private resolveInstructions?: (rec: SessionRecord) => string | undefined;
+  private idleMs: number;
+  private onStateChange?: () => void;
+  private reaper: ReturnType<typeof setInterval>;
+
+  constructor(o: SessionManagerOptions) {
+    this.adapters = new Map(o.adapters.map((a) => [a.name, a]));
+    this.reg = o.registry ?? new Registry({ home: mkdtempSync(join(tmpdir(), "harelay-sm-")) });
+    this.broadcast = o.broadcast;
+    this.bufferSize = o.bufferSize ?? 2000;
+    this.onError = o.onError ?? (() => {});
+    this.coalesceMs = o.coalesceMs ?? 50;
+    this.timeouts = { startMs: 90_000, listMs: 15_000, availableMs: 5_000, ...o.timeouts };
+    this.forbiddenRoots = o.forbiddenRoots ?? [];
+    this.isAllowedInside = o.isAllowedInside;
+    this.resolveInstructions = o.resolveInstructions;
+    this.idleMs = o.idleMs ?? 30 * 60_000;
+    this.onStateChange = o.onStateChange;
+    for (const r of this.reg.sessions()) if (!r.archived) this.sessions.set(r.id, this.dormant(r.id));
+    this.reaper = setInterval(() => this.reap(), Math.min(60_000, this.idleMs));
+    (this.reaper as { unref?: () => void }).unref?.();
+  }
+
+  private dormant(sid: string): Live {
+    return { sid, session: null, epoch: crypto.randomUUID().slice(0, 8), ring: new RingBuffer(this.bufferSize), pending: new Map(), state: "dormant", idleSince: Date.now() };
+  }
+
+  private reap() {
+    const cutoff = Date.now() - this.idleMs;
+    for (const l of this.sessions.values()) {
+      if (l.session && l.state === "idle" && l.pending.size === 0 && l.idleSince < cutoff) void this.toDormant(l).catch(() => {});
+    }
+  }
+
+  async harnesses(): Promise<string[]> {
+    const all = [...this.adapters.values()];
+    const ok = await Promise.all(all.map((a) => this.isAvailable(a)));
+    return all.filter((_, i) => ok[i]).map((a) => a.name);
+  }
+
+  /** A hung harness must not stall hello or start. */
+  private isAvailable(a: HarnessAdapter): Promise<boolean> {
+    return withTimeout(a.available(), this.timeouts.availableMs, "harness_unavailable", `${a.name} availability check timed out`).catch(() => false);
+  }
+
+  listSessions(harness: string, cwd?: string) {
+    return withTimeout(this.adapter(harness).listSessions(cwd), this.timeouts.listMs, "harness_unavailable", `${harness} did not list sessions in time`);
+  }
+
+  adapter(name: string): HarnessAdapter {
+    const a = this.adapters.get(name);
+    if (!a) throw new HarelayError("harness_unavailable", `unknown harness: ${name}`);
+    return a;
+  }
+
+  /** Every unarchived session, dormant ones included. */
+  index(): IndexSession[] {
+    return [...this.sessions.values()].flatMap((l) => {
+      const r = this.reg.session(l.sid);
+      if (!r) return [];
+      const { id, ...rest } = r;
+      return [{ ...rest, sid: id, state: l.state, lastSeq: l.ring.lastSeq, epoch: l.epoch }];
+    });
+  }
+
+  live(): IndexSession[] { return this.index(); }
+
+  private starting = new Map<string, Promise<{ sid: string }>>();
+
+  start(harness: string, cwd: string, opts: StartOptions = {}): Promise<{ sid: string }> {
+    const { resumeId } = opts;
+    if (typeof resumeId !== "string" || !resumeId) return this.doStart(harness, cwd, opts);
+    const key = `${harness}\0${resumeId}`;
+    let p = this.starting.get(key);
+    if (!p) {
+      p = this.doStart(harness, cwd, opts).finally(() => this.starting.delete(key));
+      this.starting.set(key, p);
+    }
+    return p;
+  }
+
+  private async doStart(harness: string, cwd: string, opts: StartOptions): Promise<{ sid: string }> {
+    const { resumeId, projectId, botId, sid } = opts;
+    if (sid !== undefined) {
+      await this.wake(sid);
+      return { sid };
+    }
+    const a = this.adapter(harness);
+    if (resumeId !== undefined && (typeof resumeId !== "string" || !/^[\w.:-]{1,256}$/.test(resumeId) || resumeId.includes(".."))) {
+      throw new HarelayError("bad_request", "resumeId must be 1-256 chars of letters, digits, _ . : - and no '..'");
+    }
+    for (const v of [projectId, botId]) {
+      if (v !== undefined && (typeof v !== "string" || v.length > 128)) throw new HarelayError("bad_request", "projectId and botId must be strings up to 128 chars");
+    }
+    if (resumeId) {
+      // Same harness session as one we already have a record of (archived too): that record is the session.
+      const known = this.reg.sessions().find((r) => r.harness === harness && r.resumeId === resumeId);
+      if (known) {
+        if (known.archived) await this.update(known.id, { archived: false });
+        await this.wake(known.id);
+        return { sid: known.id };
+      }
+    }
+    if (!(await this.isAvailable(a))) {
+      throw new HarelayError("harness_unavailable", `${harness} is not installed or not usable`);
+    }
+    const realCwd = this.checkCwd(cwd);
+    const now = Date.now();
+    const rec: SessionRecord = { id: crypto.randomUUID(), harness, cwd, projectId, botId, title: DEFAULT_TITLE, resumeId, createdAt: now, updatedAt: now };
+    const session = await this.launch(a, rec, realCwd, opts.instructions);
+    // Recorded only once the harness is up, so a failed start leaves nothing behind.
+    this.reg.upsertSession(rec);
+    const live: Live = { ...this.dormant(rec.id), state: "idle" };
+    this.sessions.set(live.sid, live);
+    await this.attach(live, session);
+    return { sid: live.sid };
+  }
+
+  /** Returns the realpath that was checked; launch there, so a symlink swapped in afterwards can't redirect the harness. */
+  private checkCwd(cwd: unknown): string {
+    if (typeof cwd !== "string" || !isAbsolute(cwd) || !existsSync(cwd) || !statSync(cwd).isDirectory()) {
+      throw new HarelayError("bad_cwd", `not an existing absolute directory: ${String(cwd)}`);
+    }
+    const real = (p: string) => { try { return realpathPlain(p); } catch { return resolve(p); } };
+    const c = real(cwd);
+    for (const r of this.forbiddenRoots.map(real)) {
+      if (clashesWithHome(r, c, this.isAllowedInside)) throw new HarelayError("bad_cwd", "项目目录不能是 harelay 配置目录、它的上级目录或其中的目录（Bot 家目录除外）");
+    }
+    return c;
+  }
+
+  private launch(a: HarnessAdapter, rec: SessionRecord, cwd: string, instructions = this.resolveInstructions?.(rec)): Promise<HarnessSession> {
+    return withTimeout(
+      a.start({ cwd, resumeId: rec.resumeId, instructions }), this.timeouts.startMs, "harness_unavailable", `${a.name} did not start in time`,
+      (late) => void Promise.resolve(late.close()).catch(() => {}), // don't leave an orphan process behind
+    );
+  }
+
+  private async attach(l: Live, session: HarnessSession) {
+    l.session = session;
+    session.resumeId.then((id) => {
+      const r = this.reg.session(l.sid);
+      if (r && id !== r.resumeId) this.reg.patchSession(l.sid, { resumeId: id });
+    }, () => {});
+    // The ring already holds this session's history (dead or closed earlier in this process): don't append the replay again.
+    l.replaying = l.ring.lastSeq > 0;
+    let ended = false;
+    void this.pump(l, session).then(() => (ended = true));
+    // Adapters queue their replay before start() resolves; the pump drains it in microtasks, so it is in the ring by now.
+    await new Promise((r) => setImmediate(r));
+    l.replaying = false;
+    l.flushDeltas?.();
+    if (!ended && l.session === session && this.sessions.get(l.sid) === l && (l.state === "dormant" || l.state === "dead")) this.setState(l, "idle");
+  }
+
+  private waking = new Map<string, Promise<void>>();
+
+  /** Starts the harness behind a dormant or dead session; concurrent callers share one start. */
+  wake(sid: string): Promise<void> {
+    const l = this.get(sid);
+    if (l.state !== "dormant" && l.state !== "dead") return Promise.resolve();
+    let p = this.waking.get(sid);
+    if (!p) {
+      p = this.doWake(l).finally(() => this.waking.delete(sid));
+      this.waking.set(sid, p);
+    }
+    return p;
+  }
+
+  private async doWake(l: Live): Promise<void> {
+    const rec = this.reg.session(l.sid);
+    if (!rec) throw new HarelayError("no_session", `no session ${l.sid}`);
+    const cwd = this.checkCwd(rec.cwd); // the directory may have been swapped for a symlink since the session was created
+    let session: HarnessSession;
+    try {
+      session = await this.launch(this.adapter(rec.harness), rec, cwd);
+    } catch (e) {
+      throw new HarelayError("resume_failed", msg(e));
+    }
+    if (this.sessions.get(l.sid) !== l) { // archived while starting
+      void session.close().catch(() => {});
+      throw new HarelayError("no_session", `no live session ${l.sid}`);
+    }
+    await this.attach(l, session);
+  }
+
+  /** Closes the harness process; the session stays listed as dormant. */
+  private async toDormant(l: Live) {
+    const s = l.session;
+    if (!s) return;
+    l.flushDeltas?.();
+    l.session = null;
+    l.pending.clear();
+    this.setState(l, "dormant");
+    await s.close();
+  }
+
+  /** Rename (locks the title) and/or archive / unarchive. */
+  async update(sid: string, p: { title?: string; archived?: boolean }): Promise<void> {
+    const { archived } = p;
+    const title = typeof p.title === "string" ? p.title.trim() : p.title;
+    if (title !== undefined && (typeof title !== "string" || !title || [...title].length > 80)) throw new HarelayError("bad_request", "title must be 1-80 chars");
+    if (archived !== undefined && typeof archived !== "boolean") throw new HarelayError("bad_request", "archived must be a boolean");
+    const rec = this.reg.session(sid);
+    if (!rec) throw new HarelayError("no_session", `no session ${sid}`);
+    if (title !== undefined) this.reg.patchSession(sid, { title, titleLocked: true });
+    if (archived === true && !rec.archived) {
+      const l = this.sessions.get(sid);
+      this.sessions.delete(sid);
+      if (l) await this.toDormant(l).catch(() => {});
+      this.reg.patchSession(sid, { archived: true });
+    } else if (archived === false && rec.archived) {
+      this.reg.patchSession(sid, { archived: false });
+      this.sessions.set(sid, this.dormant(sid));
+    }
+  }
+
+  async send(sid: string, text: string): Promise<void> {
+    if (typeof text !== "string") throw new HarelayError("bad_request", "text must be a string");
+    if (this.get(sid).state === "dormant") await this.wake(sid);
+    const l = this.alive(sid);
+    if (l.state !== "idle") throw new HarelayError("busy", "a turn is already running; wait or interrupt");
+    this.emit(l, { k: "user_text", text });
+    this.setState(l, "running");
+    try {
+      l.session!.send(text);
+    } catch (e) {
+      this.emit(l, { k: "turn_end", status: "failed", error: e instanceof Error ? e.message : String(e) });
+      this.setState(l, "idle");
+    }
+  }
+
+  async interrupt(sid: string): Promise<void> {
+    const l = this.alive(sid);
+    if (l.state === "idle") return;
+    await l.session!.interrupt();
+  }
+
+  approve(sid: string, approvalId: string, decision: Decision, message?: string): void {
+    if (decision !== "allow" && decision !== "deny") throw new HarelayError("bad_request", "decision must be allow or deny");
+    if (typeof approvalId !== "string") throw new HarelayError("bad_request", "approvalId must be a string");
+    if (message !== undefined && typeof message !== "string") throw new HarelayError("bad_request", "message must be a string");
+    const l = this.alive(sid);
+    if (!l.pending.has(approvalId)) throw new HarelayError("no_approval", `no pending approval ${approvalId}`);
+    l.session!.respondApproval(approvalId, decision, message?.slice(0, 4096));
+    l.pending.delete(approvalId);
+    this.emit(l, { k: "approval_resolved", approvalId, decision });
+    if (l.pending.size === 0) this.setState(l, "running");
+  }
+
+  async sync(sid: string, lastSeq: number, maxBytes = 512 * 1024): Promise<{ events: SeqEvent[]; truncated: boolean; pendingApprovals: PendingApproval[]; epoch: string }> {
+    const d = this.get(sid);
+    // Only an empty ring needs the harness's replay; otherwise reading must not respawn a closed harness.
+    if (d.state === "dormant" && d.ring.lastSeq === 0) await this.wake(sid);
+    const l = this.get(sid);
+    const r = l.ring.since(Number(lastSeq) || 0);
+    let pendingApprovals = [...l.pending.values()];
+    if (Buffer.byteLength(JSON.stringify(pendingApprovals)) > maxBytes / 2) {
+      pendingApprovals = pendingApprovals.map((p) => ({
+        ...p, input: { truncated: true, preview: (JSON.stringify(p.input) ?? "").slice(0, 1024) },
+      }));
+    }
+    let truncated = r.truncated, used = Buffer.byteLength(JSON.stringify(pendingApprovals)), from = r.events.length;
+    while (from > 0) {
+      const n = Buffer.byteLength(JSON.stringify(r.events[from - 1]));
+      if (used + n > maxBytes) break;
+      used += n;
+      from--;
+    }
+    if (from > 0) truncated = true;
+    const events = r.events.slice(from);
+    return { events, truncated, pendingApprovals, epoch: l.epoch };
+  }
+
+  /** Closes the harness process; the session goes back to dormant (archive is what hides it). */
+  async close(sid: string): Promise<void> {
+    await this.waking.get(sid)?.catch(() => {}); // else the wake would finish after us and leave it running
+    await this.toDormant(this.get(sid));
+  }
+
+  async closeAll(): Promise<void> {
+    clearInterval(this.reaper);
+    await Promise.allSettled([...this.sessions.values()].map((l) => this.toDormant(l)));
+  }
+
+  private get(sid: string): Live {
+    const l = this.sessions.get(sid);
+    if (!l) throw new HarelayError("no_session", `no live session ${sid}`);
+    return l;
+  }
+
+  private alive(sid: string): Live {
+    const l = this.get(sid);
+    if (l.state === "dead" || l.state === "dormant") throw new HarelayError("session_dead", `session ${sid} has no running harness; resume it`);
+    return l;
+  }
+
+  private emit(l: Live, ev: HarnessEvent, clamped = false) {
+    if (!clamped) ev = clampEvent(ev);
+    if (ev.k === "user_text") {
+      const r = this.reg.session(l.sid);
+      const title = [...ev.text.replace(/\s+/g, " ").trim()].slice(0, 40).join("");
+      if (r && !r.titleLocked && r.title === DEFAULT_TITLE && title) this.reg.patchSession(l.sid, { title });
+    }
+    const seq = l.ring.push(ev);
+    try {
+      this.broadcast({ t: "event", sid: l.sid, seq, ev, epoch: l.epoch });
+    } catch (e) {
+      this.onError(e); // a broken transport must not change session state
+    }
+  }
+
+  private setState(l: Live, state: SessionState) {
+    if (l.state === state) return;
+    l.state = state;
+    if (state === "idle") l.idleSince = Date.now();
+    this.emit(l, { k: "session_state", state });
+    try { this.onStateChange?.(); } catch (e) { this.onError(e); }
+  }
+
+  private async pump(l: Live, session: HarnessSession) {
+    // Consecutive text_deltas are merged so a streaming reply stays far below the relay's frame rate limit.
+    let buf = "", timer: ReturnType<typeof setTimeout> | undefined;
+    const flush = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      if (buf) this.emit(l, { k: "text_delta", text: buf });
+      buf = "";
+    };
+    l.flushDeltas = flush;
+    try {
+      for await (const raw of session.events) {
+        if (l.session !== session) break; // closed back to dormant
+        if (l.replaying) continue;
+        const ev = clampEvent(raw);
+        if (ev.k === "text_delta") {
+          buf += ev.text;
+          if (buf.length > 4096) flush();
+          else timer ??= setTimeout(flush, this.coalesceMs);
+          continue;
+        }
+        flush();
+        if (ev.k === "approval_request") {
+          l.pending.set(ev.approvalId, { approvalId: ev.approvalId, tool: ev.tool, input: ev.input, reason: ev.reason });
+        }
+        this.emit(l, ev, true);
+        if (ev.k === "approval_request") this.setState(l, "waiting_approval");
+        else if (ev.k === "turn_end") {
+          l.pending.clear();
+          this.setState(l, "idle");
+          if (this.sessions.get(l.sid) === l) this.reg.patchSession(l.sid, { updatedAt: Date.now() });
+        }
+      }
+    } catch (e) {
+      flush();
+      if (l.session === session) this.emit(l, { k: "error", message: e instanceof Error ? e.message : String(e) });
+    }
+    flush();
+    if (l.session !== session) return; // closed on purpose, not a crash
+    l.pending.clear();
+    this.setState(l, "dead");
+  }
+}

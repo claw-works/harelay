@@ -1,0 +1,324 @@
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
+import {
+  PeerCrypto, RelayClient,
+  type AgentToPhone, type Bot, type DeviceId, type Identity, type Index, type IndexSession, type PhoneToAgent, type Project,
+} from "@harelay/protocol";
+import type { HarnessAdapter } from "./adapters/types";
+import { HarelayError } from "./errors";
+import { botHomeId, clashesWithHome, isAncestorOrSelf, realpathPlain } from "./paths";
+import { Registry } from "./registry";
+import { SessionManager } from "./session-manager";
+import { Workspace } from "./workspace";
+import { loadConfig, loadIdentity, loadPeers, peersStamp, type Config, type Peer } from "./store";
+
+const MAX_BOX = 1024 * 1024 - 4096;
+
+export class Agent {
+  readonly identity: Identity;
+  readonly config: Config;
+  readonly sessions: SessionManager;
+  readonly registry: Registry;
+  readonly workspace: Workspace;
+  private crypto: PeerCrypto;
+  private relay: RelayClient;
+  private peers: Peer[] = [];
+  private stamp: string | null = null;
+  private subscribers = new Set<DeviceId>();
+  private indexTimer?: ReturnType<typeof setTimeout>;
+  private opening = new Map<string, Promise<string>>();
+
+  constructor(private home: string, private adapters: HarnessAdapter[], private log: (msg: string) => void = console.error, timeouts?: { startMs: number; listMs: number }) {
+    const id = loadIdentity(home);
+    if (!id) throw new Error(`no identity in ${home}; run \`harelay init\` first`);
+    this.identity = id;
+    this.config = loadConfig(home);
+    this.crypto = new PeerCrypto(id, "agent");
+    this.registry = new Registry({ home, onError: (e) => this.log(`cannot save sessions/projects/bots: ${e instanceof Error ? e.message : String(e)}`) });
+    this.workspace = new Workspace({ home, registry: this.registry });
+    const realHome = realpathSync(home);
+    this.sessions = new SessionManager({
+      adapters, broadcast: (m) => this.broadcast(m), registry: this.registry, timeouts, forbiddenRoots: [home],
+      isAllowedInside: (p) => { const id = botHomeId(realHome, p); return this.registry.bots().some((b) => b.id === id); },
+      resolveInstructions: (rec) => (rec.botId ? this.registry.bots().find((b) => b.id === rec.botId)?.instructions : undefined),
+      onStateChange: () => this.indexChanged(),
+      onError: (e) => this.log(`broadcast failed: ${e instanceof Error ? e.message : String(e)}`),
+    });
+    this.registry.onChange(() => this.indexChanged());
+    this.relay = new RelayClient({
+      url: this.config.relay,
+      identity: id,
+      onEnvelope: (from, box) => this.onEnvelope(from, box),
+      onPeerOffline: (to) => this.subscribers.delete(to),
+      onStatus: (s) => {
+        this.log(`relay ${this.config.relay}: ${s}`);
+        // Offer events to every paired phone after (re)connect, even before it says hello.
+        if (s === "online") this.subscribers = new Set(this.currentPeers().map((p) => p.id));
+      },
+    });
+  }
+
+  get deviceId(): DeviceId { return this.relay.deviceId; }
+
+  /** Resolves once authenticated with the relay; keeps reconnecting afterwards. */
+  start(): Promise<void> {
+    this.relay.start();
+    return this.relay.online();
+  }
+
+  async stop(): Promise<void> {
+    clearTimeout(this.indexTimer);
+    this.indexTimer = undefined;
+    this.relay.stop();
+    this.registry.flush();
+    await this.sessions.closeAll();
+    clearTimeout(this.indexTimer); // closeAll's state changes must not send a notice after the relay is gone
+    this.indexTimer = undefined;
+    this.registry.flush();
+    for (const a of this.adapters) {
+      try { await a.shutdown?.(); } catch (e) { this.log(`${a.name} shutdown failed: ${e instanceof Error ? e.message : String(e)}`); }
+    }
+  }
+
+  /** Re-reads peers.json when it changes, so `harelay pair` / `unpair` apply without restart. */
+  private currentPeers(): Peer[] {
+    const stamp = peersStamp(this.home);
+    if (stamp !== this.stamp) {
+      this.stamp = stamp;
+      try {
+        this.peers = loadPeers(this.home);
+      } catch (e) {
+        this.log(`cannot read peers.json, keeping previous list: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    return this.peers;
+  }
+
+  private isPeer(id: DeviceId): boolean {
+    return this.currentPeers().some((p) => p.id === id);
+  }
+
+  private send(to: DeviceId, m: AgentToPhone) {
+    if (!this.isPeer(to)) return; // revoked while a reply or event was in flight
+    let box = this.crypto.seal(to, m);
+    // The relay closes our socket (for every phone) on a frame over 1 MiB; that is the whole {t:"env",to,box} JSON, box is base64.
+    if (box.length > MAX_BOX) {
+      this.log(`reply ${m.t} too large for one relay frame (${box.length} bytes), sent too_large instead`);
+      box = this.crypto.seal(to, { t: "error", reqId: "reqId" in m ? m.reqId : undefined, code: "too_large", message: "回复太大" });
+    }
+    this.relay.send(to, box);
+  }
+
+  private broadcast(m: AgentToPhone) {
+    for (const id of this.subscribers) {
+      if (this.isPeer(id)) this.send(id, m);
+      else this.subscribers.delete(id);
+    }
+  }
+
+  /** Tells phones to re-fetch the index; bursts of changes collapse into one notice. */
+  private indexChanged() {
+    if (this.indexTimer) return;
+    this.indexTimer = setTimeout(() => {
+      this.indexTimer = undefined;
+      try { this.broadcast({ t: "index_changed" }); } catch (e) { this.log(`broadcast failed: ${e instanceof Error ? e.message : String(e)}`); }
+    }, 200);
+    (this.indexTimer as { unref?: () => void }).unref?.();
+  }
+
+  private index(): Index {
+    return { projects: this.registry.projects().map((p) => ({ ...p, branch: branch(p.path) })), bots: this.registry.bots(), sessions: this.sessionIndex() };
+  }
+
+  /** Most recently updated first, at most 300 and ~512 KiB, so the reply fits one relay frame (1 MiB after sealing and base64). */
+  private sessionIndex(): IndexSession[] {
+    const out: IndexSession[] = [];
+    let bytes = 0;
+    for (const s of this.sessions.index().sort((a, b) => b.updatedAt - a.updatedAt)) {
+      const c = s.cwd.length > 4096 ? { ...s, cwd: s.cwd.slice(0, 4096) } : s;
+      bytes += Buffer.byteLength(JSON.stringify(c));
+      if (out.length >= 300 || bytes > 512 * 1024) break;
+      out.push(c);
+    }
+    return out;
+  }
+
+  private harnessNames(): string[] { return this.adapters.map((a) => a.name); }
+
+  private project(id: unknown): Project {
+    const p = this.registry.projects().find((x) => x.id === checkId(id));
+    if (!p) throw new HarelayError("not_found", "项目不存在");
+    return p;
+  }
+
+  private bot(id: unknown): Bot {
+    const b = this.registry.bots().find((x) => x.id === checkId(id));
+    if (!b) throw new HarelayError("not_found", "Bot 不存在");
+    return b;
+  }
+
+  /** The bot's main chat sid, created in its home on first open (or after it was archived). */
+  private openBot(bot: Bot): Promise<string> {
+    const rec = bot.mainSessionId ? this.registry.session(bot.mainSessionId) : undefined;
+    if (rec && !rec.archived) return Promise.resolve(rec.id);
+    let p = this.opening.get(bot.id); // two quick opens must not make two main chats
+    if (!p) {
+      p = this.sessions.start(bot.harness, this.registry.botHome(bot.id), { botId: bot.id }).then(async ({ sid }) => {
+        try {
+          this.registry.updateBot(bot.id, { mainSessionId: sid }, this.harnessNames());
+        } catch (e) { // bot removed while its main chat was starting
+          await this.sessions.update(sid, { archived: true }).catch(() => {});
+          throw e;
+        }
+        return sid;
+      }).finally(() => this.opening.delete(bot.id));
+      this.opening.set(bot.id, p);
+    }
+    return p;
+  }
+
+  /** Archives every session working in the bot's home (its main chat included), then drops the bot; the directory stays. */
+  private async removeBot(id: string) {
+    const real = (p: string) => { try { return realpathPlain(p); } catch { return resolve(p); } };
+    const home = real(this.registry.botHome(this.bot(id).id));
+    for (const s of this.sessions.index()) {
+      if (isAncestorOrSelf(home, real(s.cwd))) await this.sessions.update(s.sid, { archived: true });
+    }
+    this.registry.removeBot(id);
+  }
+
+  private onEnvelope(from: DeviceId, box: string) {
+    if (!this.isPeer(from)) return this.log(`ignored message from unpaired device ${JSON.stringify(from.slice(0, 12))} (expected while a new phone is pairing)`);
+    const m = this.crypto.open<PhoneToAgent>(from, box);
+    if (!m || typeof m !== "object" || typeof m.t !== "string") return this.log(`dropped undecryptable message from ${JSON.stringify(from.slice(0, 12))}`);
+    if (m.t === "pair_request") return; // only `harelay pair` handles these
+    const { reqId, sid } = m as { reqId?: unknown; sid?: unknown };
+    const bad = (v: unknown) => v !== undefined && (typeof v !== "string" || v.length > 128);
+    if (bad(reqId) || bad(sid)) {
+      return this.send(from, { t: "error", reqId: bad(reqId) ? undefined : (reqId as string | undefined), code: "bad_request", message: "reqId and sid must be strings up to 128 chars" });
+    }
+    this.subscribers.add(from);
+    this.handle(from, m).catch((e) => {
+      this.send(from, {
+        t: "error",
+        reqId: "reqId" in m ? m.reqId : undefined,
+        code: e instanceof HarelayError ? e.code : "internal",
+        message: (e instanceof Error ? e.message : String(e)).slice(0, 4096),
+      });
+    });
+  }
+
+  private async handle(from: DeviceId, m: PhoneToAgent): Promise<void> {
+    const reply = (r: AgentToPhone) => this.send(from, r);
+    switch (m.t) {
+      case "hello":
+        return reply({
+          t: "agent_info", reqId: m.reqId, agentName: this.config.name,
+          harnesses: await this.sessions.harnesses(), liveSessions: this.sessionIndex(),
+        });
+      case "list_projects":
+        return reply({ t: "projects", reqId: m.reqId, items: await this.projects() });
+      case "list_sessions":
+        if (typeof m.harness !== "string") throw new HarelayError("bad_request", "harness must be a string");
+        if (m.cwd !== undefined && (typeof m.cwd !== "string" || m.cwd.length > 4096)) throw new HarelayError("bad_request", "cwd must be a string up to 4096 chars");
+        return reply({ t: "sessions", reqId: m.reqId, harness: m.harness, items: await this.sessions.listSessions(m.harness, m.cwd) });
+      case "start_session": {
+        if (typeof m.harness !== "string") throw new HarelayError("bad_request", "harness must be a string");
+        if (m.cwd !== undefined && (typeof m.cwd !== "string" || m.cwd.length > 4096)) throw new HarelayError("bad_request", "cwd must be a string up to 4096 chars");
+        const project = m.projectId === undefined ? undefined : this.project(m.projectId);
+        const bot = m.botId === undefined ? undefined : this.bot(m.botId);
+        const cwd = m.cwd ?? project?.path ?? (bot && this.registry.botHome(bot.id));
+        if (cwd === undefined) throw new HarelayError("bad_request", "one of cwd, projectId or botId is required");
+        const { sid } = await this.sessions.start(m.harness, cwd, { resumeId: m.resumeId, projectId: project?.id, botId: bot?.id });
+        return reply({ t: "session_started", reqId: m.reqId, sid, harness: m.harness, cwd: this.sessions.index().find((s) => s.sid === sid)?.cwd ?? cwd, resumeId: m.resumeId });
+      }
+      case "list_index":
+        return reply({ t: "index", reqId: m.reqId, index: this.index() });
+      case "project_add":
+        this.registry.addProject({ path: m.path, name: m.name, color: m.color });
+        return reply({ t: "index", reqId: m.reqId, index: this.index() });
+      case "project_update":
+        this.registry.updateProject(checkId(m.id), { name: m.name, color: m.color });
+        return reply({ t: "index", reqId: m.reqId, index: this.index() });
+      case "project_remove":
+        this.registry.removeProject(checkId(m.id));
+        return reply({ t: "index", reqId: m.reqId, index: this.index() });
+      case "bot_add":
+        this.registry.addBot({ name: m.name, avatar: m.avatar, color: m.color, harness: m.harness, instructions: m.instructions }, this.harnessNames());
+        return reply({ t: "index", reqId: m.reqId, index: this.index() });
+      case "bot_update": // fields picked one by one: mainSessionId is the agent's to set
+        this.registry.updateBot(checkId(m.id), { name: m.name, avatar: m.avatar, color: m.color, harness: m.harness, instructions: m.instructions }, this.harnessNames());
+        return reply({ t: "index", reqId: m.reqId, index: this.index() });
+      case "bot_remove":
+        await this.removeBot(checkId(m.id));
+        return reply({ t: "index", reqId: m.reqId, index: this.index() });
+      case "bot_open": {
+        const sid = await this.openBot(this.bot(m.id));
+        const rec = this.registry.session(sid)!;
+        return reply({ t: "session_started", reqId: m.reqId, sid, harness: rec.harness, cwd: rec.cwd, resumeId: rec.resumeId });
+      }
+      case "session_update":
+        await this.sessions.update(m.sid, { title: m.title, archived: m.archived });
+        return reply({ t: "index", reqId: m.reqId, index: this.index() });
+      case "send":
+        await this.sessions.send(m.sid, m.text);
+        return reply({ t: "ok", reqId: m.reqId });
+      case "interrupt":
+        await this.sessions.interrupt(m.sid);
+        return reply({ t: "ok", reqId: m.reqId });
+      case "approval_response":
+        this.sessions.approve(m.sid, m.approvalId, m.decision, m.message);
+        return reply({ t: "ok", reqId: m.reqId });
+      case "sync":
+        return reply({ t: "sync_reply", reqId: m.reqId, sid: m.sid, ...(await this.sessions.sync(m.sid, m.lastSeq)) });
+      case "close_session":
+        await this.sessions.close(m.sid);
+        return reply({ t: "ok", reqId: m.reqId });
+      case "fs_list":
+        return reply({ t: "fs_entries", reqId: m.reqId, ...(await this.workspace.list(m.root, m.path)) });
+      case "fs_read":
+        return reply({ t: "fs_file", reqId: m.reqId, ...(await this.workspace.read(m.root, m.path)) });
+      case "fs_write":
+        if (m.baseHash !== undefined && (typeof m.baseHash !== "string" || !/^[0-9a-f]{64}$/.test(m.baseHash))) throw new HarelayError("bad_request", "baseHash must be a sha256 hex string");
+        return reply({ t: "fs_written", reqId: m.reqId, ...(await this.workspace.write(m.root, m.path, m.content, m.baseHash)) });
+      case "git_status":
+        return reply({ t: "git_status", reqId: m.reqId, ...(await this.workspace.gitStatus(m.root)) });
+      case "git_diff": // path is optional; Workspace.resolve checks its type and length
+        return reply({ t: "git_diff", reqId: m.reqId, ...(await this.workspace.gitDiff(m.root, m.path)) });
+      default:
+        throw new HarelayError("bad_request", `unknown message type ${(m as { t: string }).t}`);
+    }
+  }
+
+  /** Configured projects (config order), then history cwds that still exist, most recent first; capped at 30. */
+  private async projects(): Promise<{ path: string; lastUsed?: number }[]> {
+    const real = (p: string) => { try { return realpathPlain(p); } catch { return p; } };
+    const out = new Map<string, { path: string; lastUsed?: number }>();
+    for (const p of this.config.projects) if (!out.has(real(p))) out.set(real(p), { path: p });
+    const histories = await Promise.all((await this.sessions.harnesses()).map((n) => this.sessions.listSessions(n).catch(() => [])));
+    const latest = new Map<string, number>();
+    for (const history of histories) {
+      for (const s of history) if (s.cwd && existsSync(s.cwd)) latest.set(real(s.cwd), Math.max(latest.get(real(s.cwd)) ?? 0, s.updatedAt));
+    }
+    for (const [k, t] of latest) {
+      const c = out.get(k);
+      if (c) c.lastUsed = t || undefined;
+    }
+    const rest = [...latest].filter(([k]) => !out.has(k)).sort((a, b) => b[1] - a[1]).map(([path, t]) => ({ path, lastUsed: t || undefined }));
+    // Directories in or above $HARELAY_HOME (e.g. bot homes) can't become projects, so don't offer them.
+    const home = real(this.home);
+    return [...out.values(), ...rest].filter((c) => !clashesWithHome(home, real(c.path))).slice(0, 30);
+  }
+}
+
+function checkId(v: unknown): string {
+  if (typeof v !== "string" || !v || v.length > 128) throw new HarelayError("bad_request", "id must be a string up to 128 chars");
+  return v;
+}
+
+/** Current branch from `.git/HEAD`; undefined when not a repo, unreadable or detached. */
+function branch(path: string): string | undefined {
+  try {
+    return /^ref: refs\/heads\/(.{1,255})$/m.exec(readFileSync(join(path, ".git", "HEAD"), "utf8"))?.[1].trim() || undefined;
+  } catch { return undefined; }
+}

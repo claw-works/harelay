@@ -1,0 +1,46 @@
+import type { SessionState, Bot } from "@harelay/protocol";
+
+const P = {
+  plus: "M8 3v10M3 8h10",
+  close: "M4.5 4.5l7 7M11.5 4.5l-7 7",
+  search: "M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM10.6 10.6L14 14",
+  chevron: "M4 6l4 4 4-4",
+  gear: "M8 10.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4zM8 1.5v1.7M8 12.8v1.7M1.5 8h1.7M12.8 8h1.7M3.4 3.4l1.2 1.2M11.4 11.4l1.2 1.2M3.4 12.6l1.2-1.2M11.4 4.6l1.2-1.2",
+  panel: "M2.5 3.5h11v9h-11zM10 3.5v9",
+  sidebar: "M2.5 3.5h11v9h-11zM6 3.5v9",
+  monitor: "M2.5 3h11v7.5h-11zM6 13.5h4M8 10.5v3",
+  file: "M4 1.5h5l3 3v10H4zM9 1.5v3h3",
+  diff: "M5 2.5v5M2.5 5h5M8.5 12.5h5",
+  refresh: "M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2v3h-3",
+};
+
+/** Stroke icons on a 16×16 grid; decorative (the button carries the label). */
+export function Icon(props: { name: keyof typeof P; size?: number }) {
+  const s = props.size ?? 14;
+  return (
+    <svg width={s} height={s} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d={P[props.name]} />
+    </svg>
+  );
+}
+
+const STATE_LABEL: Record<SessionState, string> = { idle: "空闲", running: "运行中", waiting_approval: "等待审批", dead: "已结束", dormant: "休眠" };
+
+export function StatusIcon(props: { state: SessionState; waking?: boolean }) {
+  const st = props.waking ? "running" : props.state;
+  return <i class={`dk-st ${st}`} role="img" aria-label={props.waking ? "唤醒中" : STATE_LABEL[props.state] ?? props.state} title={props.waking ? "唤醒中" : STATE_LABEL[props.state]} />;
+}
+
+export function BotAvatar(props: { bot: Bot; alert?: boolean; size?: "lg" }) {
+  return (
+    <span class={`dk-av ${props.size ?? ""}`} style={{ background: props.bot.color }} aria-hidden="true">
+      {props.bot.avatar}
+      {props.alert && <span class="alert" />}
+    </span>
+  );
+}
+
+/** Monogram for a session without a bot. */
+export function HarnessGlyph(props: { harness: string }) {
+  return <span class="dk-av dk-glyph" aria-hidden="true">{props.harness.slice(0, 1).toUpperCase()}</span>;
+}

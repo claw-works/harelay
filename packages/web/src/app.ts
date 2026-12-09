@@ -1,0 +1,49 @@
+import { effect, signal } from "@preact/signals";
+import { createStore } from "./lib/store";
+import { Net, RequestError } from "./lib/net";
+import { loadAgents, loadCache, loadOrCreateIdentity, removeAgent as forgetAgent, saveAgent, type SavedAgent } from "./lib/storage";
+
+const ACTIVE_AGENT_KEY = "harelay.activeAgent";
+export const store = createStore();
+export const banner = signal<{ tone: "error" | "info"; text: string } | null>(null);
+
+let net: Net;
+export const getNet = () => net;
+
+export function initApp() {
+  const { identity, reset } = loadOrCreateIdentity(localStorage);
+  if (reset) {
+    for (const a of loadAgents(localStorage)) forgetAgent(localStorage, a.id); // they cannot recognise the new identity
+  }
+  if (reset) banner.value = { tone: "error", text: "本机身份已损坏并已重置，需要重新配对所有电脑" };
+  net = new Net(identity, store, { cache: localStorage });
+  for (const a of loadAgents(localStorage)) {
+    net.addAgent(a);
+    // shown at once, unconfirmed until the first refresh once online
+    const c = loadCache(localStorage, a.id);
+    if (c) { store.applyIndex(a.id, c.index, true); store.restoreTabs(a.id, c.openTabs, c.activeTab); }
+  }
+  store.setActiveAgent(localStorage.getItem(ACTIVE_AGENT_KEY));
+  effect(() => { const id = store.activeAgentId.value; if (id) localStorage.setItem(ACTIVE_AGENT_KEY, id); });
+  net.start();
+}
+
+export function rememberAgent(a: SavedAgent) { saveAgent(localStorage, a); }
+export function deleteAgent(id: string) {
+  net.removeAgent(id);
+  forgetAgent(localStorage, id);
+}
+
+/** Runs an action and turns failures into the top banner. */
+export async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
+  try {
+    const r = await fn();
+    banner.value = null;
+    return r;
+  } catch (e) {
+    banner.value = { tone: "error", text: e instanceof RequestError || e instanceof Error ? e.message : String(e) };
+    return undefined;
+  }
+}
+
+export const shortId = (id: string) => id.slice(0, 12);

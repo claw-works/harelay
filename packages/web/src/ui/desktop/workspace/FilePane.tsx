@@ -1,0 +1,158 @@
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import type { WsRoot } from "@harelay/protocol";
+import { getNet, store } from "../../../app";
+import { langOf, tabKey } from "../../../lib/desktop";
+import { highlight } from "../../../lib/highlight";
+import { RequestError } from "../../../lib/net";
+import { agentReady } from "../../../lib/store";
+import { confirmDiscard, discardDraft, drafts, refreshGit, rootName, setDirty } from "./state";
+
+const MAX_FILE = 512 * 1024;
+type File = { content: string; hash: string } | "loading" | { error: string; retry?: boolean };
+/** Never a real sha256: a save based on it asks about the conflict instead of overwriting. */
+const UNKNOWN_HASH = "0".repeat(64);
+const inflight = new Set<string>(); // tabKeys being saved, across remounts
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Highlighted, line-numbered source; file text only ever reaches the DOM as text or as hljs's escaped HTML. */
+function Code(props: { content: string; path: string }) {
+  const { content, path } = props;
+  const html = useMemo(() => highlight(content, langOf(path)), [content, path]);
+  const lines = content.split("\n").length - (content.endsWith("\n") ? 1 : 0);
+  const nums = useMemo(() => Array.from({ length: Math.max(1, lines) }, (_, i) => i + 1).join("\n"), [lines]);
+  return (
+    <div class="dk-code-wrap">
+      <pre class="dk-ln" aria-hidden="true">{nums}</pre>
+      {html === null ? <pre class="dk-code">{content}</pre>
+        : <pre class="dk-code hljs"><code dangerouslySetInnerHTML={{ __html: html }} /></pre>}
+    </div>
+  );
+}
+
+/** A file tab: view with highlighting, or edit in a textarea and save with ⌘S / Ctrl+S; edits survive switching tabs. */
+export function FilePane(props: { agentId: string; root: WsRoot; path: string }) {
+  const { agentId, root, path } = props;
+  const key = tabKey({ kind: "file", agentId, root, path });
+  const [file, setFile] = useState<File>("loading");
+  const [text, setText] = useState(() => drafts.get(key)?.text);
+  const [conflict, setConflict] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState("");
+
+  const load = async () => {
+    setFile("loading");
+    try {
+      const r = await getNet().fsRead(agentId, root, path);
+      setFile(r.binary || r.content === undefined ? { error: "无法预览：二进制文件" } : { content: r.content, hash: r.hash });
+    } catch (e) {
+      setFile(e instanceof RequestError && e.code === "too_large" ? { error: "无法预览：文件超过 512 KB" } : { error: message(e), retry: true });
+    }
+  };
+  const a = store.agents.value[agentId], ready = agentReady(a);
+  useEffect(() => { if (ready) void load(); }, [ready]); // a request before the computer answers fails at once
+
+  const loaded = typeof file === "object" && "content" in file ? file : undefined;
+  const edit = (next: string) => {
+    let d = drafts.get(key);
+    if (!d) { // its save finished while this pane was remounted: keep typing on a fresh draft
+      d = loaded ? { text: next, baseHash: loaded.hash, orig: loaded.content } : { text: next, baseHash: UNKNOWN_HASH, orig: "" };
+      drafts.set(key, d);
+    }
+    d.text = next;
+    setText(next);
+    setDirty(key, next !== d.orig);
+  };
+  const startEdit = () => {
+    if (typeof file !== "object" || !("content" in file)) return;
+    drafts.set(key, { text: file.content, baseHash: file.hash, orig: file.content });
+    setText(file.content);
+    setErr("");
+  };
+  const stopEdit = () => { discardDraft(key); setText(undefined); setConflict(false); setErr(""); };
+  const cancel = () => { if (confirmDiscard(key)) stopEdit(); };
+  const reload = () => { stopEdit(); void load(); };
+
+  const save = async (overwrite = false) => {
+    const d = drafts.get(key);
+    if (!d || inflight.has(key)) return;
+    const sent = d.text; // typing goes on while the request is out
+    if (new TextEncoder().encode(sent).length > MAX_FILE) { setErr("文件超过 512 KB，不能保存"); return; }
+    inflight.add(key);
+    setSaving(true);
+    setErr("");
+    try {
+      const r = await getNet().fsWrite(agentId, root, path, sent, overwrite ? undefined : d.baseHash);
+      setFile({ content: sent, hash: r.hash });
+      if (drafts.get(key) === d && d.text !== sent) { // typed during the save: still editing, now based on what was saved
+        d.baseHash = r.hash;
+        d.orig = sent;
+        setDirty(key, true);
+        setConflict(false);
+      } else if (drafts.get(key) === d) stopEdit();
+      void refreshGit(agentId, root);
+    } catch (e) {
+      if (e instanceof RequestError && e.code === "conflict") setConflict(true);
+      else setErr(message(e));
+    } finally {
+      inflight.delete(key);
+      setSaving(false);
+    }
+  };
+
+  const editing = text !== undefined;
+  // ⌘S / Ctrl+S anywhere while editing, so the browser's "save page" never opens
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(() => {
+    if (!editing) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") { e.preventDefault(); void saveRef.current(); }
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [editing]);
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    const t = e.currentTarget as HTMLTextAreaElement;
+    if (e.key === "Escape") t.blur(); // the way out for keyboard users, since Tab indents
+    else if (e.key === "Tab" && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing) {
+      e.preventDefault();
+      // insertText keeps undo working and fires input itself
+      if (!document.execCommand("insertText", false, "  ")) { t.setRangeText("  ", t.selectionStart, t.selectionEnd, "end"); edit(t.value); }
+    }
+  };
+  return (
+    <div class="dk-pane">
+      <div class="dk-crumb">
+        <span class="dk-crumb-h">{rootName(a, root)}</span>
+        <span>/</span>
+        <span class="dk-path mono" title={path}><bdi>{path}</bdi></span>
+        <span class="grow" />
+        {editing ? (
+          <>
+            <button class="dk-btn ghost sm" onClick={cancel} disabled={saving}>取消</button>
+            <button class="dk-btn sm" onClick={() => void save()} disabled={saving}>{saving ? "保存中…" : "保存"}</button>
+          </>
+        ) : <button class="dk-btn ghost sm" onClick={startEdit} disabled={!loaded}>编辑</button>}
+      </div>
+      {conflict && (
+        <div class="dk-ws-alert" role="alert">
+          <span class="grow">文件在别处被改过</span>
+          <button class="dk-btn ghost sm" onClick={reload} disabled={saving}>重新加载</button>
+          <button class="dk-btn danger sm" onClick={() => void save(true)} disabled={saving}>仍然覆盖</button>
+        </div>
+      )}
+      {err && <div class="dk-ws-alert dk-err" role="alert">{err}</div>}
+      {editing ? <textarea class="dk-editor" spellcheck={false} aria-label={`编辑 ${path}`} value={text}
+          onInput={(e) => edit(e.currentTarget.value)} onKeyDown={onKeyDown} />
+        : file === "loading" ? <div class="empty">{ready ? "加载中…" : "等待连接电脑…"}</div>
+        : loaded ? <div class="dk-scroll dk-code-scroll"><Code content={loaded.content} path={path} /></div>
+        : (
+          <div class="empty">
+            {"error" in file ? file.error : ""}
+            {"error" in file && file.retry && <div><button class="dk-btn ghost sm" disabled={!ready} onClick={() => void load()}>重试</button></div>}
+          </div>
+        )}
+    </div>
+  );
+}

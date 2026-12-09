@@ -1,0 +1,298 @@
+import { computed, signal } from "@preact/signals-core";
+import type {
+  AgentToPhone, Bot, DeviceId, Index, LiveSession, PendingApproval, RelayStatus, SeqEvent, SessionInfo, SessionState, WsRoot,
+} from "@harelay/protocol";
+import { closeTab, keepTabs, openTab, replaceTab, rootKey, tabKey, type Tab, type Tabs } from "./desktop";
+import type { SavedAgent } from "./storage";
+
+export interface AgentView extends SavedAgent {
+  relayStatus: RelayStatus;
+  /** The agent answered recently (relay online is not enough: the computer may be off). */
+  reachable: boolean;
+  harnesses: string[];
+  live: LiveSession[];
+  /** Registered projects and bots from the agent's index. */
+  projects: Index["projects"];
+  bots: Bot[];
+  /** False while showing only the cached index (not yet refreshed from the agent). */
+  confirmed: boolean;
+  /** Recent working directories (list_projects), for the new-session picker. */
+  dirs: { path: string; lastUsed?: number }[];
+  /** Keyed by historyKey(harness, cwd). */
+  history: Record<string, SessionInfo[]>;
+}
+
+export interface SessionView {
+  agentId: DeviceId;
+  sid: string;
+  harness: string;
+  cwd: string;
+  state: SessionState;
+  title: string;
+  projectId?: string;
+  botId?: string;
+  resumeId?: string;
+  updatedAt: number;
+  /** The agent's buffer `events`/`lastSeq` belong to; seq numbers restart under a new epoch (agent restart). */
+  epoch: string;
+  events: SeqEvent[];
+  lastSeq: number;
+  pending: PendingApproval[];
+}
+
+export const MAX_EVENTS = 3000;
+export const historyKey = (harness: string, cwd: string) => `${harness}\u0000${cwd}`;
+export const sessionKey = (agentId: string, sid: string) => `${agentId}/${sid}`;
+
+export const DEFAULT_TITLE = "新会话";
+/** Requests can go out: the relay is up and the computer answered; one sent before that fails at once. */
+export const agentReady = (a: Pick<AgentView, "relayStatus" | "reachable"> | undefined) => !!a && a.relayStatus === "online" && a.reachable;
+export const baseName = (p: string) => p.split("/").filter(Boolean).pop() ?? p;
+/** The session's title, or its directory while it is still an untouched new session. */
+// A bot home's directory name is an opaque id, so untitled bot-home sessions keep the default title.
+export const sessionTitle = (s: SessionView) =>
+  s.title && !(s.title === DEFAULT_TITLE && s.events.length === 0) ? s.title : s.botId && !s.projectId ? DEFAULT_TITLE : baseName(s.cwd);
+
+type AgentInfo = Extract<AgentToPhone, { t: "agent_info" }>;
+type EventMsg = Extract<AgentToPhone, { t: "event" }>;
+type SyncReply = Extract<AgentToPhone, { t: "sync_reply" }>;
+
+function reduce(s: SessionView, evs: SeqEvent[]): SessionView {
+  if (!evs.length) return s;
+  let state = s.state;
+  let pending = s.pending;
+  for (const { ev } of evs) {
+    if (ev.k === "session_state") state = ev.state;
+    else if (ev.k === "approval_request") pending = [...pending, { approvalId: ev.approvalId, tool: ev.tool, input: ev.input, reason: ev.reason }];
+    else if (ev.k === "approval_resolved") pending = pending.filter((p) => p.approvalId !== ev.approvalId);
+    else if (ev.k === "turn_end") pending = [];
+    if (state === "dead") pending = [];
+  }
+  return { ...s, state, pending, events: [...s.events, ...evs].slice(-MAX_EVENTS), lastSeq: evs[evs.length - 1].seq };
+}
+
+const str = (v: unknown): v is string => typeof v === "string";
+function cachedRoot(r: any): WsRoot | null {
+  if (str(r?.project)) return { project: r.project };
+  if (str(r?.bot)) return { bot: r.bot };
+  return null;
+}
+/** A cached tab rebuilt field by field, or null when malformed. */
+function cachedTab(agentId: string, t: any): Tab | null {
+  if (t?.kind === "session") return str(t.sid) ? { kind: "session", agentId, sid: t.sid } : null;
+  const root = cachedRoot(t?.root);
+  if (!root) return null;
+  if (t.kind === "file") return str(t.path) ? { kind: "file", agentId, root, path: t.path } : null;
+  if (t.kind === "diff") return t.path === undefined ? { kind: "diff", agentId, root } : str(t.path) ? { kind: "diff", agentId, root, path: t.path } : null;
+  return null;
+}
+
+export function createStore() {
+  const agents = signal<Record<string, AgentView>>({});
+  const sessions = signal<Record<string, SessionView>>({});
+
+  /** Changes only with what session lists show, not with every streamed event: lists subscribe to this and `peek()` sessions. */
+  const sessionsListKey = computed(() => Object.values(sessions.value)
+    .map((s) => [s.agentId, s.sid, s.state, sessionTitle(s), s.updatedAt, s.projectId, s.botId, s.cwd, s.harness, s.resumeId].join("\u0000"))
+    .join("\u0001"));
+
+  // desktop UI state: tabs are kept per computer, the signals below show the active computer's
+  const tabsByAgent = signal<Record<string, Tabs>>({});
+  const preferredAgent = signal<string | null>(null);
+  /** The chosen computer if still paired, else the first paired one. */
+  const activeAgentId = computed(() => {
+    const ids = Object.keys(agents.value);
+    return preferredAgent.value && ids.includes(preferredAgent.value) ? preferredAgent.value : ids[0] ?? null;
+  });
+  const current = computed((): Tabs => tabsByAgent.value[activeAgentId.value ?? ""] ?? { tabs: [], active: -1 });
+  const openTabs = computed(() => current.value.tabs);
+  const activeTab = computed(() => current.value.active);
+  const projectFilter = signal<string | null>(null);
+  const search = signal("");
+  const setTabs = (agentId: string, t: Tabs) => { tabsByAgent.value = { ...tabsByAgent.value, [agentId]: t }; };
+
+  const patchAgent = (id: string, p: Partial<AgentView>) => {
+    const a = agents.value[id];
+    if (a) agents.value = { ...agents.value, [id]: { ...a, ...p } };
+  };
+  /** Sessions being woken (sent to or synced while dormant), by sessionKey; cleared once the state changes or an event arrives. */
+  const waking = signal<Record<string, true>>({});
+  const setWaking = (key: string, on: boolean) => {
+    if (!!waking.value[key] === on) return;
+    const { [key]: _w, ...rest } = waking.value;
+    waking.value = on ? { ...rest, [key]: true } : rest;
+  };
+  const putSession = (s: SessionView) => {
+    const key = sessionKey(s.agentId, s.sid);
+    const old = sessions.value[key];
+    if (waking.value[key] && old && (s.state !== "dormant" || s.lastSeq > old.lastSeq)) setWaking(key, false);
+    sessions.value = { ...sessions.value, [sessionKey(s.agentId, s.sid)]: s };
+  };
+
+  /** Another epoch means the agent restarted and its seq numbers began again: what we hold is void. (Old agents send none.) */
+  const atEpoch = (s: SessionView, epoch: string | undefined): SessionView =>
+    epoch !== undefined && epoch !== s.epoch ? { ...s, epoch, events: [], lastSeq: 0, pending: [] } : s;
+
+  type Meta = { sid: string; harness: string; cwd: string; state?: SessionState; resumeId?: string; title?: string; projectId?: string; botId?: string; epoch?: string; updatedAt?: number };
+  /** Creates the session view if missing and refreshes its metadata. */
+  const ensureSession = (agentId: DeviceId, l: Meta) => {
+    const old = sessions.value[sessionKey(agentId, l.sid)];
+    const s = old && atEpoch(old, l.epoch);
+    const state = l.state ?? s?.state ?? "idle";
+    putSession({
+      agentId, sid: l.sid, harness: l.harness, cwd: l.cwd, state,
+      title: l.title ?? s?.title ?? DEFAULT_TITLE,
+      projectId: l.projectId ?? s?.projectId, botId: l.botId ?? s?.botId,
+      updatedAt: l.updatedAt ?? s?.updatedAt ?? Date.now(),
+      resumeId: l.resumeId ?? s?.resumeId, epoch: s ? s.epoch : l.epoch ?? "",
+      events: s?.events ?? [], lastSeq: s?.lastSeq ?? 0, pending: state === "dead" ? [] : s?.pending ?? [],
+    });
+  };
+
+  /** Shared by agent_info and index: returns the sids the agent has newer events for than we do. */
+  const applySessions = (id: DeviceId, list: LiveSession[]): string[] => {
+    const behind: string[] = [];
+    for (const l of list) {
+      ensureSession(id, l);
+      if (typeof l.lastSeq === "number" && l.lastSeq > sessions.value[sessionKey(id, l.sid)].lastSeq) behind.push(l.sid);
+    }
+    for (const s of Object.values(sessions.value)) {
+      // the agent archived or forgot it: nothing more will arrive for this sid
+      if (s.agentId === id && s.state !== "dead" && !list.some((l) => l.sid === s.sid)) {
+        putSession({ ...s, state: "dead", pending: [] });
+      }
+    }
+    return behind;
+  };
+
+  return {
+    agents,
+    sessions,
+    sessionsListKey,
+    waking,
+    /** Marks a dormant session as waking; other states are ignored. */
+    markWaking(agentId: DeviceId, sid: string) {
+      if (sessions.value[sessionKey(agentId, sid)]?.state === "dormant") setWaking(sessionKey(agentId, sid), true);
+    },
+    clearWaking(agentId: DeviceId, sid: string) { setWaking(sessionKey(agentId, sid), false); },
+    tabsByAgent,
+    preferredAgent,
+    activeAgentId,
+    openTabs,
+    activeTab,
+    projectFilter,
+    search,
+
+    setActiveAgent(id: string | null) { preferredAgent.value = id; projectFilter.value = null; },
+    /** `here`: in place of the active tab rather than as a new one. */
+    openTab(t: Tab, here = false) {
+      const c = tabsByAgent.value[t.agentId] ?? { tabs: [], active: -1 };
+      setTabs(t.agentId, here ? replaceTab(c.tabs, c.active, t) : openTab(c.tabs, t));
+    },
+    /** Closes a tab of the active computer by index. */
+    closeTab(index: number) {
+      const id = activeAgentId.value;
+      if (id) setTabs(id, closeTab(current.value.tabs, current.value.active, index));
+    },
+    /** Closes the computer's session tabs not in `sids` (archived, or gone from the index) and file/diff tabs whose rootKey is not in `roots`. */
+    pruneTabs(agentId: string, sids: Set<string>, roots: Set<string>) {
+      const c = tabsByAgent.value[agentId];
+      if (!c) return;
+      const next = keepTabs(c.tabs, c.active, (t) => (t.kind === "session" ? sids.has(t.sid) : roots.has(rootKey(t.root))));
+      if (next.tabs !== c.tabs) setTabs(agentId, next);
+    },
+    activateTab(index: number) {
+      const id = activeAgentId.value;
+      if (id && index >= 0 && index < current.value.tabs.length) setTabs(id, { ...current.value, active: index });
+    },
+    /** Restores tabs from the cache (shape-checked); `active` is the active tab's tabKey, or its sid in caches from before file tabs. */
+    restoreTabs(agentId: string, raw: unknown[], active: string | null) {
+      const tabs = raw.flatMap((t) => { const x = cachedTab(agentId, t); return x ? [x] : []; });
+      const i = tabs.findIndex((t) => tabKey(t) === active || (t.kind === "session" && t.sid === active));
+      setTabs(agentId, { tabs, active: Math.max(i, tabs.length ? 0 : -1) });
+    },
+
+    addAgent(a: SavedAgent) {
+      if (agents.value[a.id]) return patchAgent(a.id, a);
+      agents.value = {
+        ...agents.value,
+        [a.id]: { ...a, relayStatus: "offline", reachable: false, harnesses: [], live: [], projects: [], bots: [], confirmed: false, dirs: [], history: {} },
+      };
+    },
+
+    removeAgent(id: DeviceId) {
+      const { [id]: _t, ...restTabs } = tabsByAgent.value;
+      tabsByAgent.value = restTabs;
+      const { [id]: _gone, ...rest } = agents.value;
+      agents.value = rest;
+      sessions.value = Object.fromEntries(Object.entries(sessions.value).filter(([, s]) => s.agentId !== id));
+    },
+
+    setRelayStatus(relay: string, status: RelayStatus) {
+      const next = { ...agents.value };
+      for (const [id, a] of Object.entries(next)) {
+        if (a.relay === relay) next[id] = { ...a, relayStatus: status, reachable: status === "online" ? a.reachable : false };
+      }
+      agents.value = next;
+    },
+
+    setReachable(id: DeviceId, reachable: boolean) {
+      if (agents.value[id]?.reachable !== reachable) patchAgent(id, { reachable });
+    },
+
+    ensureSession,
+
+    /** Returns the sids the agent has newer events for than we do (the caller should sync them). */
+    applyAgentInfo(id: DeviceId, info: AgentInfo, withSessions = true): string[] {
+      patchAgent(id, { name: info.agentName, harnesses: info.harnesses, reachable: true, ...(withSessions ? { live: info.liveSessions } : {}) });
+      return withSessions ? applySessions(id, info.liveSessions) : [];
+    },
+
+    /** The agent's index replaces projects, bots and session metadata; `cached` ones are shown but not confirmed. */
+    applyIndex(id: DeviceId, index: Index, cached = false): string[] {
+      patchAgent(id, { projects: index.projects, bots: index.bots, live: index.sessions, ...(cached ? {} : { reachable: true, confirmed: true }) });
+      return applySessions(id, index.sessions);
+    },
+
+    applyDirs(id: DeviceId, dirs: AgentView["dirs"]) {
+      patchAgent(id, { dirs });
+    },
+
+    applyHistory(id: DeviceId, harness: string, cwd: string, items: SessionInfo[]) {
+      const a = agents.value[id];
+      if (a) patchAgent(id, { history: { ...a.history, [historyKey(harness, cwd)]: items } });
+    },
+
+    /** "gap" means events were missed and the caller should sync; "unknown" means refresh first. */
+    applyEvent(agentId: DeviceId, m: EventMsg): "ok" | "dup" | "gap" | "unknown" {
+      const old = sessions.value[sessionKey(agentId, m.sid)];
+      if (!old) return "unknown";
+      const s = atEpoch(old, m.epoch);
+      if (s !== old) putSession(s);
+      if (m.seq <= s.lastSeq) return "dup";
+      if (m.seq !== s.lastSeq + 1) return "gap";
+      putSession(reduce(s, [{ seq: m.seq, ev: m.ev }]));
+      return "ok";
+    },
+
+    /**
+     * `sent` is what the request asked from. Returns true when the reply is from another epoch than that and
+     * only covers part of it: the session is reset and the caller must sync again from 0.
+     */
+    applySync(agentId: DeviceId, r: SyncReply, sent?: { lastSeq: number; epoch: string }): boolean {
+      const old = sessions.value[sessionKey(agentId, r.sid)];
+      if (!old) return false;
+      if (r.epoch !== undefined && r.epoch !== (sent?.epoch ?? old.epoch) && (sent?.lastSeq ?? old.lastSeq) > 0 && !r.truncated) {
+        putSession({ ...old, epoch: r.epoch, events: [], lastSeq: 0, pending: [] });
+        return true;
+      }
+      const s = atEpoch(old, r.epoch);
+      const base: SessionView = r.truncated ? { ...s, events: [], lastSeq: 0 } : s;
+      const fresh = r.truncated ? r.events : r.events.filter((e) => e.seq > s.lastSeq);
+      putSession({ ...reduce(base, fresh), pending: r.pendingApprovals });
+      return false;
+    },
+  };
+}
+
+export type Store = ReturnType<typeof createStore>;

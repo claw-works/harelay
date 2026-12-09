@@ -1,0 +1,19 @@
+{
+  "name": "harelay",
+  "private": true,
+  "type": "module",
+  "engines": { "bun": ">=1.3.3" },
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "test": "NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost bun test",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p packages/web",
+    "relay": "bun packages/relay/src/main.ts",
+    "agent": "bun packages/agent/src/cli.ts",
+    "dev": "bun scripts/dev.ts",
+    "serve": "bun run --cwd packages/web build && STATIC_DIR=packages/web/dist PORT=${PORT:-15478} bun packages/relay/src/main.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^7.0.0"
+  }
+}

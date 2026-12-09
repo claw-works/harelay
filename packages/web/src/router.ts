@@ -1,0 +1,26 @@
+import { signal } from "@preact/signals";
+import { banner } from "./app";
+
+export const path = signal(location.pathname);
+
+export function navigate(to: string) {
+  if (to !== location.pathname + location.hash) history.pushState(null, "", to);
+  banner.value = null;
+  path.value = location.pathname;
+}
+
+addEventListener("popstate", () => { banner.value = null; path.value = location.pathname; });
+
+/** match("/s/:a/:b", "/s/x/y") -> { a: "x", b: "y" } */
+export function match(pattern: string, p: string): Record<string, string> | null {
+  const a = pattern.split("/"), b = p.split("/");
+  if (a.length !== b.length) return null;
+  const out: Record<string, string> = {};
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].startsWith(":")) {
+      try { out[a[i].slice(1)] = decodeURIComponent(b[i]); } catch { return null; }
+    }
+    else if (a[i] !== b[i]) return null;
+  }
+  return out;
+}

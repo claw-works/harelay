@@ -1,0 +1,74 @@
+import { useState } from "preact/hooks";
+import { getNet, store } from "../../../app";
+import type { AgentView } from "../../../lib/store";
+import { dialog, openSession } from "../state";
+import { Dialog, useAction } from "./Dialog";
+
+/** Target is a project ("p:<id>") or a bot's home directory ("b:<id>"). */
+export function NewSession(props: { a: AgentView; onClose: () => void }) {
+  const { a, onClose } = props;
+  const filter = store.projectFilter.value;
+  const first = filter && a.projects.some((p) => p.id === filter) ? `p:${filter}`
+    : a.projects[0] ? `p:${a.projects[0].id}` : a.bots[0] ? `b:${a.bots[0].id}` : "";
+  const [target, setTarget] = useState(first);
+  const [harnessPick, setHarness] = useState("");
+  const [asBot, setAsBot] = useState("");
+  const { go, busy, err } = useAction();
+
+  const [kind, id] = [target.slice(0, 1), target.slice(2)];
+  const targetBot = kind === "b" ? a.bots.find((b) => b.id === id) : undefined;
+  const harness = harnessPick || (targetBot && a.harnesses.includes(targetBot.harness) ? targetBot.harness : a.harnesses[0] ?? "");
+  const none = !a.projects.length && !a.bots.length;
+
+  const start = async () => {
+    if (!target || !harness) return;
+    const o = kind === "p" ? { projectId: id, botId: asBot || undefined } : { botId: id };
+    await go(async () => {
+      const sid = await getNet().startSession(a.id, harness, undefined, o);
+      openSession(a.id, sid, true);
+      onClose();
+    });
+  };
+
+  return (
+    <Dialog title="新建会话" onClose={onClose} onSubmit={start} footer={<>
+      <button type="button" class="dk-btn ghost" onClick={onClose}>取消</button>
+      <button class="dk-btn" disabled={busy || !target || !harness || !a.reachable}>{busy ? "启动中…" : "开始"}</button>
+    </>}>
+      {none ? (
+        <div class="dk-field">
+          <span>先添加一个项目或 Bot，会话会在它的目录里运行。</span>
+          <div class="dk-inline">
+            <button type="button" class="dk-btn ghost" onClick={() => { dialog.value = { kind: "project" }; }}>添加项目</button>
+            <button type="button" class="dk-btn ghost" onClick={() => { dialog.value = { kind: "bot" }; }}>新建 Bot</button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <label class="dk-field"><span>在哪里</span>
+            <select value={target} onChange={(e) => { setTarget(e.currentTarget.value); setHarness(""); setAsBot(""); }}>
+              {a.projects.length > 0 && <optgroup label="项目">{a.projects.map((p) => <option key={p.id} value={`p:${p.id}`}>项目 · {p.name}</option>)}</optgroup>}
+              {a.bots.length > 0 && <optgroup label="Bot 家目录">{a.bots.map((b) => <option key={b.id} value={`b:${b.id}`}>Bot · {b.name}</option>)}</optgroup>}
+            </select>
+          </label>
+          <label class="dk-field"><span>harness</span>
+            <select value={harness} onChange={(e) => setHarness(e.currentTarget.value)} disabled={!a.harnesses.length}>
+              {a.harnesses.map((h) => <option key={h} value={h}>{h}</option>)}
+            </select>
+          </label>
+          {!a.harnesses.length && <div class="dk-err">电脑上没有可用的 harness。</div>}
+          {kind === "p" && a.bots.length > 0 && (
+            <label class="dk-field"><span>以 Bot 身份参与</span>
+              <select value={asBot} onChange={(e) => setAsBot(e.currentTarget.value)}>
+                <option value="">无</option>
+                {a.bots.map((b) => <option key={b.id} value={b.id}>{b.avatar} {b.name}</option>)}
+              </select>
+            </label>
+          )}
+        </>
+      )}
+      {!a.reachable && <div class="dk-err">电脑现在不在线。</div>}
+      {err && <div class="dk-err" role="alert">{err}</div>}
+    </Dialog>
+  );
+}

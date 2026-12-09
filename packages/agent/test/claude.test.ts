@@ -1,0 +1,275 @@
+import { afterEach, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { HarnessEvent } from "@harelay/protocol";
+import { ClaudeAdapter } from "../src/adapters/claude";
+import type { HarnessSession } from "../src/adapters/types";
+
+const load = (f: string) => readFileSync(join(import.meta.dir, "fixtures", f), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+/** Splits a fixture into turns at each result line. */
+function turns(lines: any[]): any[][] {
+  const out: any[][] = [[]];
+  for (const l of lines) {
+    out[out.length - 1].push(l);
+    if (l.type === "result") out.push([]);
+  }
+  return out;
+}
+const CHAT = turns(load("claude.jsonl"));
+const APPROVAL = turns(load("claude-approval.jsonl"));
+const SID = "d9becca4-298d-4484-9620-59b09915632e";
+const TOUCH = "toolu_bdrk_01Jks79NNYwQUA3QyTaQB9TG";
+
+/**
+ * Fake SDK query: replays one scripted turn per prompt message.
+ * `__canUseTool` lines call options.canUseTool (awaited, or collected when `nowait` until an `__await` line);
+ * `__hang` waits until the abortController fires, then throws; `__throw` throws.
+ */
+function fake(script: any[][], opts: { interruptRejects?: boolean } = {}) {
+  const calls: any[] = [], decisions: any[] = [], signals: AbortController[] = [];
+  const query = (params: { prompt: AsyncIterable<unknown>; options: any }) => {
+    calls.push(params);
+    let stop = false, active = false;
+    const gen = (async function* () {
+      let i = 0;
+      for await (const _ of params.prompt) {
+        active = true;
+        let waiting: Promise<unknown>[] = [];
+        for (const line of script[i++] ?? []) {
+          if (stop) break;
+          if (line.__throw) throw new Error(line.__throw);
+          if (line.__hang) {
+            await new Promise((_, rej) => params.options.abortController.signal.addEventListener("abort", () => rej(new Error("aborted"))));
+          } else if (line.__await) {
+            decisions.push(...await Promise.all(waiting));
+            waiting = [];
+          } else if (line.__canUseTool) {
+            const { toolName, inp, toolUseID } = line.__canUseTool, ac = new AbortController();
+            signals.push(ac);
+            const p = params.options.canUseTool(toolName, inp, { signal: ac.signal, toolUseID, decisionReason: "asks" });
+            if (line.nowait) waiting.push(p);
+            else decisions.push(await p);
+          } else yield line;
+        }
+        active = false;
+        if (stop) {
+          stop = false;
+          yield { type: "result", subtype: "error_during_execution", errors: [], session_id: SID };
+        }
+      }
+    })();
+    return Object.assign(gen, {
+      interrupt: async () => {
+        if (opts.interruptRejects) throw new Error("control channel closed");
+        if (active) stop = true; // like the real SDK, interrupting an idle query is a no-op
+      },
+    });
+  };
+  const none = (async () => []) as any;
+  return { calls, decisions, signals, deps: { query: query as any, listSessions: none, getSessionMessages: none } };
+}
+
+async function until(s: HarnessSession, k: HarnessEvent["k"]): Promise<HarnessEvent[]> {
+  const it = s.events[Symbol.asyncIterator](), out: HarnessEvent[] = [];
+  for (;;) {
+    const r = await it.next();
+    if (r.done) return out;
+    out.push(r.value);
+    if (r.value.k === k) return out;
+  }
+}
+
+let s: HarnessSession | undefined;
+afterEach(async () => { await s?.close(); s = undefined; });
+
+test("plain chat streams text and resolves resumeId from the first message", async () => {
+  const f = fake(CHAT);
+  s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/work" });
+  s.send("Reply OK");
+  expect(await until(s, "turn_end")).toEqual([
+    { k: "text_delta", text: "OK" }, { k: "text", text: "OK" }, { k: "turn_end", status: "completed" },
+  ]);
+  expect(await s.resumeId).toBe(SID);
+  expect(f.calls[0].prompt).toBeDefined();
+  expect(f.calls[0].options).toMatchObject({ cwd: "/work", includePartialMessages: true, permissionMode: "default" });
+  expect(f.calls[0].options.resume).toBeUndefined();
+});
+
+test("approval allow passes the original input back", async () => {
+  const f = fake(APPROVAL);
+  s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/work" });
+  s.send("touch");
+  const evs = await until(s, "approval_request");
+  const req = evs.at(-1)!;
+  expect(req).toEqual({ k: "approval_request", approvalId: TOUCH, tool: "Bash", input: { command: "touch harelay-probe-$RANDOM.txt", description: "Create a probe file with random suffix" }, reason: "asks" });
+  s.respondApproval(TOUCH, "allow");
+  expect((await until(s, "turn_end")).at(-1)).toEqual({ k: "turn_end", status: "completed" });
+  expect(f.decisions).toEqual([{ behavior: "allow", updatedInput: (req as any).input }]);
+});
+
+test("approval deny carries the message; unknown ids are ignored", async () => {
+  const f = fake(APPROVAL);
+  s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/work" });
+  s.send("touch");
+  await until(s, "approval_request");
+  s.respondApproval("nope", "allow");
+  s.respondApproval(TOUCH, "deny", "not now");
+  await until(s, "turn_end");
+  expect(f.decisions).toEqual([{ behavior: "deny", message: "not now" }]);
+});
+
+test("AskUserQuestion is denied without an approval card", async () => {
+  const f = fake([[{ __canUseTool: { toolName: "AskUserQuestion", inp: { questions: [] }, toolUseID: "q1" } }, { type: "result", subtype: "success", session_id: SID }]]);
+  s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/work" });
+  s.send("ask me");
+  expect(await until(s, "turn_end")).toEqual([{ k: "turn_end", status: "completed" }]);
+  expect(f.decisions).toEqual([{ behavior: "deny", message: expect.any(String) }]);
+});
+
+test("interrupt while an approval is pending denies it and ends the turn as interrupted", async () => {
+  const f = fake(APPROVAL);
+  s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/work" });
+  s.send("touch");
+  await until(s, "approval_request");
+  await s.interrupt();
+  expect((await until(s, "turn_end")).at(-1)).toEqual({ k: "turn_end", status: "interrupted" });
+  expect(f.decisions).toEqual([{ behavior: "deny", message: expect.any(String), interrupt: true }]);
+});
+
+test("a late interrupt after the result does not mislabel the next turn", async () => {
+  const f = fake(CHAT);
+  s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/work" });
+  s.send("one");
+  await until(s, "turn_end");
+  await s.interrupt();
+  s.send("two");
+  expect((await until(s, "turn_end")).at(-1)).toEqual({ k: "turn_end", status: "completed" });
+});
+
+test("a failing interrupt aborts the query so events throw instead of hanging", async () => {
+  const f = fake([[{ __hang: true }]], { interruptRejects: true });
+  s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/work" });
+  s.send("hang");
+  await s.interrupt();
+  await expect(until(s, "turn_end")).rejects.toThrow("aborted");
+});
+
+test("an SDK-side abort signal settles the pending approval as deny", async () => {
+  const f = fake(APPROVAL);
+  s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/work" });
+  s.send("touch");
+  await until(s, "approval_request");
+  f.signals[0].abort();
+  await until(s, "turn_end");
+  expect(f.decisions).toEqual([{ behavior: "deny", message: expect.any(String) }]);
+  s.respondApproval(TOUCH, "allow"); // already settled: ignored
+  expect(f.decisions).toHaveLength(1);
+});
+
+test("two approvals can be pending at once and are answered independently", async () => {
+  const ask = (id: string) => ({ __canUseTool: { toolName: "Bash", inp: { command: id }, toolUseID: id }, nowait: true });
+  const f = fake([[ask("a1"), ask("a2"), { __await: true }, { type: "result", subtype: "success", session_id: SID }]]);
+  s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/work" });
+  s.send("two");
+  await until(s, "approval_request");
+  await until(s, "approval_request");
+  s.respondApproval("a2", "deny", "no");
+  s.respondApproval("a1", "allow");
+  await until(s, "turn_end");
+  expect(f.decisions).toEqual([{ behavior: "allow", updatedInput: { command: "a1" } }, { behavior: "deny", message: "no" }]);
+});
+
+test("a duplicate toolUseID denies the earlier pending approval", async () => {
+  const ask = (n: number) => ({ __canUseTool: { toolName: "Bash", inp: { n }, toolUseID: "dup" }, nowait: true });
+  const f = fake([[ask(1), ask(2), { __await: true }, { type: "result", subtype: "success", session_id: SID }]]);
+  s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/work" });
+  s.send("dup");
+  await until(s, "approval_request");
+  await until(s, "approval_request");
+  s.respondApproval("dup", "allow");
+  await until(s, "turn_end");
+  expect(f.decisions).toEqual([{ behavior: "deny", message: expect.any(String) }, { behavior: "allow", updatedInput: { n: 2 } }]);
+});
+
+test("close aborts the query and swallows the resulting error", async () => {
+  const f = fake([[{ __hang: true }]]);
+  s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/work" });
+  s.send("hang");
+  await Bun.sleep(5);
+  await s.close();
+  expect(f.calls[0].options.abortController.signal.aborted).toBe(true);
+  await Bun.sleep(5);
+  expect(await until(s, "turn_end")).toEqual([]);
+});
+
+test("resume replays history before live events and passes resume", async () => {
+  const f = fake(CHAT);
+  const history = [
+    { type: "user", message: { role: "user", content: "earlier" } },
+    { type: "assistant", message: { content: [{ type: "text", text: "before" }] } },
+  ];
+  let asked: unknown[] = [];
+  const getSessionMessages = (async (...a: unknown[]) => { asked = a; return history; }) as any;
+  s = await new ClaudeAdapter({}, { ...f.deps, getSessionMessages }).start({ cwd: "/work", resumeId: "old-id" });
+  expect(await s.resumeId).toBe("old-id");
+  expect(asked).toEqual(["old-id", { dir: "/work" }]);
+  expect(f.calls[0].options.resume).toBe("old-id");
+  s.send("again");
+  expect((await until(s, "turn_end")).slice(0, 3)).toEqual([
+    { k: "user_text", text: "earlier" }, { k: "text", text: "before" }, { k: "text_delta", text: "OK" },
+  ]);
+});
+
+test("history failure surfaces as an error event but the session still starts", async () => {
+  const f = fake(CHAT);
+  const getSessionMessages = (async () => { throw new Error("gone"); }) as any;
+  s = await new ClaudeAdapter({}, { ...f.deps, getSessionMessages }).start({ cwd: "/work", resumeId: "old-id" });
+  s.send("again");
+  const evs = await until(s, "turn_end");
+  expect(evs[0]).toMatchObject({ k: "error" });
+  expect(evs.at(-1)).toEqual({ k: "turn_end", status: "completed" });
+});
+
+test("a crashing query makes events throw", async () => {
+  const f = fake([[{ __throw: "process died" }]]);
+  s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/work" });
+  s.send("hi");
+  await expect(until(s, "turn_end")).rejects.toThrow("process died");
+});
+
+test("child env drops nested Claude Code variables; close ends events", async () => {
+  const prev = process.env.CLAUDE_CODE_SESSION_ID;
+  process.env.CLAUDE_CODE_SESSION_ID = "outer";
+  try {
+    const f = fake(CHAT);
+    s = await new ClaudeAdapter({ executable: "/bin/claude" }, f.deps).start({ cwd: "/work" });
+    expect(f.calls[0].options.env.CLAUDE_CODE_SESSION_ID).toBeUndefined();
+    expect(f.calls[0].options.env.PATH).toBe(process.env.PATH);
+    expect(f.calls[0].options.pathToClaudeCodeExecutable).toBe("/bin/claude");
+    await s.close();
+    expect(await until(s, "turn_end")).toEqual([]);
+  } finally {
+    if (prev === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+    else process.env.CLAUDE_CODE_SESSION_ID = prev;
+  }
+});
+
+test("listSessions maps SDK session info", async () => {
+  let asked: unknown;
+  const listSessions = (async (o: unknown) => {
+    asked = o;
+    return [
+      { sessionId: "a", summary: "sum", customTitle: "Custom", lastModified: 5, cwd: "/w" },
+      { sessionId: "b", summary: "", firstPrompt: "first", lastModified: 6 },
+      { sessionId: "c", summary: "", lastModified: 7 },
+    ];
+  }) as any;
+  const a = new ClaudeAdapter({}, { ...fake([]).deps, listSessions });
+  expect(await a.available()).toBe(true);
+  expect(await a.listSessions("/x")).toEqual([
+    { id: "a", title: "Custom", cwd: "/w", updatedAt: 5 },
+    { id: "b", title: "first", cwd: "/x", updatedAt: 6 },
+    { id: "c", title: "c", cwd: "/x", updatedAt: 7 },
+  ]);
+  expect(asked).toEqual({ dir: "/x", limit: 50 });
+});

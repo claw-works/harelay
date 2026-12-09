@@ -1,0 +1,43 @@
+import { navigate } from "../router";
+import { getNet, run, store } from "../app";
+import { sessionKey, sessionTitle } from "../lib/store";
+import { Composer } from "./chat/Composer";
+import { Transcript, useSessionSync } from "./chat/Transcript";
+import { Bar, Banner, StateBadge } from "./parts";
+
+export function Session(props: { agentId: string; sid: string }) {
+  const { agentId, sid } = props;
+  const s = store.sessions.value[sessionKey(agentId, sid)];
+  const a = store.agents.value[agentId];
+  useSessionSync(agentId, sid);
+
+  if (!s || !a) {
+    return (<><Bar title="会话" back="/" /><Banner /><main><div class="empty">正在加载，或会话已不存在。</div></main></>);
+  }
+
+  const resume = async () => {
+    if (!s.resumeId) return;
+    // the agent knows this resumeId and wakes the same session; it answers with the same sid
+    const next = await run(() => getNet().startSession(agentId, s.harness, s.cwd, { resumeId: s.resumeId }));
+    if (next) navigate(`/s/${encodeURIComponent(agentId)}/${encodeURIComponent(next)}`);
+  };
+
+  return (
+    <>
+      <Bar title={sessionTitle(s)} back={`/m/${encodeURIComponent(agentId)}`}>
+        <StateBadge state={s.state} />
+      </Bar>
+      <Banner />
+      <main class="session">
+        <div class="sub wrap">{a.name} · {s.harness} · {s.cwd}</div>
+        <Transcript agentId={agentId} sid={sid} />
+        {s.state === "dead" && (
+          <div class="actions">
+            <button onClick={resume} disabled={!s.resumeId || !a.reachable}>续接这个会话</button>
+          </div>
+        )}
+      </main>
+      <Composer agentId={agentId} sid={sid} />
+    </>
+  );
+}

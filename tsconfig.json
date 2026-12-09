@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["bun"]
+  },
+  "include": ["packages/*/src", "packages/*/test", "scripts"],
+  "exclude": ["packages/web/src/ui", "packages/web/src/app.ts", "packages/web/src/router.ts", "packages/web/src/main.tsx", "packages/web/vite.config.ts"]
+}

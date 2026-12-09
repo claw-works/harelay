@@ -1,0 +1,669 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { decodePairFragment, generateIdentity, ready } from "@harelay/protocol";
+import { createRelay } from "@harelay/relay";
+import { runPairing } from "../src/pair";
+import { loadPeers, saveConfig, saveIdentity, savePeers } from "../src/store";
+import { Agent } from "../src/agent";
+import { Registry } from "../src/registry";
+import { FakeAdapter } from "../src/adapters/fake";
+import type { HarnessAdapter } from "../src/adapters/types";
+import { PhoneSim } from "./phone-sim";
+
+await ready;
+
+let relay: ReturnType<typeof createRelay>;
+const PROJ = realpathSync(mkdtempSync(join(tmpdir(), "harelay-e2e-proj-")));
+const cleanup: (() => unknown)[] = [];
+beforeAll(() => { relay = createRelay({ port: 0, authPerMinPerIp: 1000 }); });
+afterAll(async () => {
+  for (const f of cleanup.reverse()) await f();
+  relay.stop();
+});
+
+function makeHome(name: string): string {
+  const home = join(mkdtempSync(join(tmpdir(), "harelay-e2e-")), "home");
+  saveIdentity(home, generateIdentity());
+  saveConfig(home, { relay: relay.url, name, projects: [PROJ] });
+  return home;
+}
+
+async function phone(): Promise<PhoneSim> {
+  const p = await new PhoneSim(relay.url).connect();
+  cleanup.push(() => p.stop());
+  return p;
+}
+
+function startPairing(home: string, ttlMs?: number, extra: Partial<Parameters<typeof runPairing>[1]> = {}) {
+  let resolveUrl!: (u: string) => void;
+  const url = new Promise<string>((r) => (resolveUrl = r));
+  const done = runPairing(home, { ttlMs, onUrl: resolveUrl, ...extra });
+  return { url, done };
+}
+
+test("pairing: valid token pairs the phone and is recorded in peers.json", async () => {
+  const home = makeHome("box-a");
+  const p = await phone();
+  const { url, done } = startPairing(home);
+  const u = await url;
+  expect(u.startsWith(relay.url.replace("ws://", "http://").replace(/\/ws$/, "") + "/pair#")).toBe(true);
+  const agentId = await p.pair(u, "my-phone");
+  expect(await done).toEqual({ id: p.id, name: "my-phone" });
+  expect(loadPeers(home).map((x) => x.id)).toEqual([p.id]);
+  expect(agentId).toBe(decodePairFragment(new URL(u).hash)!.agentId);
+});
+
+test("pairing: wrong token is ignored and pairing times out", async () => {
+  const home = makeHome("box-b");
+  const p = await phone();
+  const { url, done } = startPairing(home, 400);
+  const payload = decodePairFragment(new URL(await url).hash)!;
+  p.post(payload.agentId, { t: "pair_request", token: "wrong", name: "evil" });
+  await expect(done).rejects.toThrow("pairing timed out");
+  expect(loadPeers(home)).toEqual([]);
+  expect(p.inbox).toEqual([]);
+});
+
+async function pairedAgent(p: PhoneSim, name: string, seed?: (home: string) => void) {
+  const home = makeHome(name);
+  const { url, done } = startPairing(home);
+  const agentId = await p.pair(await url);
+  await done;
+  seed?.(home);
+  const { agent, fake } = await bootAgent(home);
+  return { agent, agentId, home, fake };
+}
+
+async function bootAgent(home: string) {
+  const fake = new FakeAdapter(PROJ);
+  const agent = new Agent(home, [fake], () => {});
+  cleanup.push(() => agent.stop());
+  await agent.start();
+  return { agent, fake };
+}
+
+const isEvent = (sid: string, pred: (ev: any) => boolean) => (m: { msg: any }) =>
+  m.msg.t === "event" && m.msg.sid === sid && pred(m.msg.ev);
+
+test("hello returns agent_info with available harnesses", async () => {
+  const p = await phone();
+  const { agentId } = await pairedAgent(p, "box-hello");
+  expect(await p.request(agentId, { t: "hello" })).toMatchObject({
+    t: "agent_info", agentName: "box-hello", harnesses: ["fake"], liveSessions: [],
+  });
+});
+
+test("projects and history listing", async () => {
+  const p = await phone();
+  const { agentId } = await pairedAgent(p, "box-list");
+  const projects = await p.request(agentId, { t: "list_projects" });
+  expect(projects).toMatchObject({ t: "projects", items: [{ path: PROJ, lastUsed: 1 }] });
+  const sessions = await p.request(agentId, { t: "list_sessions", harness: "fake" });
+  expect(sessions).toMatchObject({ t: "sessions", harness: "fake", items: [{ id: "fake-history-1" }] });
+});
+
+test("start, send, stream events, approve, sync", async () => {
+  const p = await phone();
+  const { agentId } = await pairedAgent(p, "box-flow");
+  const started = await p.request(agentId, { t: "start_session", harness: "fake", cwd: PROJ });
+  expect(started.t).toBe("session_started");
+  const sid = (started as { sid: string }).sid;
+
+  expect(await p.request(agentId, { t: "send", sid, text: "hi" })).toMatchObject({ t: "ok" });
+  await p.waitFor(isEvent(sid, (ev) => ev.k === "text" && ev.text === "echo: hi"));
+  await p.waitFor(isEvent(sid, (ev) => ev.k === "session_state" && ev.state === "idle"));
+
+  await p.request(agentId, { t: "send", sid, text: "approve rm -rf build" });
+  const ap = await p.waitFor(isEvent(sid, (ev) => ev.k === "approval_request"));
+  const approvalId = (ap.msg as any).ev.approvalId;
+  const mid = await p.request(agentId, { t: "sync", sid, lastSeq: 0 });
+  expect(mid).toMatchObject({ t: "sync_reply", truncated: false, pendingApprovals: [{ approvalId }] });
+
+  expect(await p.request(agentId, { t: "approval_response", sid, approvalId, decision: "deny" })).toMatchObject({ t: "ok" });
+  await p.waitFor(isEvent(sid, (ev) => ev.k === "tool_result" && ev.ok === false));
+
+  const all = (await p.request(agentId, { t: "sync", sid, lastSeq: 0 })) as any;
+  const seqs = all.events.map((e: any) => e.seq);
+  expect(seqs).toEqual(seqs.map((_: unknown, i: number) => i + 1));
+  const tail = (await p.request(agentId, { t: "sync", sid, lastSeq: seqs.length - 2 })) as any;
+  expect(tail.events.map((e: any) => e.seq)).toEqual(seqs.slice(-2));
+});
+
+test("bad requests come back as typed errors", async () => {
+  const p = await phone();
+  const { agentId } = await pairedAgent(p, "box-err");
+  expect(await p.request(agentId, { t: "start_session", harness: "fake", cwd: "/nope/nope" })).toMatchObject({ t: "error", code: "bad_cwd" });
+  expect(await p.request(agentId, { t: "start_session", harness: "zzz", cwd: PROJ })).toMatchObject({ t: "error", code: "harness_unavailable" });
+  expect(await p.request(agentId, { t: "send", sid: "nope", text: "x" })).toMatchObject({ t: "error", code: "no_session" });
+  const s = (await p.request(agentId, { t: "start_session", harness: "fake", cwd: PROJ })) as any;
+  await p.request(agentId, { t: "send", sid: s.sid, text: "approve ls" });
+  await p.waitFor(isEvent(s.sid, (ev) => ev.k === "approval_request"));
+  expect(await p.request(agentId, { t: "approval_response", sid: s.sid, approvalId: "ap-1", decision: "yes" as any }))
+    .toMatchObject({ t: "error", code: "bad_request" });
+});
+
+test("crash -> dead -> resume with the same resumeId", async () => {
+  const p = await phone();
+  const { agentId } = await pairedAgent(p, "box-crash");
+  const s = (await p.request(agentId, { t: "start_session", harness: "fake", cwd: PROJ })) as any;
+  await p.request(agentId, { t: "send", sid: s.sid, text: "crash" });
+  await p.waitFor(isEvent(s.sid, (ev) => ev.k === "session_state" && ev.state === "dead"));
+  const info = (await p.request(agentId, { t: "hello" })) as any;
+  const dead = info.liveSessions.find((l: any) => l.sid === s.sid);
+  expect(dead.state).toBe("dead");
+  const resumed = await p.request(agentId, { t: "start_session", harness: "fake", cwd: PROJ, resumeId: dead.resumeId });
+  expect(resumed).toMatchObject({ t: "session_started", resumeId: dead.resumeId });
+});
+
+test("unpaired phone gets no response", async () => {
+  const p = await phone();
+  const { agentId } = await pairedAgent(p, "box-auth");
+  const stranger = await phone();
+  stranger.post(agentId, { t: "hello", reqId: "x" });
+  await stranger.expectSilence(() => true);
+});
+
+test("unpair takes effect on the running agent without restart", async () => {
+  const p = await phone();
+  const { agentId, home } = await pairedAgent(p, "box-unpair");
+  expect((await p.request(agentId, { t: "hello" })).t).toBe("agent_info");
+  await Bun.sleep(10); // make sure mtime moves
+  savePeers(home, []);
+  p.post(agentId, { t: "hello", reqId: "after-unpair" });
+  await p.expectSilence((m) => "reqId" in m.msg && m.msg.reqId === "after-unpair");
+});
+
+test("multi-host: one phone drives two agents independently", async () => {
+  const p = await phone();
+  const a = await pairedAgent(p, "host-1");
+  const b = await pairedAgent(p, "host-2");
+  expect(a.agentId).not.toBe(b.agentId);
+  const sa = (await p.request(a.agentId, { t: "start_session", harness: "fake", cwd: PROJ })) as any;
+  const sb = (await p.request(b.agentId, { t: "start_session", harness: "fake", cwd: PROJ })) as any;
+  await p.request(a.agentId, { t: "send", sid: sa.sid, text: "from a" });
+  await p.request(b.agentId, { t: "send", sid: sb.sid, text: "from b" });
+  const ea = await p.waitFor(isEvent(sa.sid, (ev) => ev.k === "text"));
+  const eb = await p.waitFor(isEvent(sb.sid, (ev) => ev.k === "text"));
+  expect(ea.from).toBe(a.agentId);
+  expect((ea.msg as any).ev.text).toBe("echo: from a");
+  expect(eb.from).toBe(b.agentId);
+  expect((eb.msg as any).ev.text).toBe("echo: from b");
+  // host-1 going offline does not affect host-2
+  await a.agent.stop();
+  expect((await p.request(b.agentId, { t: "hello" })).t).toBe("agent_info");
+});
+
+// --- hardening ---
+
+test("pairing: corrupt peers.json rejects instead of hanging, phone gets no pair_ok", async () => {
+  const home = makeHome("box-corrupt");
+  writeFileSync(join(home, "peers.json"), "{not json");
+  const p = await phone();
+  const { url, done } = startPairing(home);
+  done.catch(() => {}); // avoid an unhandled rejection while the phone waits
+  await p.pair(await url).catch(() => {}); // pair() waits for pair_ok, which must never come
+  await expect(done).rejects.toThrow();
+  expect(p.inbox.some((m) => m.msg.t === "pair_ok")).toBe(false);
+  expect(p.inbox.some((m) => m.msg.t === "error" && (m.msg as any).code === "pair_rejected")).toBe(true);
+});
+
+test("pairing: confirm() returning false rejects, peers.json unchanged, no pair_ok", async () => {
+  const home = makeHome("box-reject");
+  const p = await phone();
+  let seen: unknown;
+  const { url, done } = startPairing(home, undefined, { confirm: async (d) => ((seen = d), false) });
+  const pairing = p.pair(await url, "intruder").catch(() => {});
+  await expect(done).rejects.toThrow("pairing rejected on this computer");
+  expect(seen).toEqual({ id: p.id, name: "intruder" });
+  expect(loadPeers(home)).toEqual([]);
+  const rej = await p.waitFor((m) => m.msg.t === "error");
+  expect(rej.msg).toMatchObject({ t: "error", code: "pair_rejected" });
+  expect(p.inbox.some((m) => m.msg.t === "pair_ok")).toBe(false);
+  void pairing;
+});
+
+test("pairing: phone-supplied name is stripped of control characters", async () => {
+  const home = makeHome("box-name");
+  const p = await phone();
+  const { url, done } = startPairing(home);
+  await p.pair(await url, "\u202eevil\u200b\u001b[31mevil\u0007");
+  expect((await done).name).toBe("evil[31mevil");
+  expect(loadPeers(home)[0].name).toBe("evil[31mevil");
+});
+
+test("pairing: a token works once; second phone is not paired", async () => {
+  const home = makeHome("box-once");
+  const p1 = await phone();
+  const p2 = await phone();
+  const { url, done } = startPairing(home);
+  const u = await url;
+  await p1.pair(u);
+  await done;
+  const payload = decodePairFragment(new URL(u).hash)!;
+  p2.post(payload.agentId, { t: "pair_request", token: payload.token, name: "late" });
+  await p2.expectSilence(() => true);
+  expect(loadPeers(home).map((x) => x.id)).toEqual([p1.id]);
+});
+
+test("paired phone receives events started by another paired phone without saying hello", async () => {
+  const a = await phone();
+  const b = await phone();
+  const home = makeHome("box-bcast");
+  for (const p of [a, b]) {
+    const { url, done } = startPairing(home);
+    await p.pair(await url);
+    await done;
+  }
+  const agent = new Agent(home, [new FakeAdapter(PROJ)], () => {});
+  cleanup.push(() => agent.stop());
+  await agent.start();
+  const s = (await b.request(agent.deviceId, { t: "start_session", harness: "fake", cwd: PROJ })) as any;
+  await b.request(agent.deviceId, { t: "send", sid: s.sid, text: "hi" });
+  await a.waitFor(isEvent(s.sid, (ev) => ev.k === "text" && ev.text === "echo: hi"));
+});
+
+test("revoked phone stops receiving events of a session it was subscribed to", async () => {
+  const a = await phone();
+  const b = await phone();
+  const home = makeHome("box-revoke");
+  for (const p of [a, b]) {
+    const { url, done } = startPairing(home);
+    await p.pair(await url);
+    await done;
+  }
+  const agent = new Agent(home, [new FakeAdapter(PROJ)], () => {});
+  cleanup.push(() => agent.stop());
+  await agent.start();
+  const s = (await a.request(agent.deviceId, { t: "start_session", harness: "fake", cwd: PROJ })) as any;
+  await a.request(agent.deviceId, { t: "send", sid: s.sid, text: "one" });
+  await a.waitFor(isEvent(s.sid, (ev) => ev.k === "session_state" && ev.state === "idle"));
+  await Bun.sleep(10);
+  savePeers(home, loadPeers(home).filter((x) => x.id !== a.id));
+  const before = a.inbox.length;
+  await b.request(agent.deviceId, { t: "send", sid: s.sid, text: "two" });
+  await b.waitFor(isEvent(s.sid, (ev) => ev.k === "text" && ev.text === "echo: two"));
+  await a.expectSilence(() => a.inbox.length > before);
+});
+
+test("stranger's start_session has no side effect; pair_request to running agent is ignored", async () => {
+  const p = await phone();
+  const { agent, agentId, home } = await pairedAgent(p, "box-stranger");
+  const stranger = await phone();
+  stranger.post(agentId, { t: "start_session", reqId: "x", harness: "fake", cwd: PROJ });
+  stranger.post(agentId, { t: "pair_request", token: "whatever", name: "s" });
+  await stranger.expectSilence(() => true);
+  expect(agent.sessions.live()).toEqual([]);
+  expect(loadPeers(home).map((x) => x.id)).toEqual([p.id]);
+});
+
+test("non-string harness is a bad_request", async () => {
+  const p = await phone();
+  const { agentId } = await pairedAgent(p, "box-harness");
+  expect(await p.request(agentId, { t: "start_session", harness: 5 as any, cwd: PROJ })).toMatchObject({ t: "error", code: "bad_request" });
+  expect(await p.request(agentId, { t: "list_sessions", harness: {} as any })).toMatchObject({ t: "error", code: "bad_request" });
+  expect(await p.request(agentId, { t: "list_sessions", harness: "fake", cwd: "x".repeat(4097) })).toMatchObject({ t: "error", code: "bad_request" });
+});
+
+test("pairing: confirm() that outlives the ttl rejects without saving or pair_ok", async () => {
+  const home = makeHome("box-slow");
+  const p = await phone();
+  const { url, done } = startPairing(home, 1500, { confirm: async () => (await Bun.sleep(1700), true) });
+  done.catch(() => {});
+  p.pair(await url).catch(() => {});
+  await expect(done).rejects.toThrow("pairing timed out");
+  expect(loadPeers(home)).toEqual([]);
+  await p.expectSilence((m) => m.msg.t === "pair_ok");
+});
+
+test("streaming a 600-word reply to two phones stays under the relay limits", async () => {
+  const a = await phone();
+  const b = await phone();
+  const home = makeHome("box-stream");
+  for (const p of [a, b]) {
+    const { url, done } = startPairing(home);
+    await p.pair(await url);
+    await done;
+  }
+  const logs: string[] = [];
+  const agent = new Agent(home, [new FakeAdapter(PROJ)], (m) => logs.push(m));
+  cleanup.push(() => agent.stop());
+  await agent.start();
+  const s = (await a.request(agent.deviceId, { t: "start_session", harness: "fake", cwd: PROJ })) as any;
+  await b.request(agent.deviceId, { t: "hello" });
+  const text = Array.from({ length: 600 }, (_, i) => `w${i}`).join(" ");
+  await a.request(agent.deviceId, { t: "send", sid: s.sid, text });
+  for (const p of [a, b]) {
+    await p.waitFor(isEvent(s.sid, (ev) => ev.k === "turn_end"), 5000);
+    const got = p.inbox.flatMap((m) => (m.msg.t === "event" && m.msg.sid === s.sid && m.msg.ev.k === "text_delta" ? [m.msg.ev.text] : []));
+    expect(got.join("")).toBe(`echo: ${text}`);
+  }
+  expect(logs.filter((l) => l.includes("offline") || l.includes("reconnecting"))).toEqual([]);
+});
+
+test("oversized or non-string reqId/sid is a bad_request without echoing the reqId", async () => {
+  const p = await phone();
+  const { agentId } = await pairedAgent(p, "box-reqid");
+  p.post(agentId, { t: "hello", reqId: "x".repeat(400 * 1024) });
+  const e = await p.waitFor((m) => m.msg.t === "error");
+  expect(e.msg).toMatchObject({ t: "error", code: "bad_request" });
+  expect((e.msg as any).reqId).toBeUndefined();
+  expect(await p.request(agentId, { t: "sync", sid: "s".repeat(129), lastSeq: 0 })).toMatchObject({ t: "error", code: "bad_request" });
+  expect(await p.request(agentId, { t: "sync", sid: 5 as any, lastSeq: 0 })).toMatchObject({ t: "error", code: "bad_request" });
+});
+
+test("pairing: expiry after confirm tells the phone pair_rejected", async () => {
+  const home = makeHome("box-expire");
+  const p = await phone();
+  const { url, done } = startPairing(home, undefined, { ttlMs: 400, confirm: async () => (await Bun.sleep(500), true) });
+  done.catch(() => {});
+  p.pair(await url, "slow").catch(() => {});
+  await expect(done).rejects.toThrow("pairing timed out");
+  const rej = await p.waitFor((m) => m.msg.t === "error");
+  expect(rej.msg).toMatchObject({ t: "error", code: "pair_rejected" });
+  expect(p.inbox.some((m) => m.msg.t === "pair_ok")).toBe(false);
+});
+
+test("projects() still returns other harnesses when one listSessions times out", async () => {
+  const hang: HarnessAdapter = { name: "hang", available: async () => true, listSessions: () => new Promise(() => {}), start: async () => { throw new Error("x"); } };
+  const p = await phone();
+  const home = makeHome("box-slow");
+  const { url, done } = startPairing(home);
+  const agentId = await p.pair(await url);
+  await done;
+  const agent = new Agent(home, [hang, new FakeAdapter(PROJ)], () => {}, { startMs: 1000, listMs: 100 });
+  cleanup.push(() => agent.stop());
+  await agent.start();
+  expect(await p.request(agentId, { t: "list_projects" })).toMatchObject({ t: "projects", items: [{ path: PROJ, lastUsed: 1 }] });
+});
+
+test("projects(): config first, realpath-deduped, missing and $HARELAY_HOME dirs dropped, capped at 30", async () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "harelay-proj-")));
+  const mk = (n: string) => { mkdirSync(join(base, n)); return join(base, n); };
+  const [a, b, c] = [mk("a"), mk("b"), mk("c")];
+  symlinkSync(a, join(base, "link"));
+  const many = Array.from({ length: 40 }, (_, i) => mk(`m${i}`));
+  const hist: HarnessAdapter = {
+    name: "hist", available: async () => true, start: async () => { throw new Error("x"); },
+    listSessions: async () => [
+      { id: "1", title: "", cwd: a, updatedAt: 50 }, { id: "2", title: "", cwd: c, updatedAt: 20 }, { id: "3", title: "", cwd: join(base, "gone"), updatedAt: 99 },
+      { id: "h", title: "", cwd: home, updatedAt: 98 },
+      { id: "4", title: "", cwd: b, updatedAt: 10 }, ...many.map((cwd, i) => ({ id: `m${i}`, title: "", cwd, updatedAt: 5 })),
+    ],
+  };
+  const p = await phone();
+  const home = makeHome("box-proj");
+  saveConfig(home, { relay: relay.url, name: "box-proj", projects: [b, join(base, "link")] });
+  const { url, done } = startPairing(home);
+  const agentId = await p.pair(await url);
+  await done;
+  const agent = new Agent(home, [hist], () => {});
+  cleanup.push(() => agent.stop());
+  await agent.start();
+  const r = (await p.request(agentId, { t: "list_projects" })) as { items: { path: string; lastUsed?: number }[] };
+  expect(r.items.length).toBe(30);
+  expect(r.items.slice(0, 3).map((i) => i.path)).toEqual([b, join(base, "link"), c]);
+  expect(r.items.some((i) => i.path === join(base, "gone"))).toBe(false);
+  expect(r.items.some((i) => i.path === realpathSync(home))).toBe(false);
+  expect(r.items.filter((i) => i.path === a || i.path === join(base, "link")).length).toBe(1);
+});
+
+// --- index, projects, bots ---
+
+const indexOf = async (p: PhoneSim, agentId: string) => ((await p.request(agentId, { t: "list_index" })) as any).index;
+
+test("project_add is broadcast as index_changed; list_index carries the git branch", async () => {
+  const a = await phone();
+  const b = await phone();
+  const home = makeHome("box-index");
+  for (const p of [a, b]) {
+    const { url, done } = startPairing(home);
+    await p.pair(await url);
+    await done;
+  }
+  const { agent } = await bootAgent(home);
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), "harelay-git-")));
+  for (const args of [["init", "-q", "-b", "trunk"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"]]) {
+    expect(Bun.spawnSync(["git", ...args], { cwd: repo }).exitCode).toBe(0);
+  }
+  const detached = realpathSync(mkdtempSync(join(tmpdir(), "harelay-detached-")));
+  mkdirSync(join(detached, ".git"));
+  writeFileSync(join(detached, ".git", "HEAD"), "0123456789abcdef0123456789abcdef01234567\n");
+
+  const r = (await a.request(agent.deviceId, { t: "project_add", path: repo, name: "Repo" })) as any;
+  expect(r).toMatchObject({ t: "index", index: { projects: [{ name: "Repo", path: repo, branch: "trunk" }] } });
+  await b.waitFor((m) => m.msg.t === "index_changed");
+  await a.request(agent.deviceId, { t: "project_add", path: detached });
+  await a.request(agent.deviceId, { t: "project_add", path: PROJ });
+  const idx = await indexOf(b, agent.deviceId);
+  expect(idx.projects.map((x: any) => x.branch)).toEqual(["trunk", undefined, undefined]);
+
+  const id = idx.projects[0].id;
+  expect(((await a.request(agent.deviceId, { t: "project_update", id, name: "Renamed" })) as any).index.projects[0].name).toBe("Renamed");
+  expect(await a.request(agent.deviceId, { t: "project_update", id, name: 5 as any })).toMatchObject({ t: "error", code: "bad_request" });
+  expect(await a.request(agent.deviceId, { t: "project_remove", id: "x".repeat(200) })).toMatchObject({ t: "error", code: "bad_request" });
+  expect(((await a.request(agent.deviceId, { t: "project_remove", id })) as any).index.projects.length).toBe(2);
+  expect(await a.request(agent.deviceId, { t: "project_remove", id })).toMatchObject({ t: "error", code: "not_found" });
+}, 20_000); // git init + commit can take seconds
+
+test("a session state change alone is broadcast as index_changed", async () => {
+  const p = await phone();
+  const { agentId } = await pairedAgent(p, "box-statechg");
+  const s = (await p.request(agentId, { t: "start_session", harness: "fake", cwd: PROJ })) as any;
+  await p.request(agentId, { t: "send", sid: s.sid, text: "hi" });
+  await p.waitFor(isEvent(s.sid, (ev) => ev.k === "session_state" && ev.state === "idle"));
+  await Bun.sleep(400); // let the turn's own index_changed go out
+  const before = p.inbox.length;
+  await p.request(agentId, { t: "close_session", sid: s.sid });
+  await p.waitFor((m) => m.msg.t === "index_changed" && p.inbox.indexOf(m) >= before);
+  expect((await indexOf(p, agentId)).sessions).toMatchObject([{ sid: s.sid, state: "dormant", epoch: expect.stringMatching(/^[0-9a-f]{8}$/) }]);
+});
+
+test("bots: home dir, main chat reuse, bot in a project, instructions, no mainSessionId from the phone", async () => {
+  const p = await phone();
+  const { agentId, home, fake } = await pairedAgent(p, "box-bot");
+  const added = (await p.request(agentId, { t: "bot_add", name: "Pirate", avatar: "🏴", color: "#112233", harness: "fake", instructions: "talk like a pirate" })) as any;
+  const bot = added.index.bots[0];
+  const botHome = join(home, "bots", bot.id);
+  expect(existsSync(botHome)).toBe(true);
+  expect(statSync(botHome).mode & 0o777).toBe(0o700);
+  expect(await p.request(agentId, { t: "bot_add", name: "x", avatar: "x", color: "#112233", harness: "nope", instructions: "" })).toMatchObject({ t: "error", code: "bad_request" });
+
+  const o1 = (await p.request(agentId, { t: "bot_open", id: bot.id })) as any;
+  expect(o1).toMatchObject({ t: "session_started", harness: "fake", cwd: botHome });
+  expect(fake.started.at(-1)).toMatchObject({ cwd: realpathSync(botHome), instructions: "talk like a pirate" });
+  const n = fake.started.length;
+  const o2 = (await p.request(agentId, { t: "bot_open", id: bot.id })) as any;
+  expect(o2.sid).toBe(o1.sid);
+  expect(fake.started.length).toBe(n);
+  let idx = await indexOf(p, agentId);
+  expect(idx.bots[0].mainSessionId).toBe(o1.sid);
+  expect(idx.sessions.find((s: any) => s.sid === o1.sid)).toMatchObject({ botId: bot.id, cwd: botHome });
+
+  // the phone cannot point the main chat elsewhere, and bad field types are rejected
+  await p.request(agentId, { t: "bot_update", id: bot.id, name: "Captain", mainSessionId: "evil" } as any);
+  idx = await indexOf(p, agentId);
+  expect(idx.bots[0]).toMatchObject({ name: "Captain", mainSessionId: o1.sid });
+  expect(await p.request(agentId, { t: "bot_update", id: bot.id, instructions: 7 as any })).toMatchObject({ t: "error", code: "bad_request" });
+
+  // sessions without a bot get no persona, in or outside a project
+  await p.request(agentId, { t: "start_session", harness: "fake", cwd: PROJ });
+  expect(fake.started.at(-1)!.instructions).toBeUndefined();
+
+  // bot joins a project: cwd is the project, record has both ids, persona injected
+  const proj = ((await p.request(agentId, { t: "project_add", path: PROJ })) as any).index.projects[0];
+  const s = (await p.request(agentId, { t: "start_session", harness: "fake", projectId: proj.id, botId: bot.id })) as any;
+  expect(s).toMatchObject({ t: "session_started", cwd: PROJ });
+  expect(fake.started.at(-1)).toMatchObject({ cwd: PROJ, instructions: "talk like a pirate" });
+  expect((await indexOf(p, agentId)).sessions.find((x: any) => x.sid === s.sid)).toMatchObject({ projectId: proj.id, botId: bot.id, cwd: PROJ });
+  // botId alone: the bot's home
+  expect(await p.request(agentId, { t: "start_session", harness: "fake", botId: bot.id })).toMatchObject({ t: "session_started", cwd: botHome });
+  expect(await p.request(agentId, { t: "start_session", harness: "fake", projectId: "nope" })).toMatchObject({ t: "error", code: "not_found" });
+  expect(await p.request(agentId, { t: "start_session", harness: "fake", botId: "nope" })).toMatchObject({ t: "error", code: "not_found" });
+  expect(await p.request(agentId, { t: "bot_open", id: "nope" })).toMatchObject({ t: "error", code: "not_found" });
+
+  // archived main chat: the next bot_open makes a new one
+  const arch = (await p.request(agentId, { t: "session_update", sid: o1.sid, archived: true })) as any;
+  expect(arch.index.sessions.some((x: any) => x.sid === o1.sid)).toBe(false);
+  const o3 = (await p.request(agentId, { t: "bot_open", id: bot.id })) as any;
+  expect(o3.sid).not.toBe(o1.sid);
+  expect((await indexOf(p, agentId)).bots[0].mainSessionId).toBe(o3.sid);
+
+  // removing the bot archives every session in its home (main chat included); its project sessions stay
+  mkdirSync(join(botHome, "sub"));
+  const sub = (await p.request(agentId, { t: "start_session", harness: "fake", cwd: join(botHome, "sub") })) as any;
+  const removed = ((await p.request(agentId, { t: "bot_remove", id: bot.id })) as any).index;
+  expect(removed.bots).toEqual([]);
+  const left = removed.sessions.map((x: any) => x.sid);
+  for (const gone of [o3.sid, sub.sid]) expect(left).not.toContain(gone);
+  expect(left).toContain(s.sid);
+  expect(removed.sessions.every((x: any) => !x.cwd.startsWith(botHome))).toBe(true);
+  expect(existsSync(botHome)).toBe(true);
+});
+
+test("bot_open: concurrent opens share one main chat; a bot removed mid-open leaves no orphan", async () => {
+  const p = await phone();
+  const { agentId, fake } = await pairedAgent(p, "box-botrace");
+  const add = async () => ((await p.request(agentId, { t: "bot_add", name: "B", avatar: "b", color: "#000000", harness: "fake", instructions: "" })) as any).index.bots.at(-1);
+  const bot = await add();
+  const [x, y] = (await Promise.all([p.request(agentId, { t: "bot_open", id: bot.id }), p.request(agentId, { t: "bot_open", id: bot.id })])) as any[];
+  expect(x.t).toBe("session_started");
+  expect(y.sid).toBe(x.sid);
+  expect(fake.started.length).toBe(1);
+  expect((await indexOf(p, agentId)).sessions.length).toBe(1);
+
+  const doomed = await add();
+  const [opened, removed] = (await Promise.all([p.request(agentId, { t: "bot_open", id: doomed.id }), p.request(agentId, { t: "bot_remove", id: doomed.id })])) as any[];
+  expect(removed.t).toBe("index");
+  expect(opened).toMatchObject({ t: "error", code: "not_found" });
+  expect((await indexOf(p, agentId)).sessions.filter((s: any) => s.botId === doomed.id)).toEqual([]);
+});
+
+test("list_index and agent_info cap sessions: 300 most recent, cwd <= 4096, well under the relay frame", async () => {
+  const seed = (n: number, cwd: (i: number) => string) => (home: string) => {
+    const reg = new Registry({ home, debounceMs: 0 });
+    for (let i = 0; i < n; i++) reg.upsertSession({ id: `s-${i}`, harness: "fake", cwd: cwd(i), title: "长".repeat(80), resumeId: "r".repeat(256), createdAt: i, updatedAt: i });
+    reg.flush();
+  };
+  const p = await phone();
+  const a = await pairedAgent(p, "box-cap", seed(1000, (i) => (i >= 990 ? "/" + "d".repeat(6000) : `/w/${i}`)));
+  const r = (await p.request(a.agentId, { t: "list_index" })) as any;
+  expect(r.index.sessions.length).toBe(300);
+  expect(r.index.sessions.map((s: any) => s.updatedAt).sort((x: number, y: number) => y - x)).toEqual(Array.from({ length: 300 }, (_, i) => 999 - i));
+  expect(Math.max(...r.index.sessions.map((s: any) => s.cwd.length))).toBe(4096);
+  const info = (await p.request(a.agentId, { t: "hello" })) as any;
+  expect(info.liveSessions).toEqual(r.index.sessions);
+
+  // worst case: every cwd at the cap
+  const b = await pairedAgent(p, "box-cap2", seed(1000, () => "/" + "d".repeat(6000)));
+  for (const t of ["list_index", "hello"] as const) {
+    const m = await p.request(b.agentId, { t });
+    expect(Buffer.byteLength(JSON.stringify(m))).toBeLessThan(700 * 1024);
+  }
+}, 15_000);
+
+test("sessions inside $HARELAY_HOME are refused outside a registered bot's home", async () => {
+  const p = await phone();
+  const { agentId, home } = await pairedAgent(p, "box-homeguard");
+  mkdirSync(join(home, "other"));
+  mkdirSync(join(home, "bots", "ghost"), { recursive: true });
+  for (const cwd of [home, join(home, "other"), join(home, "bots"), join(home, "bots", "ghost")]) {
+    expect(await p.request(agentId, { t: "start_session", harness: "fake", cwd })).toMatchObject({ t: "error", code: "bad_cwd" });
+  }
+  const bot = ((await p.request(agentId, { t: "bot_add", name: "B", avatar: "b", color: "#000000", harness: "fake", instructions: "" })) as any).index.bots[0];
+  mkdirSync(join(home, "bots", bot.id, "sub"));
+  expect(await p.request(agentId, { t: "start_session", harness: "fake", cwd: join(home, "bots", bot.id, "sub") })).toMatchObject({ t: "session_started" });
+});
+
+test("restart: sessions come back dormant with the same sid and wake on send", async () => {
+  const p = await phone();
+  const { agent, agentId, home } = await pairedAgent(p, "box-restart");
+  const s = (await p.request(agentId, { t: "start_session", harness: "fake", cwd: PROJ })) as any;
+  await p.request(agentId, { t: "send", sid: s.sid, text: "hi" });
+  await p.waitFor(isEvent(s.sid, (ev) => ev.k === "session_state" && ev.state === "idle"));
+  await agent.stop();
+
+  await bootAgent(home);
+  const idx = await indexOf(p, agentId);
+  expect(idx.sessions).toMatchObject([{ sid: s.sid, state: "dormant", title: "hi", cwd: PROJ }]);
+  expect(((await p.request(agentId, { t: "hello" })) as any).liveSessions).toMatchObject([{ sid: s.sid, state: "dormant" }]);
+  expect(await p.request(agentId, { t: "send", sid: s.sid, text: "again" })).toMatchObject({ t: "ok" });
+  await p.waitFor(isEvent(s.sid, (ev) => ev.k === "text" && ev.text === "echo: again"));
+});
+
+test("workspace: fs and git round trip through the relay", async () => {
+  const p = await phone();
+  const { agentId } = await pairedAgent(p, "box-ws");
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), "harelay-ws-")));
+  const git = (...a: string[]) => expect(Bun.spawnSync(["git", "-C", repo, "-c", "user.email=a@b", "-c", "user.name=a", ...a]).exitCode).toBe(0);
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(repo, "a.txt"), "one\n");
+  git("add", "a.txt");
+  git("commit", "-q", "-m", "init");
+  const big = Array.from({ length: 400 * 1024 / 64 }, (_, i) => `${String(i).padStart(8, "0")} ${"x".repeat(54)}\n`).join("");
+  writeFileSync(join(repo, "big.txt"), big);
+  const id = ((await p.request(agentId, { t: "project_add", path: repo })) as any).index.projects[0].id;
+  const root = { project: id };
+
+  const ls = (await p.request(agentId, { t: "fs_list", root, path: "" })) as any;
+  expect(ls).toMatchObject({ t: "fs_entries", truncated: false });
+  expect(ls.entries.map((e: any) => e.name)).toContain("a.txt");
+
+  const f = (await p.request(agentId, { t: "fs_read", root, path: "a.txt" })) as any;
+  expect(f).toMatchObject({ t: "fs_file", content: "one\n", binary: false });
+  expect(await p.request(agentId, { t: "fs_write", root, path: "a.txt", content: "two\n", baseHash: f.hash })).toMatchObject({ t: "fs_written" });
+  expect(await p.request(agentId, { t: "fs_write", root, path: "a.txt", content: "three\n", baseHash: f.hash })).toMatchObject({ t: "error", code: "conflict" });
+  expect(await p.request(agentId, { t: "fs_write", root, path: "a.txt", content: "x", baseHash: "nope" })).toMatchObject({ t: "error", code: "bad_request" });
+
+  const st = (await p.request(agentId, { t: "git_status", root })) as any;
+  expect(st).toMatchObject({ t: "git_status", branch: "main", truncated: false });
+  expect(st.entries).toContainEqual({ path: "a.txt", status: "M" });
+  const d = (await p.request(agentId, { t: "git_diff", root, path: "a.txt" })) as any;
+  expect(d).toMatchObject({ t: "git_diff", truncated: false });
+  expect(d.diff).toContain("+++ b/a.txt");
+
+  expect(await p.request(agentId, { t: "fs_read", root, path: "../x" })).toMatchObject({ t: "error", code: "forbidden" });
+  expect(await p.request(agentId, { t: "fs_read", root: { project: "nope" }, path: "a.txt" })).toMatchObject({ t: "error", code: "not_found" });
+
+  const b = (await p.request(agentId, { t: "fs_read", root, path: "big.txt" })) as any;
+  expect(b.t).toBe("fs_file");
+  expect(b.content.length).toBe(big.length);
+  expect(b.content === big).toBe(true);
+});
+
+test("a reply too big for one relay frame is a too_large error, and the agent stays connected", async () => {
+  const p = await phone();
+  const logs: string[] = [];
+  const home = makeHome("box-frame");
+  const { url, done } = startPairing(home);
+  const agentId = await p.pair(await url);
+  await done;
+  const agent = new Agent(home, [new FakeAdapter(PROJ)], (m) => logs.push(m));
+  cleanup.push(() => agent.stop());
+  await agent.start();
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), "harelay-frame-")));
+  writeFileSync(join(repo, "quotes.txt"), '"'.repeat(500 * 1024)); // JSON-escapes to 1 MiB, ~1.4 MiB sealed
+  const id = ((await p.request(agentId, { t: "project_add", path: repo })) as any).index.projects[0].id;
+  expect(await p.request(agentId, { t: "fs_read", root: { project: id }, path: "quotes.txt" })).toMatchObject({ t: "error", code: "too_large" });
+  expect(await p.request(agentId, { t: "hello" })).toMatchObject({ t: "agent_info" });
+  expect(logs.filter((l) => l.includes("offline") || l.includes("reconnecting"))).toEqual([]);
+});
+
+test.skipIf(process.platform === "win32")("list_projects does not block on a FIFO history cwd", async () => {
+  const ff = join(realpathSync(mkdtempSync(join(tmpdir(), "harelay-fifo-"))), "ff");
+  Bun.spawnSync(["mkfifo", ff]);
+  const hist: HarnessAdapter = {
+    name: "hist", available: async () => true, start: async () => { throw new Error("x"); },
+    listSessions: async () => [{ id: "1", title: "", cwd: ff, updatedAt: 5 }],
+  };
+  const p = await phone();
+  const home = makeHome("box-fifo");
+  const { url, done } = startPairing(home);
+  const agentId = await p.pair(await url);
+  await done;
+  const agent = new Agent(home, [hist], () => {});
+  cleanup.push(() => agent.stop());
+  await agent.start();
+  expect(await p.request(agentId, { t: "list_projects" })).toMatchObject({ t: "projects" });
+});

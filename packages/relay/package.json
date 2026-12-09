@@ -1,0 +1,7 @@
+{
+  "name": "@harelay/relay",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/server.ts" },
+  "dependencies": { "@harelay/protocol": "workspace:*" }
+}

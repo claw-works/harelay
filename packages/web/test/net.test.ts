@@ -1,0 +1,380 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { RelayClient, decodePairFragment, deviceIdOf, generateIdentity, ready } from "@harelay/protocol";
+import { createRelay } from "@harelay/relay";
+import { Agent } from "@harelay/agent/src/agent";
+import { FakeAdapter } from "@harelay/agent/src/adapters/fake";
+import { runPairing } from "@harelay/agent/src/pair";
+import { saveConfig, saveIdentity } from "@harelay/agent/src/store";
+import { HarelayError } from "@harelay/agent/src/errors";
+
+const PROJ = realpathSync(mkdtempSync(join(tmpdir(), "harelay-web-proj-")));
+import { createStore, historyKey, sessionKey, type Store } from "../src/lib/store";
+import { Net, RequestError } from "../src/lib/net";
+import { loadCache, memoryKV, type KV } from "../src/lib/storage";
+
+await ready;
+
+let relay: ReturnType<typeof createRelay>;
+const cleanup: (() => unknown)[] = [];
+beforeAll(() => { relay = createRelay({ port: 0, authPerMinPerIp: 1000 }); });
+afterAll(async () => {
+  for (const f of cleanup.reverse()) await f();
+  relay.stop();
+});
+
+function phone(extra: Record<string, number> = {}, cache?: KV) {
+  const store = createStore();
+  const net = new Net(generateIdentity(), store, { requestTimeoutMs: 2000, heartbeatMs: 60_000, maxBackoffMs: 100, cache, ...extra });
+  net.start();
+  cleanup.push(() => net.stop());
+  return { store, net };
+}
+
+async function until(pred: () => boolean, ms = 3000) {
+  for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(10)) if (pred()) return;
+  throw new Error("condition not met in time");
+}
+
+async function pairedAgent(nets: Net[], name: string, confirm?: () => Promise<boolean>, agentFirst = false) {
+  const home = join(mkdtempSync(join(tmpdir(), "harelay-web-")), "home");
+  saveIdentity(home, generateIdentity());
+  saveConfig(home, { relay: relay.url, name, projects: [PROJ] });
+  let agentId = "";
+  const agent = new Agent(home, [new FakeAdapter(PROJ)], () => {});
+  cleanup.push(() => agent.stop());
+  if (agentFirst) await agent.start();
+  for (const net of nets) {
+    let gotUrl!: (u: string) => void;
+    const url = new Promise<string>((r) => (gotUrl = r));
+    const done = runPairing(home, { onUrl: gotUrl, confirm });
+    done.catch(() => {}); // awaited below on success; on rejection net.pair throws first
+    const payload = decodePairFragment(new URL(await url).hash)!;
+    agentId = payload.agentId;
+    const saved = await net.pair(payload, "test-phone");
+    expect(saved).toMatchObject({ id: agentId, name, relay: relay.url });
+    await done;
+  }
+  if (!agentFirst) await agent.start();
+  return { agent, agentId, home };
+}
+
+const session = (store: Store, agentId: string, sid: string) => store.sessions.value[sessionKey(agentId, sid)];
+const texts = (store: Store, agentId: string, sid: string) =>
+  (session(store, agentId, sid)?.events ?? []).flatMap((e) => (e.ev.k === "text" ? [e.ev.text] : []));
+
+test("pair, refresh, start a session, chat", async () => {
+  const { store, net } = phone();
+  const { agentId } = await pairedAgent([net], "box-1");
+  await net.refresh(agentId);
+  expect(store.agents.value[agentId]).toMatchObject({ name: "box-1", harnesses: ["fake"], reachable: true, relayStatus: "online" });
+  const sid = await net.startSession(agentId, "fake", PROJ);
+  await net.send(agentId, sid, "hi");
+  await until(() => texts(store, agentId, sid).includes("echo: hi") && session(store, agentId, sid).state === "idle");
+});
+
+test("projects and history load into the store", async () => {
+  const { store, net } = phone();
+  const { agentId } = await pairedAgent([net], "box-lists");
+  await net.loadProjects(agentId);
+  await net.loadHistory(agentId, "fake", PROJ);
+  expect(store.agents.value[agentId].dirs).toEqual([{ path: PROJ, lastUsed: 1 }]);
+  expect(store.agents.value[agentId].history[historyKey("fake", PROJ)]?.[0]?.id).toBe("fake-history-1");
+});
+
+test("approvals flow through the store", async () => {
+  const { store, net } = phone();
+  const { agentId } = await pairedAgent([net], "box-approve");
+  const sid = await net.startSession(agentId, "fake", PROJ);
+  await net.send(agentId, sid, "approve ls");
+  await until(() => session(store, agentId, sid).pending.length === 1);
+  await net.approve(agentId, sid, session(store, agentId, sid).pending[0].approvalId, "allow");
+  await until(() => session(store, agentId, sid).state === "idle");
+  expect(session(store, agentId, sid).pending).toEqual([]);
+  expect(session(store, agentId, sid).events.some((e) => e.ev.k === "tool_result" && e.ev.ok)).toBe(true);
+});
+
+test("errors from the agent reject with their code", async () => {
+  const { net } = phone();
+  const { agentId } = await pairedAgent([net], "box-errors");
+  await expect(net.startSession(agentId, "fake", "/no/such/dir")).rejects.toMatchObject({ code: "bad_cwd" });
+  await expect(net.send(agentId, "nope", "x")).rejects.toBeInstanceOf(RequestError);
+});
+
+test("a phone that was offline catches up on reconnect, including sessions started elsewhere", async () => {
+  const p1 = phone();
+  const p2 = phone();
+  const { agentId } = await pairedAgent([p1.net, p2.net], "box-multi");
+  const sid = await p1.net.startSession(agentId, "fake", PROJ);
+  p1.net.stop();
+  await p2.net.refresh(agentId);
+  await p2.net.send(agentId, sid, "while you were away");
+  await until(() => texts(p2.store, agentId, sid).includes("echo: while you were away"));
+  p1.net.start();
+  await until(() => texts(p1.store, agentId, sid).includes("echo: while you were away"));
+  // p2 never started this session itself; it learned it from agent_info and syncs it
+  expect(session(p2.store, agentId, sid).harness).toBe("fake");
+});
+
+test("rejected pairing rejects with pair_rejected", async () => {
+  const { net } = phone();
+  await expect(pairedAgent([net], "box-reject", async () => false)).rejects.toMatchObject({ code: "pair_rejected" });
+});
+
+test("expired pair payload is refused locally", async () => {
+  const { net } = phone();
+  await expect(net.pair({ relay: relay.url, agentId: "x", token: "t", exp: Date.now() - 1 }, "p")).rejects.toMatchObject({ code: "bad_request" });
+});
+
+test("requests to an offline agent fail fast", async () => {
+  const { net, store } = phone();
+  const { agentId, agent } = await pairedAgent([net], "box-off");
+  await agent.stop();
+  await expect(net.refresh(agentId)).rejects.toMatchObject({ code: "offline" });
+  expect(store.agents.value[agentId].reachable).toBe(false);
+});
+
+test("a phone offline while the session crashes learns it is dead after reconnecting", async () => {
+  const p1 = phone();
+  const p2 = phone();
+  const { agentId } = await pairedAgent([p1.net, p2.net], "box-crash");
+  const sid = await p1.net.startSession(agentId, "fake", PROJ);
+  p1.net.stop();
+  await p2.net.refresh(agentId);
+  await p2.net.send(agentId, sid, "crash");
+  await until(() => session(p2.store, agentId, sid).state === "dead");
+  p1.net.start();
+  await until(() => session(p1.store, agentId, sid).state === "dead");
+  expect(session(p1.store, agentId, sid).pending).toEqual([]);
+  expect(session(p1.store, agentId, sid).events.some((e) => e.ev.k === "error")).toBe(true);
+});
+
+test("invalid pair payloads are refused locally", async () => {
+  const { net } = phone();
+  const good = generateIdentity();
+  const id = deviceIdOf(good);
+  const exp = Date.now() + 60_000;
+  for (const p of [
+    { relay: "http://x/ws", agentId: id, token: "t", exp },
+    { relay: "not a url", agentId: id, token: "t", exp },
+    { relay: relay.url, agentId: "x", token: "t", exp },
+  ]) await expect(net.pair(p, "p")).rejects.toMatchObject({ code: "bad_request" });
+});
+
+test("pairing can be aborted before and during, and a concurrent pair for the same agent is refused", async () => {
+  const { net, store } = phone();
+  const home = join(mkdtempSync(join(tmpdir(), "harelay-web-")), "home");
+  saveIdentity(home, generateIdentity());
+  saveConfig(home, { relay: relay.url, name: "box-abort", projects: [PROJ] });
+  let gotUrl!: (u: string) => void;
+  const url = new Promise<string>((r) => (gotUrl = r));
+  runPairing(home, { onUrl: gotUrl, confirm: () => new Promise<boolean>(() => {}) }).catch(() => {});
+  const payload = decodePairFragment(new URL(await url).hash)!;
+
+  const pre = new AbortController();
+  pre.abort();
+  await expect(net.pair(payload, "p", pre.signal)).rejects.toMatchObject({ code: "bad_request" });
+
+  const ctl = new AbortController();
+  const first = net.pair(payload, "p", ctl.signal);
+  first.catch(() => {});
+  await Bun.sleep(100);
+  await expect(net.pair(payload, "p")).rejects.toMatchObject({ code: "bad_request", message: "正在配对这台电脑" });
+  ctl.abort();
+  await expect(first).rejects.toMatchObject({ code: "bad_request" });
+  expect(store.agents.value[payload.agentId]).toBeUndefined();
+});
+
+test("losing the relay rejects in-flight requests immediately", async () => {
+  const { net } = phone();
+  const { agentId } = await pairedAgent([net], "box-loss");
+  const t0 = Date.now();
+  const req = net.refresh(agentId);
+  (net as any).relays.get(relay.url).setStatus("offline"); // as the socket close handler would
+  await expect(req).rejects.toMatchObject({ code: "offline" });
+  expect(Date.now() - t0).toBeLessThan(500);
+});
+
+test("removing an agent rejects its in-flight requests immediately", async () => {
+  const { net } = phone();
+  const { agentId } = await pairedAgent([net], "box-remove");
+  const t0 = Date.now();
+  const req = net.refresh(agentId);
+  net.removeAgent(agentId);
+  await expect(req).rejects.toMatchObject({ code: "offline", message: "已移除" });
+  expect(Date.now() - t0).toBeLessThan(500);
+});
+
+test("pairing that never answers times out shortly after the payload expires", async () => {
+  const { net } = phone({ pairGraceMs: 100 });
+  const home = join(mkdtempSync(join(tmpdir(), "harelay-web-")), "home");
+  saveIdentity(home, generateIdentity());
+  saveConfig(home, { relay: relay.url, name: "box-silent", projects: [PROJ] });
+  let gotUrl!: (u: string) => void;
+  const url = new Promise<string>((r) => (gotUrl = r));
+  runPairing(home, { onUrl: gotUrl, confirm: () => new Promise<boolean>(() => {}) }).catch(() => {});
+  const payload = decodePairFragment(new URL(await url).hash)!;
+  const t0 = Date.now();
+  await expect(net.pair({ ...payload, exp: Date.now() + 200 }, "p")).rejects.toMatchObject({ code: "timeout" });
+  expect(Date.now() - t0).toBeLessThan(1500);
+});
+
+test("the machine is reachable right after pairing", async () => {
+  const { net, store } = phone();
+  const { agentId } = await pairedAgent([net], "box-fast", undefined, true);
+  await until(() => store.agents.value[agentId].reachable, 1000);
+});
+
+test("a hello that times out marks the agent unreachable", async () => {
+  const { net, store } = phone({ requestTimeoutMs: 150 });
+  const silent = generateIdentity();
+  const id = deviceIdOf(silent);
+  const mute = new RelayClient({ url: relay.url, identity: silent, onEnvelope: () => {} });
+  mute.start();
+  cleanup.push(() => mute.stop());
+  await mute.online();
+  net.addAgent({ id, name: "mute", relay: relay.url, pairedAt: 1 });
+  await until(() => store.agents.value[id].relayStatus === "online");
+  store.setReachable(id, true);
+  await expect(net.refresh(id)).rejects.toMatchObject({ code: "timeout" });
+  expect(store.agents.value[id].reachable).toBe(false);
+});
+
+test("index: a project added on one phone reaches the other; the index is cached per computer", async () => {
+  const kv = memoryKV();
+  const p1 = phone();
+  const p2 = phone({}, kv);
+  const { agentId } = await pairedAgent([p1.net, p2.net], "box-index");
+  await p2.net.refresh(agentId); // p2 is now subscribed to broadcasts
+  expect(p2.store.agents.value[agentId]).toMatchObject({ projects: [], confirmed: true });
+  await p1.net.addProject(agentId, PROJ, "proj");
+  expect(p1.store.agents.value[agentId].projects).toMatchObject([{ name: "proj", path: PROJ }]);
+  await until(() => p2.store.agents.value[agentId].projects.length === 1);
+  await until(() => loadCache(kv, agentId)?.index.projects.length === 1);
+  p2.store.openTab({ kind: "session", agentId, sid: "s-x" });
+  await until(() => loadCache(kv, agentId)?.activeTab === `s/${agentId}/s-x`); // tab changes are cached too, the active one by tabKey
+  const pid = p1.store.agents.value[agentId].projects[0].id;
+  const sid = await p1.net.startSession(agentId, "fake", undefined, { projectId: pid });
+  expect(session(p1.store, agentId, sid)).toMatchObject({ cwd: PROJ, projectId: pid });
+  await p1.net.updateSession(agentId, sid, { title: "named" });
+  expect(session(p1.store, agentId, sid).title).toBe("named");
+  await until(() => session(p2.store, agentId, sid)?.title === "named");
+  await p1.net.removeProject(agentId, pid);
+  expect(p1.store.agents.value[agentId].projects).toEqual([]);
+});
+
+test("index: bots are added, opened (same main chat twice) and removed", async () => {
+  const { store, net } = phone();
+  const { agentId } = await pairedAgent([net], "box-bots");
+  await net.addBot(agentId, { name: "Ann", avatar: "🤖", color: "#123456", harness: "fake", instructions: "be brief" });
+  const bot = store.agents.value[agentId].bots[0];
+  expect(bot).toMatchObject({ name: "Ann", instructions: "be brief" });
+  const sid = await net.openBot(agentId, bot.id);
+  expect(await net.openBot(agentId, bot.id)).toBe(sid);
+  expect(session(store, agentId, sid).botId).toBe(bot.id);
+  await net.updateBot(agentId, bot.id, { name: "Bea" });
+  expect(store.agents.value[agentId].bots[0].name).toBe("Bea");
+  await net.removeBot(agentId, bot.id);
+  expect(store.agents.value[agentId].bots).toEqual([]);
+});
+
+test("workspace: list, read, write with baseHash (conflict as a RequestError code), git", async () => {
+  const { store, net } = phone();
+  const { agentId } = await pairedAgent([net], "box-ws");
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), "harelay-web-ws-")));
+  writeFileSync(join(repo, "a.txt"), "one\n");
+  await net.addProject(agentId, repo, "ws");
+  const root = { project: store.agents.value[agentId].projects.find((p) => p.path === repo)!.id };
+  expect((await net.fsList(agentId, root, "")).entries.map((e) => e.name)).toContain("a.txt");
+  const f = await net.fsRead(agentId, root, "a.txt");
+  expect(f).toMatchObject({ content: "one\n", binary: false });
+  const sent: unknown[] = [];
+  const orig = net.request.bind(net);
+  net.request = (id, msg, ms) => { sent.push(msg); return orig(id, msg, ms); };
+  await net.fsWrite(agentId, root, "a.txt", "two\n", f.hash);
+  expect(sent[0]).toMatchObject({ t: "fs_write", path: "a.txt", baseHash: f.hash });
+  const e = await net.fsWrite(agentId, root, "a.txt", "three\n", f.hash).catch((e) => e);
+  expect(e).toBeInstanceOf(RequestError);
+  expect(e.code).toBe("conflict");
+  expect(await net.gitStatus(agentId, root).catch((e) => e.code)).toBe("not_git");
+});
+
+test("index_changed refreshes once per burst", async () => {
+  const { net } = phone();
+  const { agentId } = await pairedAgent([net], "box-burst");
+  let n = 0;
+  const orig = net.refresh.bind(net);
+  net.refresh = (id) => { n++; return orig(id); };
+  for (let i = 0; i < 3; i++) (net as any).onIndexChanged(agentId);
+  await Bun.sleep(450);
+  expect(n).toBe(1);
+});
+
+test("an agent without list_index falls back to hello", async () => {
+  const { store, net } = phone();
+  const { agent, agentId } = await pairedAgent([net], "box-old");
+  const handle = (agent as any).handle.bind(agent);
+  (agent as any).handle = (from: string, m: { t: string }) =>
+    m.t === "list_index" ? Promise.reject(new HarelayError("bad_request", "unknown message type list_index")) : handle(from, m);
+  const sid = await net.startSession(agentId, "fake", PROJ);
+  await net.refresh(agentId);
+  expect(store.agents.value[agentId]).toMatchObject({ name: "box-old", harnesses: ["fake"], reachable: true, projects: [] });
+  expect(session(store, agentId, sid).state).toBe("idle");
+});
+
+test("syncing a dormant session with a buffer does not show it as waking (the agent only wakes an empty one)", async () => {
+  const { store, net } = phone();
+  const { agentId } = await pairedAgent([net], "box-dormant");
+  const sid = await net.startSession(agentId, "fake", PROJ);
+  await net.send(agentId, sid, "hi");
+  await until(() => texts(store, agentId, sid).includes("echo: hi") && session(store, agentId, sid).state === "idle");
+  await net.closeSession(agentId, sid);
+  await net.refresh(agentId);
+  expect(session(store, agentId, sid).state).toBe("dormant");
+  const marked: string[] = [];
+  const mark = store.markWaking;
+  store.markWaking = (a, s) => { marked.push(s); mark(a, s); };
+  await net.sync(agentId, sid);
+  expect(marked).toEqual([]);
+  expect(session(store, agentId, sid).state).toBe("dormant");
+});
+
+test("agent restart: sessions stay, the phone's view resets to the new epoch and shows the replay", async () => {
+  const p1 = phone();
+  const p2 = phone();
+  const { agent, agentId, home } = await pairedAgent([p1.net, p2.net], "box-restart");
+  const sid = await p1.net.startSession(agentId, "fake", PROJ);
+  for (const t of ["one", "two"]) {
+    await p1.net.send(agentId, sid, t);
+    await until(() => texts(p1.store, agentId, sid).includes(`echo: ${t}`) && session(p1.store, agentId, sid).state === "idle");
+  }
+  const before = session(p1.store, agentId, sid).lastSeq;
+  expect(before).toBeGreaterThan(5);
+  await p2.net.refresh(agentId);
+  await until(() => session(p2.store, agentId, sid)?.lastSeq === before);
+  p2.net.stop();
+  await agent.stop();
+  const again = new Agent(home, [new FakeAdapter(PROJ)], () => {});
+  cleanup.push(() => again.stop());
+  await again.start();
+
+  await p1.net.refresh(agentId);
+  // same sid, dormant, and under the new epoch the old transcript is gone (it would collide with the new seq numbers)
+  expect(session(p1.store, agentId, sid)).toMatchObject({ state: "dormant", lastSeq: 0, events: [] });
+  await p1.net.send(agentId, sid, "three");
+  await until(() => texts(p1.store, agentId, sid).includes("echo: three") && session(p1.store, agentId, sid).state === "idle");
+  const s = session(p1.store, agentId, sid);
+  expect(s.events.map((e) => e.seq)).toEqual(s.events.map((_, i) => i + 1)); // contiguous from 1: nothing stale, nothing skipped
+  expect(s.events[0].ev).toEqual({ k: "user_text", text: "[history]" }); // the harness's replay
+  expect(texts(p1.store, agentId, sid)).toEqual(["echo: three"]);
+
+  // a phone that was away through the restart still holds the old epoch's transcript; it converges on reconnect + open
+  expect(session(p2.store, agentId, sid).lastSeq).toBe(before);
+  p2.net.start();
+  await until(() => session(p2.store, agentId, sid).epoch === s.epoch);
+  await p2.net.sync(agentId, sid);
+  expect(session(p2.store, agentId, sid).events.map((e) => e.seq)).toEqual(s.events.map((e) => e.seq));
+  expect(texts(p2.store, agentId, sid)).toEqual(["echo: three"]);
+});

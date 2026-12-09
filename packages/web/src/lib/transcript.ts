@@ -1,0 +1,117 @@
+import type { Decision, SeqEvent } from "@harelay/protocol";
+
+export type ApprovalStatus = "pending" | Decision | "expired";
+
+export type Item =
+  | { kind: "user"; key: string; text: string }
+  | { kind: "assistant"; key: string; text: string }
+  | { kind: "tool"; key: string; callId: string; tool: string; input: unknown; result?: { ok: boolean; output: string }; stopped?: true }
+  | { kind: "approval"; key: string; approvalId: string; tool: string; input: unknown; reason?: string; status: ApprovalStatus }
+  | { kind: "notice"; key: string; tone: "info" | "error"; text: string };
+
+type Assistant = Extract<Item, { kind: "assistant" }>;
+type Tool = Extract<Item, { kind: "tool" }>;
+type Approval = Extract<Item, { kind: "approval" }>;
+
+/** Folds the raw event stream into display items. Pure; call it again whenever events change. */
+export function buildTranscript(events: SeqEvent[]): Item[] {
+  const items: Item[] = [];
+  const tools = new Map<string, Tool>();
+  const approvals = new Map<string, Approval>();
+  let streaming: Assistant | null = null; // assistant block being built from deltas
+  const expirePending = () => {
+    for (const a of approvals.values()) if (a.status === "pending") a.status = "expired";
+    for (const t of tools.values()) if (!t.result) t.stopped = true; // the turn or session ended without a result
+  };
+
+  for (const { seq, ev } of events) {
+    const key = String(seq);
+    switch (ev.k) {
+      case "user_text":
+        streaming = null;
+        items.push({ kind: "user", key, text: ev.text });
+        break;
+      case "text_delta":
+        if (!streaming) {
+          streaming = { kind: "assistant", key, text: "" };
+          items.push(streaming);
+        }
+        streaming.text += ev.text;
+        break;
+      case "text":
+        // a full block after streamed deltas replaces them; otherwise it is a new block
+        if (streaming) streaming.text = ev.text;
+        else items.push({ kind: "assistant", key, text: ev.text });
+        streaming = null;
+        break;
+      case "tool_call": {
+        streaming = null;
+        const t: Tool = { kind: "tool", key, callId: ev.callId, tool: ev.tool, input: ev.input };
+        tools.set(ev.callId, t);
+        items.push(t);
+        break;
+      }
+      case "tool_result": {
+        const t = tools.get(ev.callId);
+        const result = { ok: ev.ok, output: ev.output };
+        if (t) t.result = result;
+        else items.push({ kind: "tool", key, callId: ev.callId, tool: "工具", input: undefined, result });
+        break;
+      }
+      case "approval_request": {
+        streaming = null;
+        const older = approvals.get(ev.approvalId);
+        if (older?.status === "pending") older.status = "expired"; // a re-ask supersedes the old card
+        const a: Approval = { kind: "approval", key, approvalId: ev.approvalId, tool: ev.tool, input: ev.input, reason: ev.reason, status: "pending" };
+        approvals.set(ev.approvalId, a);
+        items.push(a);
+        break;
+      }
+      case "approval_resolved": {
+        const a = approvals.get(ev.approvalId);
+        if (a) a.status = ev.decision;
+        break;
+      }
+      case "turn_end":
+        streaming = null;
+        expirePending();
+        if (ev.status === "interrupted") items.push({ kind: "notice", key, tone: "info", text: "已中断" });
+        else if (ev.status === "failed") items.push({ kind: "notice", key, tone: "error", text: `本轮失败：${ev.error ?? "未知错误"}` });
+        break;
+      case "session_state":
+        if (ev.state === "dead") {
+          streaming = null;
+          expirePending();
+          items.push({ kind: "notice", key, tone: "error", text: "会话已结束，可以续接" });
+        }
+        break;
+      case "error":
+        streaming = null;
+        items.push({ kind: "notice", key, tone: "error", text: ev.message });
+        break;
+    }
+  }
+  return items;
+}
+
+/** The agent replaces oversized inputs with {truncated, preview}; the UI must say so before approval. */
+export function isTruncatedInput(input: unknown): input is { truncated: true; preview: string } {
+  return !!input && typeof input === "object" && (input as { truncated?: unknown }).truncated === true;
+}
+
+export function formatInput(input: unknown): string {
+  if (input === undefined) return "";
+  if (isTruncatedInput(input)) return `${input.preview}…`;
+  try { return JSON.stringify(input, null, 2); } catch { return String(input); }
+}
+
+/** One-line summary of a tool input for the collapsed row. */
+export function toolPreview(input: unknown): string {
+  if (input === undefined || input === null) return "";
+  if (isTruncatedInput(input)) return input.preview.slice(0, 80);
+  if (typeof input === "object") {
+    const o = input as Record<string, unknown>;
+    for (const k of ["command", "description", "file_path", "path", "title"]) if (typeof o[k] === "string" && o[k]) return o[k] as string;
+  }
+  try { return (JSON.stringify(input) ?? "").slice(0, 80); } catch { return ""; }
+}
