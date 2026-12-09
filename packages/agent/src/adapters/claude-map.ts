@@ -1,5 +1,6 @@
 import type { SDKMessage, SessionMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { HarnessEvent } from "@harelay/protocol";
+import type { ApprovalKind, HarnessEvent } from "@harelay/protocol";
+import { insideProject } from "../paths";
 
 // SDK payloads are untrusted at runtime, so blocks are read loosely and every string goes through String().
 type Block = { type?: unknown; text?: unknown; id?: unknown; name?: unknown; input?: unknown; tool_use_id?: unknown; is_error?: unknown; content?: unknown };
@@ -58,4 +59,27 @@ export function mapHistoryMessage(sm: SessionMessage): HarnessEvent[] {
   if (typeof content === "string") return [{ k: "user_text", text: content }];
   const text = blocks(sm.message).filter((b) => b.type === "text").map((b) => String(b.text)).join("\n");
   return [...(text ? [{ k: "user_text", text } as const] : []), ...toolResults(sm.message)];
+}
+
+/** Where each file tool reads or writes; Grep/Glob default to cwd. */
+const READS: Record<string, (i: Record<string, unknown>, cwd: string) => unknown> = {
+  Read: (i) => i.file_path, NotebookRead: (i) => i.notebook_path, LS: (i) => i.path, Grep: (i, cwd) => i.path ?? cwd,
+  // A Glob pattern is a path too: absolute, ~, .. or {a,b} (a brace can hide either) may search outside.
+  Glob: (i, cwd) => (typeof i.pattern === "string" && /^[/~]|\.\.|\{/.test(i.pattern) ? undefined : i.path ?? cwd),
+};
+const EDITS: Record<string, (i: Record<string, unknown>) => unknown> = {
+  Edit: (i) => i.file_path, Write: (i) => i.file_path, MultiEdit: (i) => i.file_path, NotebookEdit: (i) => i.notebook_path,
+};
+
+/**
+ * Approval kind of a Claude tool call. Reads and edits count only inside cwd (insideProject), else "other";
+ * so do network fetches (WebFetch/WebSearch): the read level is for the project, not the internet.
+ */
+export function claudeKind(tool: string, input: unknown, cwd: string): ApprovalKind {
+  const i = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  if (tool === "Bash") return "exec";
+  // hasOwn: a tool named "toString" must not find Object.prototype's
+  if (Object.hasOwn(READS, tool)) return insideProject(cwd, [READS[tool](i, cwd)]) ? "read" : "other";
+  if (Object.hasOwn(EDITS, tool)) return insideProject(cwd, [EDITS[tool](i)]) ? "edit" : "other";
+  return "other";
 }

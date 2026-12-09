@@ -163,7 +163,7 @@ export class Agent {
     if (rec && !rec.archived) return Promise.resolve(rec.id);
     let p = this.opening.get(bot.id); // two quick opens must not make two main chats
     if (!p) {
-      p = this.sessions.start(bot.harness, this.registry.botHome(bot.id), { botId: bot.id }).then(async ({ sid }) => {
+      p = this.sessions.start(bot.harness, this.registry.botHome(bot.id), { botId: bot.id, model: bot.model, approval: bot.approval }).then(async ({ sid }) => {
         try {
           this.registry.updateBot(bot.id, { mainSessionId: sid }, this.harnessNames());
         } catch (e) { // bot removed while its main chat was starting
@@ -229,9 +229,15 @@ export class Agent {
         const bot = m.botId === undefined ? undefined : this.bot(m.botId);
         const cwd = m.cwd ?? project?.path ?? (bot && this.registry.botHome(bot.id));
         if (cwd === undefined) throw new HarelayError("bad_request", "one of cwd, projectId or botId is required");
-        const { sid } = await this.sessions.start(m.harness, cwd, { resumeId: m.resumeId, projectId: project?.id, botId: bot?.id });
+        const { sid } = await this.sessions.start(m.harness, cwd, {
+          resumeId: m.resumeId, projectId: project?.id, botId: bot?.id, approval: m.approval ?? bot?.approval,
+          model: m.model ?? (bot?.harness === m.harness ? bot.model : undefined), // a model id means nothing to another harness
+        });
         return reply({ t: "session_started", reqId: m.reqId, sid, harness: m.harness, cwd: this.sessions.index().find((s) => s.sid === sid)?.cwd ?? cwd, resumeId: m.resumeId });
       }
+      case "list_models":
+        if (typeof m.harness !== "string") throw new HarelayError("bad_request", "harness must be a string");
+        return reply({ t: "models", reqId: m.reqId, harness: m.harness, items: await this.sessions.models(m.harness) });
       case "list_index":
         return reply({ t: "index", reqId: m.reqId, index: this.index() });
       case "project_add":
@@ -244,10 +250,10 @@ export class Agent {
         this.registry.removeProject(checkId(m.id));
         return reply({ t: "index", reqId: m.reqId, index: this.index() });
       case "bot_add":
-        this.registry.addBot({ name: m.name, avatar: m.avatar, color: m.color, harness: m.harness, instructions: m.instructions }, this.harnessNames());
+        this.registry.addBot({ name: m.name, avatar: m.avatar, color: m.color, harness: m.harness, instructions: m.instructions, model: m.model, approval: m.approval }, this.harnessNames());
         return reply({ t: "index", reqId: m.reqId, index: this.index() });
       case "bot_update": // fields picked one by one: mainSessionId is the agent's to set
-        this.registry.updateBot(checkId(m.id), { name: m.name, avatar: m.avatar, color: m.color, harness: m.harness, instructions: m.instructions }, this.harnessNames());
+        this.registry.updateBot(checkId(m.id), { name: m.name, avatar: m.avatar, color: m.color, harness: m.harness, instructions: m.instructions, model: m.model, approval: m.approval }, this.harnessNames());
         return reply({ t: "index", reqId: m.reqId, index: this.index() });
       case "bot_remove":
         await this.removeBot(checkId(m.id));
@@ -258,7 +264,7 @@ export class Agent {
         return reply({ t: "session_started", reqId: m.reqId, sid, harness: rec.harness, cwd: rec.cwd, resumeId: rec.resumeId });
       }
       case "session_update":
-        await this.sessions.update(m.sid, { title: m.title, archived: m.archived });
+        await this.sessions.update(m.sid, { title: m.title, archived: m.archived, model: m.model, approval: m.approval });
         return reply({ t: "index", reqId: m.reqId, index: this.index() });
       case "send":
         await this.sessions.send(m.sid, m.text);
@@ -267,7 +273,7 @@ export class Agent {
         await this.sessions.interrupt(m.sid);
         return reply({ t: "ok", reqId: m.reqId });
       case "approval_response":
-        this.sessions.approve(m.sid, m.approvalId, m.decision, m.message);
+        this.sessions.approve(m.sid, m.approvalId, m.decision, m.message, m.scope);
         return reply({ t: "ok", reqId: m.reqId });
       case "sync":
         return reply({ t: "sync_reply", reqId: m.reqId, sid: m.sid, ...(await this.sessions.sync(m.sid, m.lastSeq)) });

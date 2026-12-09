@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { mapAcpUpdate, stopReasonToTurnEnd } from "../src/adapters/acp-map";
+import { acpKind, acpModels, mapAcpUpdate, stopReasonToTurnEnd } from "../src/adapters/acp-map";
 
 const replay = (name: string) =>
   readFileSync(join(import.meta.dir, "fixtures", name), "utf8").trim().split("\n").map((l) => JSON.parse(l)).flatMap((m) =>
@@ -52,4 +52,25 @@ test("stopReason mapping", () => {
   for (const r of ["end_turn", "max_tokens", "max_turn_requests"]) expect(stopReasonToTurnEnd(r)).toEqual({ k: "turn_end", status: "completed" });
   expect(stopReasonToTurnEnd("cancelled")).toEqual({ k: "turn_end", status: "interrupted" });
   expect(stopReasonToTurnEnd("refusal")).toEqual({ k: "turn_end", status: "failed", error: "refusal" });
+});
+
+test("acpKind: read/search and edits only inside cwd, execute, fetch and the rest other", () => {
+  expect(["read", "search", "fetch", "execute", "think", undefined].map((k) => acpKind(k, [{ path: "a.ts" }], "/w"))).toEqual(["read", "read", "other", "exec", "other", "other"]);
+  expect(acpKind("read", [], "/w")).toBe("other"); // reads, like edits, must name where
+  expect(acpKind("search", [{ path: "/etc" }], "/w")).toBe("other");
+  expect(acpKind("edit", [{ path: ".kiro/agents/a.json" }], "/w")).toBe("other");
+  expect(acpKind("edit", [{ path: "note.txt" }, { path: "/w/a/b" }], "/w")).toBe("edit");
+  expect(acpKind("delete", [{ path: "../x" }], "/w")).toBe("other");
+  expect(acpKind("move", [{ path: ".git/config" }], "/w")).toBe("other");
+  expect(acpKind("edit", undefined, "/w")).toBe("other"); // no locations: can't tell where
+});
+
+test("acpModels: configOptions (grouped too) or the models block", () => {
+  const c = acpModels({ configOptions: [{ id: "mode", category: "mode" }, { id: "model", category: "model", currentValue: "auto", options: [
+    { value: "auto", name: "Auto" }, { group: "g", name: "G", options: [{ value: "big" }] }, { value: 3 },
+  ] }] })!;
+  expect([c.list, c.current, c.set("s", "big")]).toEqual([[{ id: "auto", name: "Auto" }, { id: "big", name: "big" }], "auto", ["session/set_config_option", { sessionId: "s", configId: "model", value: "big" }]]);
+  const m = acpModels({ models: { currentModelId: "auto", availableModels: [{ modelId: "auto", name: "auto" }, { modelId: "haiku", name: "Haiku" }, { name: "x" }] } })!;
+  expect([m.list, m.current, m.set("s", "haiku")]).toEqual([[{ id: "auto", name: "auto" }, { id: "haiku", name: "Haiku" }], "auto", ["session/set_model", { sessionId: "s", modelId: "haiku" }]]);
+  expect(acpModels({ sessionId: "s" })).toBeUndefined();
 });

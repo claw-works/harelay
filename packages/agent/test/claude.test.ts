@@ -25,8 +25,8 @@ const TOUCH = "toolu_bdrk_01Jks79NNYwQUA3QyTaQB9TG";
  * `__canUseTool` lines call options.canUseTool (awaited, or collected when `nowait` until an `__await` line);
  * `__hang` waits until the abortController fires, then throws; `__throw` throws.
  */
-function fake(script: any[][], opts: { interruptRejects?: boolean } = {}) {
-  const calls: any[] = [], decisions: any[] = [], signals: AbortController[] = [];
+function fake(script: any[][], opts: { interruptRejects?: boolean; refuseMode?: boolean; modeReply?: (m: string) => unknown; hangModels?: boolean } = {}) {
+  const calls: any[] = [], decisions: any[] = [], signals: AbortController[] = [], controls: unknown[][] = [];
   const query = (params: { prompt: AsyncIterable<unknown>; options: any }) => {
     calls.push(params);
     let stop = false, active = false;
@@ -63,10 +63,14 @@ function fake(script: any[][], opts: { interruptRejects?: boolean } = {}) {
         if (opts.interruptRejects) throw new Error("control channel closed");
         if (active) stop = true; // like the real SDK, interrupting an idle query is a no-op
       },
+      setModel: async (m?: string) => { controls.push(["setModel", m]); },
+      setPermissionMode: async (m: string) => { controls.push(["setPermissionMode", m]); if (opts.refuseMode) throw new Error("refused"); return opts.modeReply ? opts.modeReply(m) : { mode: m }; },
+      supportedModels: async () => { controls.push(["supportedModels"]); if (opts.hangModels) await new Promise(() => {}); return [{ value: "opus", displayName: "Opus", description: "" }, { value: "x", displayName: "", description: "" }]; },
+      close: () => { controls.push(["close"]); },
     });
   };
   const none = (async () => []) as any;
-  return { calls, decisions, signals, deps: { query: query as any, listSessions: none, getSessionMessages: none } };
+  return { calls, decisions, signals, controls, deps: { query: query as any, listSessions: none, getSessionMessages: none } };
 }
 
 async function until(s: HarnessSession, k: HarnessEvent["k"]): Promise<HarnessEvent[]> {
@@ -101,7 +105,7 @@ test("approval allow passes the original input back", async () => {
   s.send("touch");
   const evs = await until(s, "approval_request");
   const req = evs.at(-1)!;
-  expect(req).toEqual({ k: "approval_request", approvalId: TOUCH, tool: "Bash", input: { command: "touch harelay-probe-$RANDOM.txt", description: "Create a probe file with random suffix" }, reason: "asks" });
+  expect(req).toEqual({ k: "approval_request", approvalId: TOUCH, tool: "Bash", input: { command: "touch harelay-probe-$RANDOM.txt", description: "Create a probe file with random suffix" }, reason: "asks", kind: "exec", key: "Bash" });
   s.respondApproval(TOUCH, "allow");
   expect((await until(s, "turn_end")).at(-1)).toEqual({ k: "turn_end", status: "completed" });
   expect(f.decisions).toEqual([{ behavior: "allow", updatedInput: (req as any).input }]);
@@ -272,4 +276,69 @@ test("listSessions maps SDK session info", async () => {
     { id: "c", title: "c", cwd: "/x", updatedAt: 7 },
   ]);
   expect(asked).toEqual({ dir: "/x", limit: 50 });
+});
+
+test("approval level picks the permission mode; yolo also allows skipping permissions; model is passed at start", async () => {
+  const f = fake([]);
+  const a = new ClaudeAdapter({}, f.deps);
+  for (const approval of [undefined, "normal", "read", "trust", "yolo"] as const) await (await a.start({ cwd: "/w", approval, model: approval && "opus" })).close();
+  expect(f.calls.map((c) => [c.options.permissionMode, c.options.allowDangerouslySkipPermissions, c.options.model])).toEqual([
+    ["default", undefined, undefined], ["default", undefined, "opus"], ["default", undefined, "opus"], ["acceptEdits", undefined, "opus"], ["bypassPermissions", true, "opus"],
+  ]);
+});
+
+test("approval_request carries kind and key: in-project edit, outside edit, read, command", async () => {
+  const ask = (toolName: string, inp: object, toolUseID: string) => ({ __canUseTool: { toolName, inp, toolUseID }, nowait: true });
+  const f = fake([[ask("Edit", { file_path: "/w/src/a.ts" }, "e1"), ask("Write", { file_path: "/etc/x" }, "e2"), ask("Write", { file_path: "/w/.git/hooks/pre-commit" }, "e3"),
+    ask("Grep", { pattern: "x" }, "r1"), ask("Bash", { command: "ls" }, "b1"), ask("Task", {}, "t1"), { __await: true }, { type: "result", subtype: "success", session_id: SID }]]);
+  s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/w" });
+  s.send("go");
+  const reqs: HarnessEvent[] = [];
+  while (reqs.length < 6) reqs.push(...(await until(s, "approval_request")));
+  expect(reqs.map((e) => e.k === "approval_request" && [e.approvalId, e.kind, e.key])).toEqual([
+    ["e1", "edit", "Edit"], ["e2", "other", "Write"], ["e3", "other", "Write"], ["r1", "read", "Grep"], ["b1", "exec", "Bash"], ["t1", "other", "Task"],
+  ]);
+  for (const id of ["e1", "e2", "e3", "r1", "b1", "t1"]) s.respondApproval(id, "allow");
+  await until(s, "turn_end");
+});
+
+test("configure: setModel / setPermissionMode only for what changed; a refused mode is not an error", async () => {
+  const f = fake([], { refuseMode: true });
+  s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/w", model: "opus", approval: "read" });
+  await s.configure!({ model: "opus", approval: "normal" }); // same model, same native mode (default)
+  await s.configure!({ model: "sonnet", approval: "trust" });
+  await s.configure!({ model: undefined, approval: "yolo" });
+  expect(f.controls).toEqual([["setModel", "sonnet"], ["setPermissionMode", "acceptEdits"], ["setModel", undefined], ["setPermissionMode", "bypassPermissions"]]);
+});
+
+test("models() asks a prompt-less query once, maps and caches", async () => {
+  const f = fake([]);
+  const a = new ClaudeAdapter({}, f.deps);
+  expect(await a.models()).toEqual([{ id: "opus", name: "Opus" }, { id: "x", name: "x" }]);
+  expect(await a.models()).toEqual([{ id: "opus", name: "Opus" }, { id: "x", name: "x" }]);
+  expect(f.calls.length).toBe(1);
+  expect(f.controls).toEqual([["supportedModels"], ["close"]]);
+});
+
+test("configure: narrowing the mode must take effect; refused or a different mode in effect is an error", async () => {
+  for (const o of [{ refuseMode: true }, { modeReply: () => ({ mode: "bypassPermissions" }) }, { modeReply: () => undefined }]) {
+    const f = fake([], o);
+    s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/w", approval: "yolo" });
+    await expect(s.configure!({ approval: "normal" })).rejects.toThrow();
+    await s.close();
+  }
+  const f = fake([]);
+  s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/w", approval: "yolo" });
+  await s.configure!({ approval: "trust" });
+  await s.configure!({ approval: "read" });
+  expect(f.controls).toEqual([["setPermissionMode", "acceptEdits"], ["setPermissionMode", "default"]]);
+});
+
+test("models(): a probe that never answers times out, is closed, and the next call tries again", async () => {
+  const f = fake([], { hangModels: true });
+  const a = new ClaudeAdapter({}, { ...f.deps, modelsTimeoutMs: 50 });
+  await expect(a.models()).rejects.toThrow();
+  expect(f.controls).toEqual([["supportedModels"], ["close"]]);
+  await expect(a.models()).rejects.toThrow();
+  expect(f.calls.length).toBe(2);
 });

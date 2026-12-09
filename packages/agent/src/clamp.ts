@@ -19,8 +19,9 @@ export function clampEvent(ev: HarnessEvent): HarnessEvent {
     case "error": return { ...ev, message: cut(ev.message, 4096) };
     case "turn_end": return ev.error === undefined ? ev : { ...ev, error: cut(ev.error, 4096) };
     case "approval_request":
-      return { ...ev, input: clampInput(ev.input), ...(ev.reason === undefined ? {} : { reason: cut(ev.reason, 4096) }) };
-    case "tool_call": return { ...ev, input: clampInput(ev.input) };
+      return { ...ev, input: clampInput(ev.input), key: ev.key == null ? ev.key : String(ev.key).slice(0, 200), ...(ev.reason === undefined ? {} : { reason: cut(ev.reason, 4096) }) };
+    case "tool_call":
+    case "approval_auto": return { ...ev, input: clampInput(ev.input) };
     default: return ev;
   }
 }

@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import type { Bot, Project, SessionRecord } from "@harelay/protocol";
+import { APPROVAL_LEVELS, type ApprovalLevel, type Bot, type Project, type SessionRecord } from "@harelay/protocol";
 import { HarelayError } from "./errors";
 import { botHomeId, clashesWithHome, hasGitSegment, realpathPlain } from "./paths";
 import { writePrivate } from "./store";
@@ -29,6 +29,18 @@ function color(v: unknown): string | undefined {
   if (v === undefined) return undefined;
   if (typeof v !== "string" || !/^#[0-9a-f]{6}$/i.test(v)) throw bad("颜色格式必须是 #rrggbb");
   return v;
+}
+
+/** A model id; "" means the harness default. */
+export function checkModel(v: unknown): string | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v !== "string" || [...v].length > 200) throw bad("模型 id 必须是不超过 200 字的字符串");
+  return v;
+}
+export function checkApproval(v: unknown): ApprovalLevel | undefined {
+  if (v === undefined) return undefined;
+  if (!APPROVAL_LEVELS.includes(v as ApprovalLevel)) throw bad("审批档位必须是 normal、read、trust、yolo 之一");
+  return v as ApprovalLevel;
 }
 
 export class Registry {
@@ -161,14 +173,15 @@ export class Registry {
     const instructions = str(f.instructions, "人设指令", 8000, false);
     const c = color(f.color);
     if (f.harness !== undefined && (typeof f.harness !== "string" || !harnesses.includes(f.harness))) throw bad(`未知的 harness: ${String(f.harness)}`);
-    return { name, avatar, instructions, color: c, harness: f.harness };
+    return { name, avatar, instructions, color: c, harness: f.harness, model: checkModel(f.model), approval: checkApproval(f.approval) };
   }
 
-  addBot(input: { name: string; avatar: string; color: string; harness: string; instructions: string }, harnesses: string[]): Bot {
+  addBot(input: { name: string; avatar: string; color: string; harness: string; instructions: string; model?: string; approval?: ApprovalLevel }, harnesses: string[]): Bot {
     if (this.data.bots.length >= MAX_BOTS) throw bad(`Bot 最多 ${MAX_BOTS} 个`);
     for (const k of ["name", "avatar", "color", "harness", "instructions"] as const) if (input[k] === undefined) throw bad(`缺少 ${k}`);
     const v = this.checkBot(input, harnesses);
-    const b: Bot = { id: crypto.randomUUID(), name: v.name!, avatar: v.avatar!, color: v.color!, harness: v.harness!, instructions: v.instructions!, createdAt: Date.now() };
+    const b: Bot = { id: crypto.randomUUID(), name: v.name!, avatar: v.avatar!, color: v.color!, harness: v.harness!, instructions: v.instructions!, createdAt: Date.now(),
+      ...(v.model ? { model: v.model } : {}), ...(v.approval ? { approval: v.approval } : {}) };
     const h = this.botHome(b.id);
     mkdirSync(h, { recursive: true, mode: 0o700 });
     chmodSync(h, 0o700);
@@ -177,11 +190,15 @@ export class Registry {
     return { ...b };
   }
 
-  updateBot(id: string, patch: Partial<Pick<Bot, "name" | "avatar" | "color" | "harness" | "instructions" | "mainSessionId">>, harnesses: string[]): Bot {
+  /** model "" clears the bot's default model. */
+  updateBot(id: string, patch: Partial<Pick<Bot, "name" | "avatar" | "color" | "harness" | "instructions" | "mainSessionId" | "model" | "approval">>, harnesses: string[]): Bot {
     const b = this.data.bots.find((x) => x.id === id);
     if (!b) throw notFound("Bot 不存在");
     const v = this.checkBot(patch, harnesses);
     for (const k of ["name", "avatar", "color", "harness", "instructions"] as const) if (v[k] !== undefined) b[k] = v[k]!;
+    if (v.approval !== undefined) b.approval = v.approval;
+    if (v.model === "") delete b.model;
+    else if (v.model !== undefined) b.model = v.model;
     if (patch.mainSessionId !== undefined) b.mainSessionId = patch.mainSessionId;
     this.changed("bots");
     return { ...b };

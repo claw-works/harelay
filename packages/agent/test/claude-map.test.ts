@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { mapHistoryMessage, mapSdkMessage } from "../src/adapters/claude-map";
+import { claudeKind, mapHistoryMessage, mapSdkMessage } from "../src/adapters/claude-map";
 
 const load = (f: string) => readFileSync(join(import.meta.dir, "fixtures", f), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 const LS = "toolu_bdrk_015TYT2ijSo8xzHkEN4jhBcC";
@@ -78,4 +78,25 @@ test("history messages", () => {
     { k: "tool_result", callId: "t1", ok: true, output: "a.txt" },
     { k: "user_text", text: "a\nb" },
   ]);
+});
+
+test("claudeKind: reads and edits only inside cwd, network fetches and unknown tools are other", () => {
+  const k = (tool: string, input: object) => claudeKind(tool, input, "/w");
+  expect([
+    k("Read", { file_path: "/w/a.ts" }), k("Read", { file_path: "/etc/passwd" }), k("NotebookRead", { notebook_path: "/w/n.ipynb" }),
+    k("Grep", { pattern: "x" }), k("Grep", { pattern: "x", path: "/home" }), k("Glob", { pattern: "**/*.ts" }), k("Glob", { pattern: "/etc/*" }),
+    k("Glob", { pattern: "../**" }), k("LS", { path: "/w/src" }), k("LS", {}), k("WebFetch", { url: "https://x" }), k("WebSearch", { query: "q" }),
+  ]).toEqual(["read", "other", "read", "read", "other", "read", "other", "other", "read", "other", "other", "other"]);
+  expect([
+    k("Edit", { file_path: "/w/a.ts" }), k("Write", { file_path: "/w/.claude/settings.json" }), k("NotebookEdit", { notebook_path: "/w/n.ipynb" }),
+    k("NotebookEdit", { file_path: "/w/n.ipynb", notebook_path: "/etc/n.ipynb" }), k("Bash", { command: "ls" }), k("Task", {}),
+  ]).toEqual(["edit", "other", "edit", "other", "exec", "other"]);
+});
+
+test("claudeKind: ~ paths and Glob patterns with ~, { or .. are other", () => {
+  const k = (tool: string, input: object) => claudeKind(tool, input, "/w");
+  expect([
+    k("Read", { file_path: "~/.ssh/id_rsa" }), k("Write", { file_path: "~/.zshenv" }), k("Glob", { pattern: "~/**" }), k("Glob", { pattern: "{src,/etc}/*" }),
+    k("Glob", { pattern: "src/..*/x" }), k("Glob", { pattern: "*.ts", path: "~" }), k("Glob", { pattern: "src/**/*.ts" }),
+  ]).toEqual(["other", "other", "other", "other", "other", "other", "read"]);
 });

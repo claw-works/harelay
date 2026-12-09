@@ -3,6 +3,7 @@ import type { Decision } from "@harelay/protocol";
 import { getNet, run, store } from "../../app";
 import { isWebUrl, tokenize } from "../../lib/inline-md";
 import { sessionKey } from "../../lib/store";
+import { scopeLabel } from "../../lib/approval";
 import { buildTranscript, type Item } from "../../lib/transcript";
 import { ApprovalCard } from "./ApprovalCard";
 import { ToolItem } from "./ToolItem";
@@ -36,7 +37,7 @@ function Markdown(props: { text: string }) {
   );
 }
 
-function ItemView(props: { item: Item; pendingIds: Set<string>; busy: Set<string>; onDecide: (approvalId: string, d: Decision) => void }) {
+function ItemView(props: { item: Item; pendingIds: Set<string>; busy: Set<string>; onDecide: (approvalId: string, d: Decision, scope?: "session") => void }) {
   const it = props.item;
   switch (it.kind) {
     case "user":
@@ -45,6 +46,8 @@ function ItemView(props: { item: Item; pendingIds: Set<string>; busy: Set<string
       return <div class="msg assistant"><Markdown text={it.text} /></div>;
     case "notice":
       return <div class={`notice ${it.tone}`}>{it.text}</div>;
+    case "auto":
+      return <div class="auto-line mono" title={it.text}>{it.text}</div>;
     case "tool":
       return <ToolItem item={it} />;
     case "approval":
@@ -89,11 +92,11 @@ export function Transcript(props: { agentId: string; sid: string }) {
   // pending approvals whose request event is not in the local transcript still need an actionable card
   const known = new Set(items.flatMap((i) => (i.kind === "approval" ? [i.approvalId] : [])));
   const extra: Item[] = s.pending.filter((p) => !known.has(p.approvalId)).map((p) => ({
-    kind: "approval", key: `pending-${p.approvalId}`, approvalId: p.approvalId, tool: p.tool, input: p.input, reason: p.reason, status: "pending",
+    kind: "approval", key: `pending-${p.approvalId}`, approvalId: p.approvalId, tool: p.tool, input: p.input, reason: p.reason, scope: scopeLabel(p.tool, p.kind, p.key), status: "pending",
   }));
-  const decide = async (approvalId: string, d: Decision) => {
+  const decide = async (approvalId: string, d: Decision, scope?: "session") => {
     setBusy((b) => new Set(b).add(approvalId));
-    try { await run(() => getNet().approve(agentId, sid, approvalId, d)); }
+    try { await run(() => getNet().approve(agentId, sid, approvalId, d, scope)); }
     finally { setBusy((b) => { const n = new Set(b); n.delete(approvalId); return n; }); }
   };
 

@@ -32,11 +32,11 @@ test("a text block without deltas is its own item; deltas after a tool start a n
 
 test("approval lifecycle: pending, resolved, expired by turn_end or death", () => {
   const items = buildTranscript(seq([
-    { k: "approval_request", approvalId: "a1", tool: "Bash", input: { command: "rm" } },
+    { k: "approval_request", approvalId: "a1", tool: "Bash", input: { command: "rm" }, kind: "exec", key: "Bash" },
     { k: "approval_resolved", approvalId: "a1", decision: "deny" },
-    { k: "approval_request", approvalId: "a2", tool: "Bash", input: {} },
+    { k: "approval_request", approvalId: "a2", tool: "Bash", input: {}, kind: "exec", key: "Bash" },
     { k: "turn_end", status: "interrupted" },
-    { k: "approval_request", approvalId: "a3", tool: "Bash", input: {} },
+    { k: "approval_request", approvalId: "a3", tool: "Bash", input: {}, kind: "exec", key: "Bash" },
     { k: "session_state", state: "dead" },
   ]));
   const approvals = items.filter((i) => i.kind === "approval");
@@ -102,9 +102,28 @@ test("toolPreview picks the most telling field, else truncated JSON", () => {
 
 test("a repeated approval id expires the older card; only the newest is pending", () => {
   const items = buildTranscript(seq([
-    { k: "approval_request", approvalId: "a1", tool: "Bash", input: { command: "one" } },
-    { k: "approval_request", approvalId: "a1", tool: "Bash", input: { command: "two" } },
+    { k: "approval_request", approvalId: "a1", tool: "Bash", input: { command: "one" }, kind: "exec", key: "Bash" },
+    { k: "approval_request", approvalId: "a1", tool: "Bash", input: { command: "two" }, kind: "exec", key: "Bash" },
     { k: "approval_resolved", approvalId: "a1", decision: "allow" },
   ]));
   expect(items.map((i) => (i as any).status)).toEqual(["expired", "allow"]);
+});
+
+test("approval_auto is one muted line with the tool and a short input summary", () => {
+  const items = buildTranscript(seq([
+    { k: "approval_auto", approvalId: "a1", tool: "Edit", input: { file_path: "src/a.ts", old_string: "x" }, why: "trust" },
+    { k: "approval_auto", approvalId: "a2", tool: "Bash", input: undefined, why: "session" },
+  ]));
+  expect(items).toEqual([
+    { kind: "auto", key: "1", text: "自动允许（会话信任）· Edit src/a.ts" },
+    { kind: "auto", key: "2", text: "自动允许（本会话）· Bash" },
+  ]);
+});
+
+test("an approval card offers allow-for-session only when the request says what to remember", () => {
+  const items = buildTranscript(seq([
+    { k: "approval_request", approvalId: "a1", tool: "Bash", input: {}, kind: "exec", key: "Bash" },
+    { k: "approval_request", approvalId: "a2", tool: "Bash", input: {} } as HarnessEvent, // an older agent
+  ]));
+  expect(items.map((i) => (i as any).scope)).toEqual(["Bash", undefined]);
 });

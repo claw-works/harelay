@@ -20,7 +20,7 @@ test("big tool input is replaced by preview", () => {
   const input = { command: "x".repeat(20000) };
   for (const ev of [
     { k: "tool_call", callId: "c", tool: "Bash", input },
-    { k: "approval_request", approvalId: "a", tool: "Bash", input },
+    { k: "approval_request", approvalId: "a", tool: "Bash", input, kind: "exec", key: "Bash" },
   ] as const) {
     const r = clampEvent(ev) as any;
     expect(r.input).toEqual({ truncated: true, preview: JSON.stringify(input).slice(0, 16384) });
@@ -34,4 +34,14 @@ test("small events unchanged", () => {
     { k: "turn_end", status: "completed" },
   ] as const;
   for (const e of evs) expect(clampEvent(e)).toEqual(e);
+});
+
+test("approval key is capped at 200 chars", () => {
+  const r = clampEvent({ k: "approval_request", approvalId: "a", tool: "T", input: {}, kind: "other", key: "k".repeat(300) });
+  expect(r.k === "approval_request" && r.key.length).toBe(200);
+});
+
+test("a missing approval key stays missing (no \"undefined\" string)", () => {
+  const r = clampEvent({ k: "approval_request", approvalId: "a", tool: "T", input: {} } as never);
+  expect(r.k === "approval_request" && r.key).toBeUndefined();
 });

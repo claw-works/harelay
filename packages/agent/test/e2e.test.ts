@@ -667,3 +667,61 @@ test.skipIf(process.platform === "win32")("list_projects does not block on a FIF
   await agent.start();
   expect(await p.request(agentId, { t: "list_projects" })).toMatchObject({ t: "projects" });
 });
+
+test("approval levels and models over the relay: read level, allow-for-session, list_models, bot defaults", async () => {
+  const p = await phone();
+  const { agentId, fake } = await pairedAgent(p, "box-approval");
+  expect(await p.request(agentId, { t: "list_models", harness: "fake" })).toEqual({
+    t: "models", reqId: expect.any(String), harness: "fake", items: [{ id: "fake-small", name: "Fake Small" }, { id: "fake-large", name: "Fake Large" }],
+  });
+  expect(await p.request(agentId, { t: "list_models", harness: 3 as never })).toMatchObject({ t: "error", code: "bad_request" });
+  expect(await p.request(agentId, { t: "start_session", harness: "fake", cwd: PROJ, approval: "all" as never })).toMatchObject({ t: "error", code: "bad_request" });
+
+  const { sid } = (await p.request(agentId, { t: "start_session", harness: "fake", cwd: PROJ, approval: "read", model: "fake-large" })) as { sid: string };
+  expect(fake.started.at(-1)).toMatchObject({ model: "fake-large", approval: "read" });
+  await p.request(agentId, { t: "send", sid, text: "ask read Read" });
+  const auto = await p.waitFor(isEvent(sid, (ev) => ev.k === "approval_auto"));
+  expect((auto.msg as any).ev).toEqual({ k: "approval_auto", approvalId: "ap-1", tool: "Read", input: { kind: "read", key: "Read" }, why: "read" });
+  await p.waitFor(isEvent(sid, (ev) => ev.k === "session_state" && ev.state === "idle"));
+
+  await p.request(agentId, { t: "send", sid, text: "ask exec Bash" });
+  const ap = await p.waitFor(isEvent(sid, (ev) => ev.k === "approval_request"));
+  expect((ap.msg as any).ev).toMatchObject({ kind: "exec", key: "Bash" });
+  expect(await p.request(agentId, { t: "approval_response", sid, approvalId: "ap-2", decision: "allow", scope: "session" })).toMatchObject({ t: "ok" });
+  await p.waitFor(isEvent(sid, (ev) => ev.k === "session_state" && ev.state === "idle"));
+  await p.request(agentId, { t: "send", sid, text: "ask exec Bash" });
+  await p.waitFor(isEvent(sid, (ev) => ev.k === "approval_auto" && ev.why === "session"));
+
+  expect(await p.request(agentId, { t: "session_update", sid, approval: "nope" as never })).toMatchObject({ t: "error", code: "bad_request" });
+  const idx = (await p.request(agentId, { t: "session_update", sid, approval: "yolo", model: "" })) as any;
+  expect(idx.index.sessions.find((s: any) => s.sid === sid)).toMatchObject({ approval: "yolo" });
+  expect(idx.index.sessions.find((s: any) => s.sid === sid).model).toBeUndefined();
+
+  const bots = (await p.request(agentId, { t: "bot_add", name: "B", avatar: "🤖", color: "#112233", harness: "fake", instructions: "", model: "fake-small", approval: "trust" })) as any;
+  const bot = bots.index.bots[0];
+  expect(bot).toMatchObject({ model: "fake-small", approval: "trust" });
+  await p.request(agentId, { t: "bot_open", id: bot.id });
+  expect(fake.started.at(-1)).toMatchObject({ model: "fake-small", approval: "trust" });
+  await p.request(agentId, { t: "start_session", harness: "fake", botId: bot.id, approval: "normal" });
+  expect(fake.started.at(-1)).toMatchObject({ model: "fake-small", approval: "normal" });
+  expect(await p.request(agentId, { t: "bot_update", id: bot.id, model: "x".repeat(201) })).toMatchObject({ t: "error", code: "bad_request" });
+});
+
+test("start_session inherits the bot's model only on the bot's own harness (the level always)", async () => {
+  const p = await phone();
+  const home = makeHome("box-bot-model");
+  const { url, done } = startPairing(home);
+  const agentId = await p.pair(await url);
+  await done;
+  const fake = new FakeAdapter(PROJ), other = new FakeAdapter(PROJ, "fake2");
+  const agent = new Agent(home, [fake, other], () => {});
+  cleanup.push(() => agent.stop());
+  await agent.start();
+  const bots = (await p.request(agentId, { t: "bot_add", name: "B", avatar: "🤖", color: "#112233", harness: "fake", instructions: "", model: "fake-small", approval: "read" })) as any;
+  const botId = bots.index.bots[0].id;
+  await p.request(agentId, { t: "start_session", harness: "fake2", botId });
+  expect(other.started.at(-1)).toMatchObject({ approval: "read" });
+  expect(other.started.at(-1)?.model).toBeUndefined();
+  await p.request(agentId, { t: "start_session", harness: "fake", botId });
+  expect(fake.started.at(-1)).toMatchObject({ model: "fake-small", approval: "read" });
+});

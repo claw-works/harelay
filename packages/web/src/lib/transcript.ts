@@ -1,4 +1,5 @@
 import type { Decision, SeqEvent } from "@harelay/protocol";
+import { autoLabel, scopeLabel } from "./approval";
 
 export type ApprovalStatus = "pending" | Decision | "expired";
 
@@ -6,7 +7,10 @@ export type Item =
   | { kind: "user"; key: string; text: string }
   | { kind: "assistant"; key: string; text: string }
   | { kind: "tool"; key: string; callId: string; tool: string; input: unknown; result?: { ok: boolean; output: string }; stopped?: true }
-  | { kind: "approval"; key: string; approvalId: string; tool: string; input: unknown; reason?: string; status: ApprovalStatus }
+  /** `scope`: names what "allow for this session" would cover; missing from older agents, which cannot do it. */
+  | { kind: "approval"; key: string; approvalId: string; tool: string; input: unknown; reason?: string; scope?: string; status: ApprovalStatus }
+  /** A request the agent allowed by itself (level or session allow-list), shown as one muted line. */
+  | { kind: "auto"; key: string; text: string }
   | { kind: "notice"; key: string; tone: "info" | "error"; text: string };
 
 type Assistant = Extract<Item, { kind: "assistant" }>;
@@ -62,11 +66,15 @@ export function buildTranscript(events: SeqEvent[]): Item[] {
         streaming = null;
         const older = approvals.get(ev.approvalId);
         if (older?.status === "pending") older.status = "expired"; // a re-ask supersedes the old card
-        const a: Approval = { kind: "approval", key, approvalId: ev.approvalId, tool: ev.tool, input: ev.input, reason: ev.reason, status: "pending" };
+        const a: Approval = { kind: "approval", key, approvalId: ev.approvalId, tool: ev.tool, input: ev.input, reason: ev.reason, scope: scopeLabel(ev.tool, ev.kind, ev.key), status: "pending" };
         approvals.set(ev.approvalId, a);
         items.push(a);
         break;
       }
+      case "approval_auto":
+        streaming = null;
+        items.push({ kind: "auto", key, text: `${autoLabel(ev.why)}· ${ev.tool} ${toolPreview(ev.input)}`.trim() });
+        break;
       case "approval_resolved": {
         const a = approvals.get(ev.approvalId);
         if (a) a.status = ev.decision;

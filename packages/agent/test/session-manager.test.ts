@@ -44,7 +44,7 @@ test("approval: pending is visible in sync, resolves, and unknown ids are reject
   await sm.send(sid, "approve ls");
   await until(sid, (e) => e.k === "session_state" && e.state === "waiting_approval");
   const s = await sm.sync(sid, 0);
-  expect(s.pendingApprovals).toEqual([{ approvalId: "ap-1", tool: "Bash", input: { command: "ls" }, reason: undefined }]);
+  expect(s.pendingApprovals).toEqual([{ approvalId: "ap-1", tool: "Bash", input: { command: "ls" }, reason: undefined, kind: "exec", key: "Bash" }]);
   expect(() => sm.approve(sid, "nope", "allow")).toThrow(HarelayError);
   sm.approve(sid, "ap-1", "allow");
   await until(sid, (e) => e.k === "turn_end");
@@ -183,7 +183,7 @@ test("approve failure in adapter keeps approval pending", async () => {
     name: "t", available: async () => true, listSessions: async () => [],
     start: async (): Promise<HarnessSession> => ({
       resumeId: Promise.resolve("r"), events: q,
-      send() { q.push({ k: "approval_request", approvalId: "a1", tool: "T", input: {} }); },
+      send() { q.push({ k: "approval_request", approvalId: "a1", tool: "T", input: {}, kind: "other", key: "T" }); },
       interrupt: async () => {}, respondApproval() { throw new Error("gone"); }, close: async () => q.end(),
     }),
   };
@@ -270,7 +270,7 @@ function scripted(events: (send: string) => HarnessEvent[]): HarnessAdapter {
 test("oversized approval_request is clamped in pending and broadcast", async () => {
   const out: AgentToPhone[] = [];
   const sm = new SessionManager({ adapters: [scripted(() => [
-    { k: "approval_request", approvalId: "a", tool: "T", input: { c: "x".repeat(2_000_000) }, reason: "y".repeat(1_000_000) },
+    { k: "approval_request", approvalId: "a", tool: "T", input: { c: "x".repeat(2_000_000) }, reason: "y".repeat(1_000_000), kind: "other", key: "T" },
   ])], broadcast: (m) => out.push(m) });
   const { sid } = await sm.start("s", tmpdir());
   await sm.send(sid, "go");

@@ -1,6 +1,6 @@
 import { computed, signal } from "@preact/signals-core";
 import type {
-  AgentToPhone, Bot, DeviceId, Index, LiveSession, PendingApproval, RelayStatus, SeqEvent, SessionInfo, SessionState, WsRoot,
+  AgentToPhone, ApprovalLevel, Bot, DeviceId, Index, LiveSession, PendingApproval, RelayStatus, SeqEvent, SessionInfo, SessionState, WsRoot,
 } from "@harelay/protocol";
 import { closeTab, keepTabs, openTab, replaceTab, rootKey, tabKey, type Tab, type Tabs } from "./desktop";
 import type { SavedAgent } from "./storage";
@@ -32,6 +32,9 @@ export interface SessionView {
   projectId?: string;
   botId?: string;
   resumeId?: string;
+  /** "" or missing: the harness default. */
+  model?: string;
+  approval?: ApprovalLevel;
   updatedAt: number;
   /** The agent's buffer `events`/`lastSeq` belong to; seq numbers restart under a new epoch (agent restart). */
   epoch: string;
@@ -63,7 +66,7 @@ function reduce(s: SessionView, evs: SeqEvent[]): SessionView {
   let pending = s.pending;
   for (const { ev } of evs) {
     if (ev.k === "session_state") state = ev.state;
-    else if (ev.k === "approval_request") pending = [...pending, { approvalId: ev.approvalId, tool: ev.tool, input: ev.input, reason: ev.reason }];
+    else if (ev.k === "approval_request") pending = [...pending, { approvalId: ev.approvalId, tool: ev.tool, input: ev.input, reason: ev.reason, kind: ev.kind, key: ev.key }];
     else if (ev.k === "approval_resolved") pending = pending.filter((p) => p.approvalId !== ev.approvalId);
     else if (ev.k === "turn_end") pending = [];
     if (state === "dead") pending = [];
@@ -93,7 +96,7 @@ export function createStore() {
 
   /** Changes only with what session lists show, not with every streamed event: lists subscribe to this and `peek()` sessions. */
   const sessionsListKey = computed(() => Object.values(sessions.value)
-    .map((s) => [s.agentId, s.sid, s.state, sessionTitle(s), s.updatedAt, s.projectId, s.botId, s.cwd, s.harness, s.resumeId].join("\u0000"))
+    .map((s) => [s.agentId, s.sid, s.state, sessionTitle(s), s.updatedAt, s.projectId, s.botId, s.cwd, s.harness, s.resumeId, s.model, s.approval].join("\u0000"))
     .join("\u0001"));
 
   // desktop UI state: tabs are kept per computer, the signals below show the active computer's
@@ -133,7 +136,7 @@ export function createStore() {
   const atEpoch = (s: SessionView, epoch: string | undefined): SessionView =>
     epoch !== undefined && epoch !== s.epoch ? { ...s, epoch, events: [], lastSeq: 0, pending: [] } : s;
 
-  type Meta = { sid: string; harness: string; cwd: string; state?: SessionState; resumeId?: string; title?: string; projectId?: string; botId?: string; epoch?: string; updatedAt?: number };
+  type Meta = { sid: string; harness: string; cwd: string; state?: SessionState; resumeId?: string; title?: string; projectId?: string; botId?: string; epoch?: string; updatedAt?: number; model?: string; approval?: ApprovalLevel };
   /** Creates the session view if missing and refreshes its metadata. */
   const ensureSession = (agentId: DeviceId, l: Meta) => {
     const old = sessions.value[sessionKey(agentId, l.sid)];
@@ -144,6 +147,8 @@ export function createStore() {
       title: l.title ?? s?.title ?? DEFAULT_TITLE,
       projectId: l.projectId ?? s?.projectId, botId: l.botId ?? s?.botId,
       updatedAt: l.updatedAt ?? s?.updatedAt ?? Date.now(),
+      // the index says them always (absent = default); a bare start reply keeps what we had
+      model: "model" in l ? l.model : s?.model, approval: "approval" in l ? l.approval : s?.approval,
       resumeId: l.resumeId ?? s?.resumeId, epoch: s ? s.epoch : l.epoch ?? "",
       events: s?.events ?? [], lastSeq: s?.lastSeq ?? 0, pending: state === "dead" ? [] : s?.pending ?? [],
     });
@@ -153,7 +158,7 @@ export function createStore() {
   const applySessions = (id: DeviceId, list: LiveSession[]): string[] => {
     const behind: string[] = [];
     for (const l of list) {
-      ensureSession(id, l);
+      ensureSession(id, { ...l, model: l.model, approval: l.approval });
       if (typeof l.lastSeq === "number" && l.lastSeq > sessions.value[sessionKey(id, l.sid)].lastSeq) behind.push(l.sid);
     }
     for (const s of Object.values(sessions.value)) {

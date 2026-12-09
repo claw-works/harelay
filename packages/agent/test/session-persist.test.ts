@@ -348,3 +348,15 @@ test("onStateChange fires only when a session's state value changes", async () =
   await sm.close(sid);
   expect(n).toBe(3); // dormant, once
 });
+
+test("model and approval level survive a restart and reach the harness on wake", async () => {
+  const home = newHome();
+  const first = boot(home);
+  const { sid } = await first.sm.start("fake", CWD, { model: "fake-small" });
+  await first.sm.update(sid, { approval: "trust" });
+  const { adapter, calls } = counting();
+  const { sm } = await restart(first, home, adapter);
+  expect(sm.index().find((s) => s.sid === sid)).toMatchObject({ model: "fake-small", approval: "trust", state: "dormant" });
+  await sm.send(sid, "hi");
+  expect(calls[0]).toMatchObject({ model: "fake-small", approval: "trust" });
+});

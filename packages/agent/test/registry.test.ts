@@ -210,3 +210,19 @@ test("create: makes a missing project directory (and parents), but never where a
     chmodSync(join(root, "ro"), 0o700);
   }
 });
+
+test("bot default model and approval: validated, persisted, model \"\" clears", () => {
+  const r = new Registry({ home, debounceMs: 0 });
+  const ok = { name: "B", avatar: "🤖", color: "#112233", harness: "fake", instructions: "" };
+  expect(code(() => r.addBot({ ...ok, approval: "all" as never }, ["fake"]))).toBe("bad_request");
+  expect(code(() => r.addBot({ ...ok, model: "m".repeat(201) }, ["fake"]))).toBe("bad_request");
+  expect(code(() => r.addBot({ ...ok, model: 3 as never }, ["fake"]))).toBe("bad_request");
+  const b = r.addBot({ ...ok, model: "m".repeat(200), approval: "trust" }, ["fake"]);
+  expect(code(() => r.updateBot(b.id, { approval: "YOLO" as never }, ["fake"]))).toBe("bad_request");
+  r.updateBot(b.id, { approval: "yolo" }, ["fake"]);
+  r.flush();
+  expect(new Registry({ home }).bots()[0]).toMatchObject({ model: "m".repeat(200), approval: "yolo" });
+  r.updateBot(b.id, { model: "" }, ["fake"]);
+  expect(r.bots()[0].model).toBeUndefined();
+  expect(r.addBot({ ...ok, model: "" }, ["fake"])).not.toHaveProperty("model");
+});
