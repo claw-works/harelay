@@ -3,6 +3,7 @@ import type { Decision } from "@harelay/protocol";
 import { getNet, run, store } from "../../app";
 import { isWebUrl, tokenize } from "../../lib/inline-md";
 import { sessionKey } from "../../lib/store";
+import { scopeLabel } from "../../lib/approval";
 import { buildTranscript, type Item } from "../../lib/transcript";
 import { ApprovalCard } from "./ApprovalCard";
 import { ToolItem } from "./ToolItem";
@@ -91,7 +92,7 @@ export function Transcript(props: { agentId: string; sid: string }) {
   // pending approvals whose request event is not in the local transcript still need an actionable card
   const known = new Set(items.flatMap((i) => (i.kind === "approval" ? [i.approvalId] : [])));
   const extra: Item[] = s.pending.filter((p) => !known.has(p.approvalId)).map((p) => ({
-    kind: "approval", key: `pending-${p.approvalId}`, approvalId: p.approvalId, tool: p.tool, input: p.input, reason: p.reason, scopeKey: p.key || undefined, status: "pending",
+    kind: "approval", key: `pending-${p.approvalId}`, approvalId: p.approvalId, tool: p.tool, input: p.input, reason: p.reason, scope: scopeLabel(p.tool, p.kind, p.key), status: "pending",
   }));
   const decide = async (approvalId: string, d: Decision, scope?: "session") => {
     setBusy((b) => new Set(b).add(approvalId));

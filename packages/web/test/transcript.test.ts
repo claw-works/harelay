@@ -125,5 +125,5 @@ test("an approval card offers allow-for-session only when the request says what 
     { k: "approval_request", approvalId: "a1", tool: "Bash", input: {}, kind: "exec", key: "Bash" },
     { k: "approval_request", approvalId: "a2", tool: "Bash", input: {} } as HarnessEvent, // an older agent
   ]));
-  expect(items.map((i) => (i as any).scopeKey)).toEqual(["Bash", undefined]);
+  expect(items.map((i) => (i as any).scope)).toEqual(["Bash", undefined]);
 });

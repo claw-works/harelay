@@ -116,12 +116,28 @@ test("models are listed per harness and cached; model and level are set at start
   const models = await net.listModels(agentId, "fake");
   expect(models.map((m) => m.id)).toEqual(["fake-small", "fake-large"]);
   expect(await net.listModels(agentId, "fake")).toBe(models);
+  for (const e of (net as any).models.values()) e.at -= 600_001; // ten minutes later
+  const again = await net.listModels(agentId, "fake");
+  expect(again).not.toBe(models);
+  expect(again).toEqual(models);
   await expect(net.listModels(agentId, "nope")).rejects.toMatchObject({ code: "harness_unavailable" });
   const sid = await net.startSession(agentId, "fake", PROJ, { model: "fake-large", approval: "read" });
   await until(() => session(store, agentId, sid).model === "fake-large");
   expect(session(store, agentId, sid).approval).toBe("read");
   await net.updateSession(agentId, sid, { model: "", approval: "yolo" });
   expect(session(store, agentId, sid)).toMatchObject({ model: undefined, approval: "yolo" });
+});
+
+test("a \"default\" model entry is dropped: the picker has its own 默认", async () => {
+  const orig = FakeAdapter.prototype.models;
+  FakeAdapter.prototype.models = async () => [{ id: "default", name: "Default" }, { id: "x", name: "DEFAULT" }, { id: "opus", name: "Opus" }];
+  try {
+    const { net } = phone();
+    const { agentId } = await pairedAgent([net], "box-models-default");
+    expect(await net.listModels(agentId, "fake")).toEqual([{ id: "opus", name: "Opus" }]);
+  } finally {
+    FakeAdapter.prototype.models = orig;
+  }
 });
 
 test("errors from the agent reject with their code", async () => {

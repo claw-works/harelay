@@ -17,7 +17,8 @@ export function ApprovalCard(props: { item: Extract<Item, { kind: "approval" }>;
         <div class="actions">
           <button class="danger" disabled={props.busy} onClick={() => props.onDecide(it.approvalId, "deny")}>拒绝</button>
           <button disabled={props.busy} onClick={() => props.onDecide(it.approvalId, "allow")}>允许</button>
-          {it.scopeKey && <button class="ghost" disabled={props.busy} onClick={() => props.onDecide(it.approvalId, "allow", "session")}>本会话都允许</button>}
+          {it.scope && <button class="ghost" disabled={props.busy} aria-label={`允许，并且本会话以后的「${it.scope}」都自动允许`}
+            onClick={() => props.onDecide(it.approvalId, "allow", "session")}>本会话都允许 {it.scope}</button>}
         </div>
       )}
     </div>

@@ -48,7 +48,7 @@ export class Net {
   private pairWaiters = new Map<DeviceId, { relay: string; resolve: (agentName: string) => void; reject: (e: Error) => void }>();
   private syncing = new Set<string>();
   private refreshing = new Map<DeviceId, Promise<void>>();
-  private models = new Map<string, Promise<ModelInfo[]>>();
+  private models = new Map<string, { p: Promise<ModelInfo[]>; at: number }>();
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private running = false;
@@ -229,20 +229,23 @@ export class Net {
   removeBot(agentId: DeviceId, id: string) { return this.indexRequest(agentId, { t: "bot_remove", id }); }
   updateSession(agentId: DeviceId, sid: string, p: { title?: string; archived?: boolean } & Config) { return this.indexRequest(agentId, { t: "session_update", sid, ...p }); }
 
-  /** Cached per computer and harness; an empty list (or a failure) is asked again next time: Kiro lists models only once one of its sessions opened. */
+  /**
+   * Cached per computer and harness for 10 minutes; an empty list (or a failure) is asked again next time: Kiro lists
+   * models only once one of its sessions opened. A "default" entry is dropped: the picker has its own 默认.
+   */
   listModels(agentId: DeviceId, harness: string): Promise<ModelInfo[]> {
     const k = `${agentId}\u0000${harness}`;
-    let p = this.models.get(k);
-    if (!p) {
-      p = this.request(agentId, { t: "list_models", harness }).then((r) => {
-        if (r.t !== "models" || !Array.isArray(r.items)) throw new RequestError("internal", "意外的回复");
-        const items = r.items.filter((m) => m && typeof m.id === "string" && typeof m.name === "string");
-        if (!items.length) this.models.delete(k);
-        return items;
-      });
-      p.catch(() => this.models.delete(k));
-      this.models.set(k, p);
-    }
+    const hit = this.models.get(k);
+    if (hit && Date.now() - hit.at < 600_000) return hit.p;
+    const p = this.request(agentId, { t: "list_models", harness }).then((r) => {
+      if (r.t !== "models" || !Array.isArray(r.items)) throw new RequestError("internal", "意外的回复");
+      const items = r.items.filter((m) => m && typeof m.id === "string" && typeof m.name === "string"
+        && m.id.toLowerCase() !== "default" && m.name.toLowerCase() !== "default");
+      if (!items.length && this.models.get(k)?.p === p) this.models.delete(k);
+      return items;
+    });
+    p.catch(() => { if (this.models.get(k)?.p === p) this.models.delete(k); });
+    this.models.set(k, { p, at: Date.now() });
     return p;
   }
 
