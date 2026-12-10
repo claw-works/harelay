@@ -13,6 +13,7 @@ import { HarelayError } from "@harelay/agent/src/errors";
 const PROJ = realpathSync(mkdtempSync(join(tmpdir(), "harelay-web-proj-")));
 import { createStore, historyKey, sessionKey, type Store } from "../src/lib/store";
 import { HISTORY_PAGE_SIZE, Net, RequestError } from "../src/lib/net";
+import type { Snapshot, TranscriptCache } from "../src/lib/transcript-cache";
 import { loadCache, memoryKV, type KV } from "../src/lib/storage";
 
 await ready;
@@ -95,6 +96,48 @@ test("single and multi-image messages reach the harness with only thumbnails syn
   expect(session(store, agentId, sid).events.map(({ ev }) => ev)).toContainEqual({
     k: "user_text", text: "both", images: [{ preview: image.preview }, { preview: "/9j/abcd" }],
   });
+});
+
+test("reopening a cached transcript paints offline and syncs just the missing events", async () => {
+  const agentId = "machine", sid = "chat", key = sessionKey(agentId, sid);
+  const events = [{ seq: 41, ev: { k: "text" as const, text: "already read" } },
+    { seq: 42, ev: { k: "approval_request" as const, tool: "Bash", approvalId: "expired", input: {} } }];
+  let saved: Snapshot | undefined = { epoch: "old", events };
+  const history: TranscriptCache = {
+    async load() { return saved; },
+    async save(_id, _sid, snapshot) { saved = snapshot; },
+    async forget() { saved = undefined; },
+  };
+  const store = createStore();
+  const net = new Net(generateIdentity(), store, { history });
+  net.addAgent({ id: agentId, name: "box", pairedAt: 0, relay: relay.url });
+  store.ensureSession(agentId, { sid, harness: "fake", cwd: "/", epoch: "old", state: "idle" });
+  net.setTranscripts([key]);
+  await until(() => session(store, agentId, sid).lastSeq === 42);
+  expect(texts(store, agentId, sid)).toEqual(["already read"]);
+  expect(session(store, agentId, sid).pending).toEqual([]);
+  const cursors: number[] = [];
+  net.request = async (_id, m) => {
+    if (m.t !== "sync") throw new Error(m.t);
+    cursors.push(m.lastSeq);
+    return { t: "sync_reply", reqId: "", sid, epoch: "old", truncated: false, pendingApprovals: [],
+      events: m.lastSeq < 43 ? [{ seq: 43, ev: { k: "text", text: "new" } }] : [] };
+  };
+  await net.sync(agentId, sid);
+  net.setTranscripts([]);
+  expect(session(store, agentId, sid).events).toEqual([]);
+  net.setTranscripts([key]);
+  await net.sync(agentId, sid);
+  expect(cursors).toEqual([42, 43]);
+  expect(texts(store, agentId, sid)).toEqual(["already read", "new"]);
+  net.setTranscripts([]);
+  store.ensureSession(agentId, { sid, harness: "fake", cwd: "/", epoch: "restarted" });
+  net.setTranscripts([key]);
+  await Bun.sleep(0);
+  expect(session(store, agentId, sid).events).toEqual([]);
+  net.removeAgent(agentId);
+  expect(saved).toBeUndefined();
+  net.stop();
 });
 
 test("projects and history load into the store", async () => {

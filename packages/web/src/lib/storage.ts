@@ -68,7 +68,7 @@ export function cleanIndex(x: any): Index | null {
   };
 }
 
-/** What the app remembers per computer between visits (chat events are not cached; they are synced on open). */
+/** The index and tab metadata for immediate startup; recent transcripts are stored separately in IndexedDB. */
 export interface Cache { index: Index; openTabs: unknown[]; activeTab: string | null }
 const CACHE_MAX = 512 * 1024;
 const cacheKey = (agentId: DeviceId) => `harelay.cache.${agentId}`;

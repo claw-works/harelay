@@ -7,7 +7,8 @@ import { tabKey } from "./desktop";
 import { recentEvents, sessionKey, type Store } from "./store";
 import { cleanIndex, saveCache, type KV, type SavedAgent } from "./storage";
 
-export const HISTORY_PAGE_SIZE = 40;
+import { HISTORY_PAGE_SIZE, type TranscriptCache } from "./transcript-cache";
+export { HISTORY_PAGE_SIZE } from "./transcript-cache";
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 export type Req = DistributiveOmit<Extract<PhoneToAgent, { reqId: string }>, "reqId">;
@@ -29,6 +30,7 @@ export interface NetOptions {
   requestTimeoutMs?: number; heartbeatMs?: number; maxBackoffMs?: number; pairGraceMs?: number;
   /** Where each computer's index is cached (localStorage in the app). */
   cache?: KV;
+  history?: TranscriptCache;
 }
 
 /** model "" = the harness default. */
@@ -50,6 +52,8 @@ export class Net {
   private pairWaiters = new Map<DeviceId, { relay: string; resolve: (agentName: string) => void; reject: (e: Error) => void }>();
   private syncing = new Set<string>();
   private transcripts = new Set<string>();
+  private restoring = new Map<string, Promise<void>>();
+  private dirty = new Map<string, ReturnType<typeof setTimeout>>();
   private refreshing = new Map<DeviceId, Promise<void>>();
   private models = new Map<string, { p: Promise<ModelInfo[]>; at: number }>();
   private heartbeat: ReturnType<typeof setInterval> | null = null;
@@ -83,6 +87,7 @@ export class Net {
   }
 
   stop() {
+    this.flushCaches();
     this.running = false;
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = null;
@@ -126,6 +131,14 @@ export class Net {
     }
     const url = this.agentRelay.get(id);
     this.agentRelay.delete(id);
+    for (const key of this.transcripts) {
+      if (!key.startsWith(id + "/")) continue;
+      this.transcripts.delete(key);
+      this.restoring.delete(key);
+      clearTimeout(this.dirty.get(key));
+      this.dirty.delete(key);
+    }
+    void this.opts.history?.forget(id);
     this.store.removeAgent(id);
     if (url && ![...this.agentRelay.values()].includes(url)) {
       this.relays.get(url)?.stop();
@@ -159,7 +172,48 @@ export class Net {
     const next = new Set(keys);
     const previous = this.transcripts;
     this.transcripts = next;
-    for (const key of previous) if (!next.has(key)) this.store.releaseTranscript(key);
+    for (const key of previous) {
+      if (next.has(key)) continue;
+      this.flushTranscript(key);
+      this.restoring.delete(key);
+      this.store.releaseTranscript(key);
+    }
+    const history = this.opts.history;
+    if (!history) return;
+    for (const key of next) {
+      if (previous.has(key)) continue;
+      const at = key.indexOf("/");
+      const read = history.load(key.slice(0, at), key.slice(at + 1)).then((snapshot) => {
+        if (snapshot && this.restoring.get(key) === read) this.store.restoreTranscript(key, snapshot);
+      }).catch(() => {}).finally(() => {
+        if (this.restoring.get(key) === read) this.restoring.delete(key);
+      });
+      this.restoring.set(key, read);
+    }
+  }
+
+  private cacheTranscriptSoon(key: string) {
+    if (!this.opts.history || this.dirty.has(key)) return;
+    this.dirty.set(key, setTimeout(() => this.flushTranscript(key), 500));
+  }
+
+  private flushTranscript(key: string) {
+    if (!this.dirty.has(key)) return;
+    clearTimeout(this.dirty.get(key));
+    this.dirty.delete(key);
+    const s = this.store.sessions.peek()[key];
+    if (s?.epoch && s.events.length && this.agentRelay.has(s.agentId)) void this.opts.history?.save(s.agentId, s.sid, s);
+  }
+
+  flushCaches() {
+    for (const key of this.dirty.keys()) this.flushTranscript(key);
+    for (const id of this.agentRelay.keys()) {
+      const key = `cache:${id}`;
+      if (!this.timers.has(key)) continue;
+      clearTimeout(this.timers.get(key));
+      this.timers.delete(key);
+      this.saveIndex(id);
+    }
   }
 
   /** Refresh metadata for every session, then catch up the transcripts in use. */
@@ -200,6 +254,17 @@ export class Net {
 
   /** Applies an index from the agent and caches it (debounced). */
   private takeIndex(agentId: DeviceId, index: Index): string[] {
+    if (this.opts.history) {
+      const present = new Set(index.sessions.map((l) => l.sid));
+      for (const { sid } of this.store.agents.peek()[agentId]?.live ?? []) {
+        if (present.has(sid)) continue;
+        const key = sessionKey(agentId, sid);
+        clearTimeout(this.dirty.get(key));
+        this.dirty.delete(key);
+        this.restoring.delete(key);
+        void this.opts.history.forget(agentId, sid);
+      }
+    }
     const behind = this.store.applyIndex(agentId, index);
     this.cacheSoon(agentId);
     return behind;
@@ -207,14 +272,14 @@ export class Net {
 
   /** Saves the agent's index and open tabs (debounced); not before the first real index arrived. */
   private cacheSoon(agentId: DeviceId) {
-    const kv = this.opts.cache;
-    if (!kv) return;
-    this.debounce(`cache:${agentId}`, 500, () => {
-      const a = this.store.agents.value[agentId];
-      if (!a?.confirmed || !this.agentRelay.has(agentId)) return;
-      const { tabs, active } = this.store.tabsByAgent.value[agentId] ?? { tabs: [], active: -1 };
-      saveCache(kv, agentId, { index: { projects: a.projects, bots: a.bots, sessions: a.live }, openTabs: tabs, activeTab: tabs[active] ? tabKey(tabs[active]) : null });
-    });
+    if (this.opts.cache) this.debounce(`cache:${agentId}`, 500, () => this.saveIndex(agentId));
+  }
+
+  private saveIndex(agentId: DeviceId) {
+    const a = this.store.agents.peek()[agentId];
+    if (!this.opts.cache || !a?.confirmed || !this.agentRelay.has(agentId)) return;
+    const { tabs, active } = this.store.tabsByAgent.peek()[agentId] ?? { tabs: [], active: -1 };
+    saveCache(this.opts.cache, agentId, { index: { projects: a.projects, bots: a.bots, sessions: a.live }, openTabs: tabs, activeTab: tabs[active] ? tabKey(tabs[active]) : null });
   }
 
   private debounce(key: string, ms: number, fn: () => void) {
@@ -354,6 +419,9 @@ export class Net {
     // The agent only wakes dormant sessions with an empty buffer.
     if (indexed?.lastSeq === 0) this.store.markWaking(agentId, sid);
     try {
+      const restoring = this.restoring.get(k);
+      if (restoring) await restoring;
+      if (!this.transcripts.has(k)) return;
       // a second round only when the reply came from a new epoch (seq restarted) and we asked from the middle
       for (let round = 0; round < 2; round++) {
         const s = this.store.sessions.value[k];
@@ -374,7 +442,10 @@ export class Net {
           truncated: r.truncated || (from > sent.lastSeq && (events[0]?.seq ?? 0) > sent.lastSeq + 1),
           pendingApprovals: r.pendingApprovals.filter((a) => a && typeof a.approvalId === "string" && typeof a.tool === "string"),
         }, { ...sent, lastSeq: from });
-        if (!again) return;
+        if (!again) {
+          if (events.length) this.cacheTranscriptSoon(k);
+          return;
+        }
       }
       throw new RequestError("internal", "工作机会话已变化，请重新加载记录");
     } catch (e) {
@@ -518,7 +589,8 @@ export class Net {
         return;
       }
       const r = this.store.applyEvent(from, { ...m, epoch: typeof m.epoch === "string" ? m.epoch : undefined });
-      if (r === "gap") this.sync(from, m.sid, m.seq).catch(() => {});
+      if (r === "ok") this.cacheTranscriptSoon(sessionKey(from, m.sid));
+      else if (r === "gap") this.sync(from, m.sid, m.seq).catch(() => {});
       else if (r === "unknown") this.refresh(from).catch(() => {});
     }
   }

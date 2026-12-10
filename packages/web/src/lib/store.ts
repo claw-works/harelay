@@ -50,17 +50,17 @@ const eventSizes = new WeakMap<SeqEvent, number>();
 const encoder = new TextEncoder();
 
 /** Bound big tool results as well as runs of tiny streaming deltas. */
-export function recentEvents(events: SeqEvent[]): SeqEvent[] {
+export function recentEvents(events: SeqEvent[], count = MAX_EVENTS, maxBytes = MAX_EVENT_BYTES): SeqEvent[] {
   let start = events.length;
   let bytes = 0;
-  while (start > 0 && events.length - start < MAX_EVENTS) {
+  while (start > 0 && events.length - start < count) {
     const event = events[start - 1];
     let size = eventSizes.get(event);
     if (size === undefined) {
       size = encoder.encode(JSON.stringify(event)).length;
       eventSizes.set(event, size);
     }
-    if (bytes + size > MAX_EVENT_BYTES) break;
+    if (bytes + size > maxBytes) break;
     bytes += size;
     start--;
   }
@@ -272,6 +272,15 @@ export function createStore() {
     },
 
     ensureSession,
+
+    restoreTranscript(key: string, snapshot: { epoch: string; events: SeqEvent[] }) {
+      const s = sessions.peek()[key];
+      const last = snapshot.events.at(-1);
+      if (s && last && !s.lastSeq && s.transcriptStatus !== "ready" && s.epoch === snapshot.epoch) {
+        // Cached history can be displayed immediately; only the worker can grant a live approval.
+        putSession({ ...s, events: snapshot.events, lastSeq: last.seq, transcriptStatus: "ready" });
+      }
+    },
 
     releaseTranscript(key: string) {
       const s = sessions.peek()[key];
