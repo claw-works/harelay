@@ -47,7 +47,7 @@ export function FileTree(props: { agentId: string; root: WsRoot }) {
 
   const rows = (dir: string, depth: number): preact.JSX.Element[] => {
     const n = nodes.get(dir);
-    if (!n || n === "loading") return [<div key={`${dir}/…`} class="dk-ws-note" style={pad(depth)}>{ready ? "加载中…" : "等待连接电脑…"}</div>];
+    if (!n || n === "loading") return [<div key={`${dir}/…`} class="dk-ws-note" style={pad(depth)}>{ready ? "加载中…" : "等待连接工作机…"}</div>];
     if (n instanceof Error) return [<div key={`${dir}/!`} class="dk-ws-note dk-err" role="alert" style={pad(depth)}>{n.message}</div>];
     const out: preact.JSX.Element[] = [];
     for (const e of n.entries) {

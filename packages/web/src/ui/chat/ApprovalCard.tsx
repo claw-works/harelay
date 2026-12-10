@@ -9,7 +9,7 @@ export function ApprovalCard(props: { item: Extract<Item, { kind: "approval" }>;
     <div class={`approval ${done ? "done" : ""}`}>
       <div><b>需要审批：</b><span class="mono">{it.tool}</span></div>
       {it.reason && <div class="sub" style={{ whiteSpace: "normal" }}>{it.reason}</div>}
-      {isTruncatedInput(it.input) && <div class="truncated">内容过长，下面只显示了开头部分，完整内容请在电脑上查看后再决定。</div>}
+      {isTruncatedInput(it.input) && <div class="truncated">内容过长，下面只显示了开头部分，完整内容请在工作机上查看后再决定。</div>}
       <pre class="mono">{formatInput(it.input)}</pre>
       {done ? (
         <div class="sub">{it.status === "allow" ? "已允许" : it.status === "deny" ? "已拒绝" : "已失效"}</div>

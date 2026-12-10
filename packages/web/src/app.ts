@@ -18,7 +18,7 @@ export function initApp() {
   if (reset) {
     for (const a of loadAgents(localStorage)) forgetAgent(localStorage, a.id); // they cannot recognise the new identity
   }
-  if (reset) banner.value = { tone: "error", text: "本机身份已损坏并已重置，需要重新配对所有电脑" };
+  if (reset) banner.value = { tone: "error", text: "本机身份已损坏并已重置，需要重新配对所有工作机" };
   net = new Net(identity, store, { cache: localStorage });
   queue = createQueue(store, (agentId, sid, text) => net.send(agentId, sid, text), (e) => {
     banner.value = { tone: "error", text: `排队的消息没有发出：${e instanceof Error ? e.message : String(e)}` };

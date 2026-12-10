@@ -35,7 +35,7 @@ export function DiffPane(props: { agentId: string; root: WsRoot; path?: string }
         <span class="grow" />
         <button class="dk-icon" aria-label="刷新" title="刷新" disabled={!ready} onClick={() => void load()}><Icon name="refresh" /></button>
       </div>
-      {d === "loading" ? <div class="empty">{ready ? "加载中…" : "等待连接电脑…"}</div>
+      {d === "loading" ? <div class="empty">{ready ? "加载中…" : "等待连接工作机…"}</div>
         : "error" in d ? <div class="empty">{d.error}<div><button class="dk-btn ghost sm" disabled={!ready} onClick={() => void load()}>重试</button></div></div>
         : d.lines.length === 0 ? <div class="empty">没有改动</div>
         : (

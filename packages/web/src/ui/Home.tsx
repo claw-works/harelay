@@ -33,11 +33,11 @@ export function Home() {
       <Bar title="harelay" />
       <Banner />
       <main>
-        <div class="section-title">电脑</div>
+        <div class="section-title">工作机</div>
         {agents.length === 0 ? (
           <div class="empty">
-            还没有配对的电脑。<br />
-            在电脑上运行 <span class="mono">harelay pair</span>，<br />扫码，或把链接粘贴到下面。
+            还没有添加工作机。<br />
+            工作机就是运行 Claude Code / Codex 的那台机器：<br />在它上面运行 <span class="mono">harelay pair</span>，然后扫码或粘贴链接。
           </div>
         ) : (
           <div class="list">
@@ -79,9 +79,9 @@ export function Home() {
           </>
         )}
 
-        <div class="section-title">添加电脑</div>
-        <button onClick={() => setScan(true)}>扫码添加电脑</button>
-        <div class="sub" style={{ whiteSpace: "normal" }}>在电脑上运行 <span class="mono">harelay pair</span>，扫它显示的二维码；也可以粘贴它给出的链接：</div>
+        <div class="section-title">添加工作机</div>
+        <button onClick={() => setScan(true)}>扫码添加工作机</button>
+        <div class="sub" style={{ whiteSpace: "normal" }}>在工作机上运行 <span class="mono">harelay pair</span>，扫它显示的二维码；也可以粘贴它给出的链接：</div>
         <div class="actions">
           <input aria-label="配对链接" value={link} onInput={(e) => setLink(e.currentTarget.value)} placeholder="http://…/pair#…" />
           <button class="ghost" style={{ flex: "none" }} onClick={openLink} disabled={!link.trim()}>打开</button>

@@ -56,7 +56,7 @@ export function Pair() {
         <Bar title="配对" back="/" />
         <Banner />
         <main>
-          <div class="empty">配对链接无效。请在电脑上重新运行 <span class="mono">harelay pair</span>，或把新链接粘贴到下面。</div>
+          <div class="empty">配对链接无效。请在工作机上重新运行 <span class="mono">harelay pair</span>，或把新链接粘贴到下面。</div>
           <div class="actions">
             <input aria-label="配对链接" value={link} onInput={(e) => setLink(e.currentTarget.value)} placeholder="http://…/pair#…" />
             <button class="ghost" style={{ flex: "none" }} onClick={open} disabled={!link.trim()}>打开</button>
@@ -89,25 +89,25 @@ export function Pair() {
 
   return (
     <>
-      <Bar title="配对新电脑" back="/" />
+      <Bar title="配对新工作机" back="/" />
       <Banner />
       <main>
         <div class="card">
           <dl class="kv">
             <dt>relay</dt><dd class="mono">{new URL(payload.relay).host}</dd>
-            <dt>电脑 ID</dt><dd class="mono">{shortId(payload.agentId)}</dd>
+            <dt>工作机 ID</dt><dd class="mono">{shortId(payload.agentId)}</dd>
             <dt>本机 ID</dt><dd class="mono">{myId}</dd>
           </dl>
         </div>
         <div class="sub" style={{ whiteSpace: "normal" }}>
-          配对后，电脑终端会显示一个确认提示，里面的设备 ID 应该是 <span class="mono">{myId}</span>。核对一致后再在电脑上输入 y。
+          配对后，工作机终端会显示一个确认提示，里面的设备 ID 应该是 <span class="mono">{myId}</span>。核对一致后再在工作机上输入 y。
         </div>
-        {already && <div class="sub">这台电脑已经配对过（{already.name}），再次配对会更新它。</div>}
-        <label class="sub" for="phone-name">本机名称（显示在电脑上）</label>
+        {already && <div class="sub">这台工作机已经配对过（{already.name}），再次配对会更新它。</div>}
+        <label class="sub" for="phone-name">本机名称（显示在工作机上）</label>
         <input id="phone-name" value={name} onInput={(e) => setName(e.currentTarget.value)} maxLength={64} disabled={phase === "waiting"} />
         {phase === "waiting" ? (
           <div class="actions">
-            <div class="sub" style={{ alignSelf: "center" }}>{relayUp ? "等待电脑上确认…" : "连接 relay…"}</div>
+            <div class="sub" style={{ alignSelf: "center" }}>{relayUp ? "等待工作机上确认…" : "连接 relay…"}</div>
             <button class="ghost" onClick={() => { abort.current?.abort(); setPhase("ready"); }}>取消</button>
           </div>
         ) : (

@@ -37,7 +37,7 @@ export function Machine(props: { agentId: string }) {
   }, [props.agentId, h, historyCwd, ready]);
 
   if (!a) {
-    return (<><Bar title="电脑" back="/" /><main><div class="empty">找不到这台电脑。</div></main></>);
+    return (<><Bar title="工作机" back="/" /><main><div class="empty">找不到这台工作机。</div></main></>);
   }
   const st = agentStatus(a);
   const sessions = Object.values(store.sessions.value).filter((s) => s.agentId === a.id && s.state !== "dead");
@@ -79,7 +79,7 @@ export function Machine(props: { agentId: string }) {
         <div class="section-title">新建会话</div>
         <div class="card list">
           {a.harnesses.length === 0 ? (
-            <div class="sub">电脑上没有可用的 harness。</div>
+            <div class="sub">工作机上没有可用的 harness。</div>
           ) : (
             <>
               <select value={h} onChange={(e) => setHarness(e.currentTarget.value)} aria-label="harness 类型">
@@ -117,11 +117,11 @@ export function Machine(props: { agentId: string }) {
         </div>
 
         <button class="danger" onClick={() => {
-          if (confirm(`从这部手机移除「${a.name}」？电脑上的配对记录需要用 harelay unpair 另行删除。`)) {
+          if (confirm(`从这部手机移除「${a.name}」？工作机上的配对记录需要用 harelay unpair 另行删除。`)) {
             deleteAgent(a.id);
             navigate("/");
           }
-        }}>移除这台电脑</button>
+        }}>移除这台工作机</button>
       </main>
     </>
   );

@@ -123,9 +123,9 @@ export function Sidebar(props: { agent: AgentView; hidden?: boolean }) {
     })),
     "sep",
     {
-      label: "配对新电脑…", onSelect: () => {
+      label: "配对新工作机…", onSelect: () => {
         dialog.value = {
-          kind: "text", title: "配对新电脑", label: "配对链接", value: "", placeholder: "http://…/pair#…",
+          kind: "text", title: "配对新工作机", label: "配对链接", value: "", placeholder: "http://…/pair#…",
           onSubmit: async (v) => { if (!openPairLink(v)) throw new Error("这不是有效的配对链接"); },
         };
       },
@@ -133,8 +133,8 @@ export function Sidebar(props: { agent: AgentView; hidden?: boolean }) {
   ], true);
   const settingsMenu = (el: Element) => openMenuAt(el, [
     {
-      label: "移除这台电脑", danger: true, onSelect: () => {
-        if (confirm(`从这个浏览器移除「${a.name}」？电脑上的配对记录需要用 harelay unpair 另行删除。`)) deleteAgent(a.id);
+      label: "移除这台工作机", danger: true, onSelect: () => {
+        if (confirm(`从这个浏览器移除「${a.name}」？工作机上的配对记录需要用 harelay unpair 另行删除。`)) deleteAgent(a.id);
       },
     },
   ], true);

@@ -145,7 +145,7 @@ export function FilePane(props: { agentId: string; root: WsRoot; path: string })
       {err && <div class="dk-ws-alert dk-err" role="alert">{err}</div>}
       {editing ? <textarea class="dk-editor" spellcheck={false} aria-label={`编辑 ${path}`} value={text}
           onInput={(e) => edit(e.currentTarget.value)} onKeyDown={onKeyDown} />
-        : file === "loading" ? <div class="empty">{ready ? "加载中…" : "等待连接电脑…"}</div>
+        : file === "loading" ? <div class="empty">{ready ? "加载中…" : "等待连接工作机…"}</div>
         : loaded ? <div class="dk-scroll dk-code-scroll"><Code content={loaded.content} path={path} /></div>
         : (
           <div class="empty">

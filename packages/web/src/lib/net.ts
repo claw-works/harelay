@@ -134,13 +134,13 @@ export class Net {
 
   request(agentId: DeviceId, msg: Req, timeoutMs = this.opts.requestTimeoutMs ?? 15_000): Promise<AgentToPhone> {
     const url = this.agentRelay.get(agentId);
-    if (!url) return Promise.reject(new RequestError("bad_request", "未知的电脑"));
+    if (!url) return Promise.reject(new RequestError("bad_request", "未知的工作机"));
     const relay = this.relayFor(url);
     const reqId = `q${this.prefix}-${++this.n}`;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(reqId);
-        reject(new RequestError("timeout", "请求超时：请检查电脑是否在线，以及手机和电脑的时钟是否准确"));
+        reject(new RequestError("timeout", "请求超时：请检查工作机是否在线，以及手机和工作机的时钟是否准确"));
       }, timeoutMs);
       this.pending.set(reqId, { agentId, resolve, reject, timer });
       if (!relay.send(agentId, this.crypto.seal(agentId, { ...msg, reqId } as PhoneToAgent))) {
@@ -347,19 +347,19 @@ export class Net {
 
   /** Sends pair_request and waits without a timeout (a human confirms on the computer). */
   async pair(p: PairPayload, phoneName: string, signal?: AbortSignal): Promise<SavedAgent> {
-    if (Date.now() > p.exp) throw new RequestError("bad_request", "配对链接已过期，请在电脑上重新运行 harelay pair");
+    if (Date.now() > p.exp) throw new RequestError("bad_request", "配对链接已过期，请在工作机上重新运行 harelay pair");
     let schemeOk = false;
     try { schemeOk = ["ws:", "wss:"].includes(new URL(p.relay).protocol); } catch { /* invalid URL */ }
     if (!schemeOk || publicKeyOf(p.agentId) === null) throw new RequestError("bad_request", "配对链接无效");
     if (signal?.aborted) throw new RequestError("bad_request", "已取消");
-    if (this.pairWaiters.has(p.agentId)) throw new RequestError("bad_request", "正在配对这台电脑");
+    if (this.pairWaiters.has(p.agentId)) throw new RequestError("bad_request", "正在配对这台工作机");
     const relay = this.relayFor(p.relay);
     let deadline: ReturnType<typeof setTimeout> | undefined;
     const aborted = new Promise<never>((_, reject) => {
       signal?.addEventListener("abort", () => reject(new RequestError("bad_request", "已取消")), { once: true });
       // the computer gives up at exp; never wait much longer than that
       deadline = setTimeout(
-        () => reject(new RequestError("timeout", "配对超时，请在电脑上重新运行 harelay pair")),
+        () => reject(new RequestError("timeout", "配对超时，请在工作机上重新运行 harelay pair")),
         Math.max(0, p.exp + (this.opts.pairGraceMs ?? 30_000) - Date.now()),
       );
     });
@@ -427,9 +427,9 @@ export class Net {
       if (p.agentId !== to) continue;
       clearTimeout(p.timer);
       this.pending.delete(reqId);
-      p.reject(new RequestError("offline", "电脑不在线"));
+      p.reject(new RequestError("offline", "工作机不在线"));
     }
-    this.pairWaiters.get(to)?.reject(new RequestError("offline", "电脑不在线，请确认 harelay pair 仍在运行"));
+    this.pairWaiters.get(to)?.reject(new RequestError("offline", "工作机不在线，请确认 harelay pair 仍在运行"));
   }
 
   private onEnvelope(from: DeviceId, box: string) {
@@ -441,8 +441,8 @@ export class Net {
       const w = this.pairWaiters.get(from);
       if (!w) return;
       if (m.t === "pair_ok" && typeof m.agentName === "string") w.resolve(m.agentName);
-      else if (m.t === "pair_ok") w.reject(new RequestError("internal", "电脑返回了无效的回复"));
-      else w.reject(new RequestError("pair_rejected", "电脑上拒绝了这次配对"));
+      else if (m.t === "pair_ok") w.reject(new RequestError("internal", "工作机返回了无效的回复"));
+      else w.reject(new RequestError("pair_rejected", "工作机上拒绝了这次配对"));
       return;
     }
     if (!this.agentRelay.has(from)) return;

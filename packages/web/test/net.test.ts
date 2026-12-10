@@ -225,7 +225,7 @@ test("pairing can be aborted before and during, and a concurrent pair for the sa
   const first = net.pair(payload, "p", ctl.signal);
   first.catch(() => {});
   await Bun.sleep(100);
-  await expect(net.pair(payload, "p")).rejects.toMatchObject({ code: "bad_request", message: "正在配对这台电脑" });
+  await expect(net.pair(payload, "p")).rejects.toMatchObject({ code: "bad_request", message: "正在配对这台工作机" });
   ctl.abort();
   await expect(first).rejects.toMatchObject({ code: "bad_request" });
   expect(store.agents.value[payload.agentId]).toBeUndefined();

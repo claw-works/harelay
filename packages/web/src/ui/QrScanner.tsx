@@ -62,7 +62,7 @@ export function QrScanner(props: { onResult: (text: string) => boolean | void; o
     <div class="qr" role="dialog" aria-modal="true" aria-label="扫描配对二维码">
       <video ref={video} class="qr-video" playsInline muted />
       <div class="qr-frame" aria-hidden="true" />
-      <div class="qr-text" aria-live="polite">{error || hint || "对准电脑上 harelay pair 显示的二维码"}</div>
+      <div class="qr-text" aria-live="polite">{error || hint || "对准工作机上 harelay pair 显示的二维码"}</div>
       <button class="qr-close" onClick={props.onClose}>取消</button>
     </div>
   );

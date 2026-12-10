@@ -43,7 +43,7 @@ export function Link(props: { href: string; class?: string; children: ComponentC
 
 export function agentStatus(a: AgentView): { cls: string; text: string } {
   if (a.relayStatus !== "online") return { cls: "", text: a.relayStatus === "connecting" ? "连接 relay 中" : "relay 未连接" };
-  return a.reachable ? { cls: "on", text: "在线" } : { cls: "bad", text: "电脑离线" };
+  return a.reachable ? { cls: "on", text: "在线" } : { cls: "bad", text: "工作机离线" };
 }
 
 const STATE_TEXT: Record<SessionState, [string, string]> = {

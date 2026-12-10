@@ -66,7 +66,7 @@ export function NewSession(props: { a: AgentView; target?: string; onClose: () =
               {a.harnesses.map((h) => <option key={h} value={h}>{h}</option>)}
             </select>
           </label>
-          {!a.harnesses.length && <div class="dk-err">电脑上没有可用的 harness。</div>}
+          {!a.harnesses.length && <div class="dk-err">工作机上没有可用的 harness。</div>}
           {kind === "p" && a.bots.length > 0 && (
             <label class="dk-field"><span>以 Bot 身份参与</span>
               <select value={asBot} onChange={(e) => { setAsBot(e.currentTarget.value); setModel(null); setLevel(null); }}>
@@ -85,7 +85,7 @@ export function NewSession(props: { a: AgentView; target?: string; onClose: () =
           </div>
         </>
       )}
-      {!a.reachable && <div class="dk-err">电脑现在不在线。</div>}
+      {!a.reachable && <div class="dk-err">工作机现在不在线。</div>}
       {err && <div class="dk-err" role="alert">{err}</div>}
     </Dialog>
   );

@@ -37,7 +37,7 @@ function NoComputer() {
     <div class="dk-none">
       <div class="dk-none-card">
         <h1>harelay</h1>
-        <p>还没有配对的电脑。在电脑上运行 <span class="mono">harelay pair</span>，再把它给出的链接粘贴到这里。</p>
+        <p>还没有添加工作机。工作机就是运行 Claude Code / Codex 的那台机器：在它上面运行 <span class="mono">harelay pair</span>，再把它给出的链接粘贴到这里。</p>
         <form class="dk-inline" onSubmit={(e) => { e.preventDefault(); setBad(!openPairLink(link)); }}>
           <input aria-label="配对链接" value={link} onInput={(e) => { setLink(e.currentTarget.value); setBad(false); }} placeholder="http://…/pair#…" />
           <button class="dk-btn" disabled={!link.trim()}>打开</button>

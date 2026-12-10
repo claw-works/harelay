@@ -10,7 +10,7 @@ export function Changes(props: { agentId: string; root: WsRoot }) {
   const { agentId, root } = props;
   const g = gitState.value.get(gitKey(agentId, root));
   const ready = agentReady(store.agents.value[agentId]);
-  const body = !g ? <div class="dk-ws-note">{ready ? "加载中…" : "等待连接电脑…"}</div>
+  const body = !g ? <div class="dk-ws-note">{ready ? "加载中…" : "等待连接工作机…"}</div>
     : g.notGit ? <div class="dk-ws-note">不是 git 仓库</div>
     : g.entries.length === 0 ? <div class="dk-ws-note">{g.error ?? "没有改动"}</div>
     : g.entries.map((e) => (

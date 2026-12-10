@@ -56,7 +56,7 @@ export function ProjectAdd(props: { a: AgentView; onClose: () => void }) {
         <div class="dk-hint">{load === "loading" ? "最近用过的目录：加载中…" : "没能读取最近用过的目录，可以手动输入路径。"}</div>
       )}
       {candidates.length > 0 && <div class="dk-sep">或手动输入</div>}
-      <label class="dk-field"><span>路径（电脑上的绝对路径）</span>
+      <label class="dk-field"><span>路径（工作机上的绝对路径）</span>
         <input class="mono" value={path} placeholder="/Users/me/projects/app" maxLength={4096} onInput={(e) => setPath(e.currentTarget.value)} />
       </label>
       <label class="dk-field"><span>名称（可选）</span>
