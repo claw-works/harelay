@@ -17,9 +17,21 @@ export function filterSessions(
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-export function groupSessions(sessions: SessionView[]): Record<Group, SessionView[]> {
-  const g: Record<Group, SessionView[]> = { needs: [], running: [], idle: [] };
-  for (const s of sessions) g[groupOf(s.state)].push(s);
+export interface SideGroups { needs: SessionView[]; running: SessionView[]; byProject: Record<string, SessionView[]>; other: SessionView[] }
+/**
+ * Sessions waiting for the user or running stay on top whatever their project; idle ones go under their project and the
+ * rest (bot homes, plain or removed-project directories) under 其它目录. A bot's main chat is opened from its bot row.
+ */
+export function sideGroups(sessions: SessionView[], projects: Project[], bots: Bot[]): SideGroups {
+  const ids = new Set(projects.map((p) => p.id));
+  const mains = new Set(bots.flatMap((b) => (b.mainSessionId ? [b.mainSessionId] : [])));
+  const g: SideGroups = { needs: [], running: [], byProject: {}, other: [] };
+  for (const s of sessions) {
+    const k = groupOf(s.state);
+    if (k !== "idle") g[k].push(s);
+    else if (s.projectId && ids.has(s.projectId)) (g.byProject[s.projectId] ??= []).push(s);
+    else if (!mains.has(s.sid)) g.other.push(s);
+  }
   return g;
 }
 

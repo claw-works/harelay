@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import { getNet, run, store } from "../../app";
+import { getNet, getQueue, run, store } from "../../app";
 import { shouldSend } from "../../lib/desktop";
 import { sessionKey } from "../../lib/store";
 
@@ -16,13 +16,19 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
   const setText = (t: string) => { setTextState(t); if (t) drafts.set(key, t); else drafts.delete(key); };
   if (!s || !a || s.state === "dead") return null;
   const net = getNet();
+  const queue = getQueue();
+  const queued = queue.queued.value[key] ?? [];
+  const stalled = !!queue.stalled.value[key];
   // sending to a dormant session wakes it on the computer
   const idle = s.state === "idle" || s.state === "dormant";
-  const canSend = idle && a.reachable && text.trim().length > 0;
+  // while a turn runs, or others wait before it, a message joins the queue
+  const queueing = !idle || queued.length > 0;
+  const canSend = text.trim().length > 0 && (queueing || a.reachable);
   const send = async () => {
     const t = text.trim();
     if (!canSend) return;
     setText("");
+    if (queueing) return queue.add(key, t);
     const ok = await run(() => net.send(agentId, sid, t).then(() => true));
     if (!ok) setText(t);
   };
@@ -31,19 +37,29 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
   };
   return (
     <div class="composer">
+      {queued.length > 0 && (
+        <div class="queue" role="group" aria-label="排队的消息">
+          <div class="sub">{stalled ? "排队的消息没有发出" : `排队 ${queued.length} 条，本回合结束后依次发送`}
+            {stalled && <button class="ghost" onClick={() => queue.retry(key)}>重试</button>}
+          </div>
+          {queued.map((q, i) => (
+            <div key={i} class="queue-item">
+              <span>{q}</span>
+              <button class="ghost" aria-label={`取消排队：${q.slice(0, 40)}`} onClick={() => queue.remove(key, i)}>✕</button>
+            </div>
+          ))}
+        </div>
+      )}
       <textarea
         rows={1}
         aria-label="消息"
         value={text}
-        placeholder={idle ? "输入消息" : "等待当前回合结束…"}
+        placeholder={idle ? "输入消息" : "正在工作，现在发送会排队"}
         onInput={(e) => setText(e.currentTarget.value)}
         onKeyDown={onKeyDown}
       />
-      {idle ? (
-        <button onClick={send} disabled={!canSend}>发送</button>
-      ) : (
-        <button class="ghost" onClick={() => run(() => net.interrupt(agentId, sid))}>中断</button>
-      )}
+      <button onClick={send} disabled={!canSend}>{queueing ? "排队" : "发送"}</button>
+      {!idle && <button class="ghost" onClick={() => run(() => net.interrupt(agentId, sid))}>中断</button>}
     </div>
   );
 }

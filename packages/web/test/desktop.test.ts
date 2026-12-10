@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import {
-  closeTab, filterSessions, groupOf, groupSessions, isHidden, keepTabs, langOf, mayReplace, openTab, parseDiff, poll, relativeTime, replaceTab, shortcut, shouldSend, tabKey, treeChurn, workspaceRoot, type Tab,
+  closeTab, filterSessions, groupOf, sideGroups, isHidden, keepTabs, langOf, mayReplace, openTab, parseDiff, poll, relativeTime, replaceTab, shortcut, shouldSend, tabKey, treeChurn, workspaceRoot, type Tab,
 } from "../src/lib/desktop";
 import type { WsRoot } from "@harelay/protocol";
 import type { SessionView } from "../src/lib/store";
@@ -12,12 +12,16 @@ const projects = [{ id: "p1", name: "Alpha", path: "/a", color: "", createdAt: 1
 const bots = [{ id: "b1", name: "Helper", avatar: "", color: "", harness: "fake", instructions: "", createdAt: 1 }];
 const o = { projects, bots };
 
-test("groupOf and groupSessions", () => {
+test("sideGroups: waiting and running on top, idle under their project, the rest under other; bot main chats left out", () => {
   expect(["waiting_approval", "running", "idle", "dormant", "dead"].map((s) => groupOf(s as any))).toEqual(["needs", "running", "idle", "idle", "idle"]);
-  const g = groupSessions([sv("a", { state: "running" }), sv("b"), sv("c", { state: "waiting_approval" }), sv("d", { state: "dead" })]);
-  expect(g.needs.map((s) => s.sid)).toEqual(["c"]);
-  expect(g.running.map((s) => s.sid)).toEqual(["a"]);
-  expect(g.idle.map((s) => s.sid)).toEqual(["b", "d"]);
+  const g = sideGroups([
+    sv("run", { state: "running", projectId: "p1" }), sv("p1a", { projectId: "p1" }), sv("ask", { state: "waiting_approval", botId: "b1" }),
+    sv("p2a", { projectId: "p2", state: "dormant" }), sv("gone", { projectId: "removed" }), sv("plain"), sv("main", { botId: "b1" }), sv("home", { botId: "b1" }),
+  ], projects, [{ ...bots[0], mainSessionId: "main" }]);
+  expect(g.needs.map((s) => s.sid)).toEqual(["ask"]);
+  expect(g.running.map((s) => s.sid)).toEqual(["run"]);
+  expect(Object.fromEntries(Object.entries(g.byProject).map(([k, v]) => [k, v.map((s) => s.sid)]))).toEqual({ p1: ["p1a"], p2: ["p2a"] });
+  expect(g.other.map((s) => s.sid)).toEqual(["gone", "plain", "home"]);
 });
 
 test("filterSessions: project, case-insensitive search over title/project/bot, newest first", () => {
