@@ -6,6 +6,7 @@ import { loadAgents, loadCache, loadOrCreateIdentity, removeAgent as forgetAgent
 
 const ACTIVE_AGENT_KEY = "harelay.activeAgent";
 export const store = createStore();
+export const visibleTranscript = signal<string | null>(null);
 export const banner = signal<{ tone: "error" | "info"; text: string } | null>(null);
 
 let net: Net;
@@ -22,6 +23,11 @@ export function initApp() {
   net = new Net(identity, store, { cache: localStorage });
   queue = createQueue(store, (agentId, sid, text) => net.send(agentId, sid, text), (e) => {
     banner.value = { tone: "error", text: `排队的消息没有发出：${e instanceof Error ? e.message : String(e)}` };
+  });
+  effect(() => {
+    const keys = Object.keys(queue.queued.value);
+    if (visibleTranscript.value) keys.push(visibleTranscript.value);
+    net.setTranscripts(keys);
   });
   for (const a of loadAgents(localStorage)) {
     net.addAgent(a);

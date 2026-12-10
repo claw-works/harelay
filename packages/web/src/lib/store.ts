@@ -43,7 +43,28 @@ export interface SessionView {
   pending: PendingApproval[];
 }
 
-export const MAX_EVENTS = 3000;
+export const MAX_EVENTS = 160;
+const MAX_EVENT_BYTES = 512 * 1024;
+const eventSizes = new WeakMap<SeqEvent, number>();
+const encoder = new TextEncoder();
+
+/** Bound big tool results as well as runs of tiny streaming deltas. */
+export function recentEvents(events: SeqEvent[]): SeqEvent[] {
+  let start = events.length;
+  let bytes = 0;
+  while (start > 0 && events.length - start < MAX_EVENTS) {
+    const event = events[start - 1];
+    let size = eventSizes.get(event);
+    if (size === undefined) {
+      size = encoder.encode(JSON.stringify(event)).length;
+      eventSizes.set(event, size);
+    }
+    if (bytes + size > MAX_EVENT_BYTES) break;
+    bytes += size;
+    start--;
+  }
+  return start ? events.slice(start) : events;
+}
 export const historyKey = (harness: string, cwd: string) => `${harness}\u0000${cwd}`;
 export const sessionKey = (agentId: string, sid: string) => `${agentId}/${sid}`;
 
@@ -71,7 +92,7 @@ function reduce(s: SessionView, evs: SeqEvent[]): SessionView {
     else if (ev.k === "turn_end") pending = [];
     if (state === "dead") pending = [];
   }
-  return { ...s, state, pending, events: [...s.events, ...evs].slice(-MAX_EVENTS), lastSeq: evs[evs.length - 1].seq };
+  return { ...s, state, pending, events: recentEvents([...s.events, ...evs]), lastSeq: evs[evs.length - 1].seq };
 }
 
 const str = (v: unknown): v is string => typeof v === "string";
@@ -246,6 +267,11 @@ export function createStore() {
     },
 
     ensureSession,
+
+    releaseTranscript(key: string) {
+      const s = sessions.peek()[key];
+      if (s) putSession({ ...s, events: [], lastSeq: 0, pending: [] });
+    },
 
     /** Returns the sids the agent has newer events for than we do (the caller should sync them). */
     applyAgentInfo(id: DeviceId, info: AgentInfo, withSessions = true): string[] {

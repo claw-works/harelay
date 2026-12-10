@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { Decision } from "@harelay/protocol";
-import { getNet, run, store } from "../../app";
+import type { Decision, SeqEvent } from "@harelay/protocol";
+import { getNet, run, store, visibleTranscript } from "../../app";
 import { Markdown } from "../../lib/markdown";
 import { sessionKey } from "../../lib/store";
 import { scopeLabel } from "../../lib/approval";
@@ -12,6 +12,11 @@ import { ToolItem } from "./ToolItem";
 export function useSessionSync(agentId: string, sid: string) {
   const a = store.agents.value[agentId];
   const ready = a?.relayStatus === "online" && a.reachable;
+  useEffect(() => {
+    const key = sessionKey(agentId, sid);
+    visibleTranscript.value = key;
+    return () => { if (visibleTranscript.peek() === key) visibleTranscript.value = null; };
+  }, [agentId, sid]);
   useEffect(() => {
     if (!ready) return;
     const net = getNet();
@@ -55,6 +60,10 @@ export function Transcript(props: { agentId: string; sid: string }) {
   const { agentId, sid } = props;
   const s = store.sessions.value[sessionKey(agentId, sid)];
   const waking = !!store.waking.value[sessionKey(agentId, sid)];
+  const [history, setHistory] = useState<{ epoch: string; events: SeqEvent[]; hasEarlier: boolean } | null>(null);
+  const [oldest, setOldest] = useState<{ epoch: string; seq: number } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const page = history && history.epoch === s?.epoch ? history : null;
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const root = useRef<HTMLDivElement>(null);
   const first = useRef(true);
@@ -65,14 +74,25 @@ export function Transcript(props: { agentId: string; sid: string }) {
   const wasNear = useRef(true);
   if (!first.current) wasNear.current = nearBottom(scroller());
 
-  const items = useMemo(() => buildTranscript(s?.events ?? []), [s?.events]);
+  const events = page?.events ?? s?.events;
+  const items = useMemo(() => buildTranscript(events ?? []), [events]);
   useEffect(() => {
+    if (page) return;
     if (!first.current && !wasNear.current) return;
     first.current = false;
     toBottom(scroller());
-  }, [items.length, s?.lastSeq, waking]);
+  }, [items.length, s?.lastSeq, waking, page]);
 
   if (!s) return null;
+  const before = events?.[0]?.seq ?? 0;
+  const earlier = async () => {
+    setLoading(true);
+    try {
+      const result = await run(() => getNet().historyBefore(agentId, sid, s.epoch, before));
+      if (result?.events.length) setHistory({ epoch: s.epoch, ...result });
+      else if (result) setOldest({ epoch: s.epoch, seq: before });
+    } finally { setLoading(false); }
+  };
   const pendingIds = new Set(s.pending.map((p) => p.approvalId));
   // pending approvals whose request event is not in the local transcript still need an actionable card
   const known = new Set(items.flatMap((i) => (i.kind === "approval" ? [i.approvalId] : [])));
@@ -87,7 +107,15 @@ export function Transcript(props: { agentId: string; sid: string }) {
 
   return (
     <div class="transcript" ref={root}>
-      {items.length === 0 && <div class="empty">发一条消息开始吧。</div>}
+      {(page || before > 1) && (
+        <div class="history-nav">
+          {(page?.hasEarlier ?? before > 1) && !(oldest?.epoch === s.epoch && oldest.seq === before)
+            ? <button class="ghost" disabled={loading} onClick={earlier}>{loading ? "加载中…" : "查看更早记录"}</button>
+            : <span class="sub">已到可查看的最早记录</span>}
+          {page && <button class="ghost" disabled={loading} onClick={() => { first.current = true; setHistory(null); }}>返回最新</button>}
+        </div>
+      )}
+      {items.length === 0 && <div class="empty">{before > 1 || page ? "这段记录没有可显示的消息。" : "发一条消息开始吧。"}</div>}
       {[...items, ...extra].map((it) => <ItemView key={it.key} item={it} pendingIds={pendingIds} busy={busy} onDecide={decide} />)}
       {waking && <div class="notice waking" role="status">正在唤醒 {s.harness}…</div>}
       {!waking && s.state === "running" && <div class="notice working" role="status">正在工作<span class="dots" aria-hidden="true" /></div>}

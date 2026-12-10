@@ -51,6 +51,7 @@ main { flex: 1; padding: 16px; display: flex; flex-direction: column; gap: 16px;
 .tabs button { flex: none; }
 /* transcript */
 .transcript { display: flex; flex-direction: column; gap: 10px; padding-bottom: 8px; }
+.history-nav { display: flex; justify-content: center; align-items: center; gap: 12px; }
 .msg { max-width: 92%; padding: 10px 12px; border-radius: 14px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
 .msg.user { align-self: flex-end; background: color-mix(in srgb, var(--accent) 22%, var(--panel)); }
 .msg.assistant { align-self: flex-start; background: var(--panel); border: 1px solid var(--line); }

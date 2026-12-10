@@ -4,7 +4,7 @@ import {
   type AgentToPhone, type ApprovalLevel, type Decision, type DeviceId, type ErrorCode, type Identity, type Index, type ModelInfo, type PairPayload, type PhoneToAgent, type WsRoot,
 } from "@harelay/protocol";
 import { tabKey } from "./desktop";
-import { sessionKey, type Store } from "./store";
+import { MAX_EVENTS, recentEvents, sessionKey, type Store } from "./store";
 import { cleanIndex, saveCache, type KV, type SavedAgent } from "./storage";
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -47,6 +47,7 @@ export class Net {
   private pending = new Map<string, Pending>();
   private pairWaiters = new Map<DeviceId, { relay: string; resolve: (agentName: string) => void; reject: (e: Error) => void }>();
   private syncing = new Set<string>();
+  private transcripts = new Set<string>();
   private refreshing = new Map<DeviceId, Promise<void>>();
   private models = new Map<string, { p: Promise<ModelInfo[]>; at: number }>();
   private heartbeat: ReturnType<typeof setInterval> | null = null;
@@ -151,7 +152,15 @@ export class Net {
     });
   }
 
-  /** hello + list_index, then sync every session the agent has newer events for. Concurrent calls share one run. */
+  /** The visible transcript and any sessions with queued sends need events. The list only needs the index. */
+  setTranscripts(keys: string[]) {
+    const next = new Set(keys);
+    const previous = this.transcripts;
+    this.transcripts = next;
+    for (const key of previous) if (!next.has(key)) this.store.releaseTranscript(key);
+  }
+
+  /** Refresh metadata for every session, then catch up the transcripts in use. */
   refresh(agentId: DeviceId): Promise<void> {
     let p = this.refreshing.get(agentId);
     if (!p) {
@@ -182,7 +191,9 @@ export class Net {
     const behind = index
       ? (this.store.applyAgentInfo(agentId, { ...r, liveSessions }, false), this.takeIndex(agentId, index))
       : this.store.applyAgentInfo(agentId, { ...r, liveSessions });
-    for (const sid of behind) await this.sync(agentId, sid).catch(() => {});
+    for (const sid of behind) {
+      if (this.transcripts.has(sessionKey(agentId, sid))) await this.sync(agentId, sid).catch(() => {});
+    }
   }
 
   /** Applies an index from the agent and caches it (debounced). */
@@ -300,7 +311,6 @@ export class Net {
     const r = await this.request(agentId, { t: "start_session", harness, cwd, ...o });
     if (r.t !== "session_started") throw new RequestError("internal", "意外的回复");
     this.store.ensureSession(agentId, { sid: r.sid, harness: r.harness, cwd: r.cwd, resumeId: r.resumeId, projectId: o.projectId, botId: o.botId });
-    await this.sync(agentId, r.sid).catch(() => {});
     return r.sid;
   }
 
@@ -316,31 +326,49 @@ export class Net {
   /** The agent closes the harness; the session stays listed as dormant. */
   async closeSession(agentId: DeviceId, sid: string) { await this.request(agentId, { t: "close_session", sid }); }
 
-  async sync(agentId: DeviceId, sid: string): Promise<void> {
+  async sync(agentId: DeviceId, sid: string, newestSeq = 0): Promise<void> {
     const k = sessionKey(agentId, sid);
-    if (this.syncing.has(k)) return;
+    if (!this.transcripts.has(k) || this.syncing.has(k)) return;
     this.syncing.add(k);
-    // the agent wakes a dormant session only when its buffer is empty (otherwise the sync just reads it)
-    if (this.store.agents.value[agentId]?.live.find((l) => l.sid === sid)?.lastSeq === 0) this.store.markWaking(agentId, sid);
+    const indexed = this.store.agents.value[agentId]?.live.find((l) => l.sid === sid);
+    // The agent only wakes dormant sessions with an empty buffer.
+    if (indexed?.lastSeq === 0) this.store.markWaking(agentId, sid);
     try {
       // a second round only when the reply came from a new epoch (seq restarted) and we asked from the middle
       for (let round = 0; round < 2; round++) {
         const s = this.store.sessions.value[k];
         const sent = { lastSeq: s?.lastSeq ?? 0, epoch: s?.epoch ?? "" };
-        const r = await this.request(agentId, { t: "sync", sid, lastSeq: sent.lastSeq });
+        const indexSeq = indexed && indexed.epoch === sent.epoch ? indexed.lastSeq : 0;
+        const latest = round === 0 ? Math.max(newestSeq, indexSeq) : 0;
+        const from = Math.max(sent.lastSeq, latest - MAX_EVENTS);
+        const r = await this.request(agentId, { t: "sync", sid, lastSeq: from });
+        if (!this.transcripts.has(k)) return;
         if (r.t !== "sync_reply" || r.sid !== sid || !Array.isArray(r.events) || !Array.isArray(r.pendingApprovals)) return;
+        const events = r.events.filter((e) => e && typeof e.seq === "number" && e.ev && typeof e.ev.k === "string");
         const again = this.store.applySync(agentId, {
           ...r,
           epoch: typeof r.epoch === "string" ? r.epoch : undefined,
-          events: r.events.filter((e) => e && typeof e.seq === "number" && e.ev && typeof e.ev.k === "string"),
+          events,
+          truncated: r.truncated || (from > sent.lastSeq && (events[0]?.seq ?? 0) > sent.lastSeq + 1),
           pendingApprovals: r.pendingApprovals.filter((a) => a && typeof a.approvalId === "string" && typeof a.tool === "string"),
-        }, sent);
+        }, { ...sent, lastSeq: from });
         if (!again) return;
       }
     } finally {
       this.store.clearWaking(agentId, sid); // the agent wakes before it replies, so nothing is pending now
       this.syncing.delete(k);
     }
+  }
+
+  /** Existing agents return a byte-limited suffix after lastSeq. Keep just the requested older page. */
+  async historyBefore(agentId: DeviceId, sid: string, epoch: string, before: number) {
+    const from = Math.max(0, before - MAX_EVENTS - 1);
+    const r = await this.request(agentId, { t: "sync", sid, lastSeq: from });
+    if (r.t !== "sync_reply" || r.sid !== sid || !Array.isArray(r.events)) throw new RequestError("internal", "历史记录回复无效");
+    if (r.epoch !== undefined && r.epoch !== epoch) throw new RequestError("bad_request", "会话已重新连接，请返回最新记录");
+    const events = recentEvents(r.events.filter((e) => e?.seq > from && e.seq < before && typeof e.ev?.k === "string"));
+    const first = events[0]?.seq;
+    return { events, hasEarlier: first !== undefined && first > 1 && (!r.truncated || first > r.events[0]?.seq) };
   }
 
   // ---- pairing ----
@@ -459,8 +487,12 @@ export class Net {
     }
     if (m.t === "index_changed") return this.onIndexChanged(from);
     if (m.t === "event") {
+      if (!this.transcripts.has(sessionKey(from, m.sid))) {
+        if (m.ev?.k === "session_state") this.onIndexChanged(from);
+        return;
+      }
       const r = this.store.applyEvent(from, { ...m, epoch: typeof m.epoch === "string" ? m.epoch : undefined });
-      if (r === "gap") this.sync(from, m.sid).catch(() => {});
+      if (r === "gap") this.sync(from, m.sid, m.seq).catch(() => {});
       else if (r === "unknown") this.refresh(from).catch(() => {});
     }
   }

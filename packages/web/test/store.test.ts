@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { AgentToPhone, HarnessEvent, Index, IndexSession, SeqEvent, WsRoot } from "@harelay/protocol";
 import { rootKey, tabKey, type Tab } from "../src/lib/desktop";
-import { agentReady, createStore, sessionKey, sessionTitle } from "../src/lib/store";
+import { agentReady, createStore, MAX_EVENTS, sessionKey, sessionTitle } from "../src/lib/store";
 
 const agent = { id: "A", name: "box", relay: "ws://r/ws", pairedAt: 1 };
 const ev = (sid: string, seq: number, e: HarnessEvent): Extract<AgentToPhone, { t: "event" }> => ({ t: "event", sid, seq, ev: e });
@@ -95,11 +95,22 @@ test("relay status fans out to its agents; removeAgent drops its sessions", () =
 test("events are capped per session", () => {
   const s = setup();
   s.applyAgentInfo("A", info([{ sid: "s1", state: "idle" }]));
-  for (let i = 1; i <= 3005; i++) s.applyEvent("A", ev("s1", i, { k: "text", text: String(i) }));
+  for (let i = 1; i <= MAX_EVENTS + 5; i++) s.applyEvent("A", ev("s1", i, { k: "text", text: String(i) }));
   const sv = s.sessions.value[sessionKey("A", "s1")];
-  expect(sv.events).toHaveLength(3000);
+  expect(sv.events).toHaveLength(MAX_EVENTS);
   expect(sv.events[0].seq).toBe(6);
-  expect(sv.lastSeq).toBe(3005);
+  expect(sv.lastSeq).toBe(MAX_EVENTS + 5);
+});
+
+test("large multibyte messages respect the byte budget while offscreen approvals remain actionable", () => {
+  const s = setup();
+  s.applyAgentInfo("A", info([{ sid: "s1", state: "idle" }]));
+  s.applyEvent("A", ev("s1", 1, { k: "approval_request", approvalId: "p", tool: "edit", input: {}, kind: "edit", key: "edit" }));
+  for (let seq = 2; seq <= 21; seq++) s.applyEvent("A", ev("s1", seq, { k: "text", text: "字".repeat(32768) }));
+  const view = s.sessions.value[sessionKey("A", "s1")];
+  expect(view.events).toHaveLength(5);
+  expect(view.events.at(-1)?.seq).toBe(21);
+  expect(view.pending.map((p) => p.approvalId)).toEqual(["p"]);
 });
 
 test("applyAgentInfo returns the sids whose agent lastSeq is ahead of ours", () => {

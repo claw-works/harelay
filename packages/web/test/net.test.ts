@@ -11,7 +11,7 @@ import { saveConfig, saveIdentity } from "@harelay/agent/src/store";
 import { HarelayError } from "@harelay/agent/src/errors";
 
 const PROJ = realpathSync(mkdtempSync(join(tmpdir(), "harelay-web-proj-")));
-import { createStore, historyKey, sessionKey, type Store } from "../src/lib/store";
+import { createStore, historyKey, MAX_EVENTS, sessionKey, type Store } from "../src/lib/store";
 import { Net, RequestError } from "../src/lib/net";
 import { loadCache, memoryKV, type KV } from "../src/lib/storage";
 
@@ -71,6 +71,7 @@ test("pair, refresh, start a session, chat", async () => {
   await net.refresh(agentId);
   expect(store.agents.value[agentId]).toMatchObject({ name: "box-1", harnesses: ["fake"], reachable: true, relayStatus: "online" });
   const sid = await net.startSession(agentId, "fake", PROJ);
+  net.setTranscripts([sessionKey(agentId, sid)]);
   await net.send(agentId, sid, "hi");
   await until(() => texts(store, agentId, sid).includes("echo: hi") && session(store, agentId, sid).state === "idle");
 });
@@ -84,10 +85,46 @@ test("projects and history load into the store", async () => {
   expect(store.agents.value[agentId].history[historyKey("fake", PROJ)]?.[0]?.id).toBe("fake-history-1");
 });
 
+test("lists skip transcripts; opening requests a bounded tail and older pages stay out of the live stream", async () => {
+  const { store, net } = phone();
+  const { agentId, agent } = await pairedAgent([net], "box-long-history");
+  const { sid } = await agent.sessions.start("fake", PROJ);
+  for (let i = 0; i < 40; i++) {
+    await agent.sessions.send(sid, String(i));
+    await Bun.sleep(1);
+  }
+  const cursors: number[] = [];
+  const request = net.request.bind(net);
+  net.request = (id, m, timeout) => {
+    if (m.t === "sync") cursors.push(m.lastSeq);
+    return request(id, m, timeout);
+  };
+  await net.refresh(agentId);
+  const latest = store.agents.value[agentId].live.find((s) => s.sid === sid)!.lastSeq;
+  expect(latest).toBeGreaterThan(MAX_EVENTS);
+  expect(cursors).toEqual([]);
+  expect(session(store, agentId, sid).events).toEqual([]);
+  net.setTranscripts([sessionKey(agentId, sid)]);
+  await net.sync(agentId, sid);
+  expect(cursors).toEqual([latest - MAX_EVENTS]);
+  const live = session(store, agentId, sid);
+  expect(live.events).toHaveLength(MAX_EVENTS);
+  const page = await net.historyBefore(agentId, sid, live.epoch, live.events[0].seq);
+  expect(page.events[0].seq).toBe(1);
+  expect(page.events.at(-1)!.seq).toBe(live.events[0].seq - 1);
+  expect(page.hasEarlier).toBe(false);
+  expect(session(store, agentId, sid).events).toBe(live.events);
+  net.setTranscripts([]);
+  await net.refresh(agentId);
+  expect(cursors).toHaveLength(2);
+  expect(session(store, agentId, sid).events).toEqual([]);
+});
+
 test("approvals flow through the store", async () => {
   const { store, net } = phone();
   const { agentId } = await pairedAgent([net], "box-approve");
   const sid = await net.startSession(agentId, "fake", PROJ);
+  net.setTranscripts([sessionKey(agentId, sid)]);
   await net.send(agentId, sid, "approve ls");
   await until(() => session(store, agentId, sid).pending.length === 1);
   await net.approve(agentId, sid, session(store, agentId, sid).pending[0].approvalId, "allow");
@@ -100,6 +137,7 @@ test("allow for this session: the next request of that kind is allowed by the ag
   const { store, net } = phone();
   const { agentId } = await pairedAgent([net], "box-scope");
   const sid = await net.startSession(agentId, "fake", PROJ);
+  net.setTranscripts([sessionKey(agentId, sid)]);
   await net.send(agentId, sid, "approve ls");
   await until(() => session(store, agentId, sid).pending.length === 1);
   expect(session(store, agentId, sid).pending[0]).toMatchObject({ kind: "exec", key: "Bash" });
@@ -152,13 +190,14 @@ test("a phone that was offline catches up on reconnect, including sessions start
   const p2 = phone();
   const { agentId } = await pairedAgent([p1.net, p2.net], "box-multi");
   const sid = await p1.net.startSession(agentId, "fake", PROJ);
+  for (const p of [p1, p2]) p.net.setTranscripts([sessionKey(agentId, sid)]);
   p1.net.stop();
   await p2.net.refresh(agentId);
   await p2.net.send(agentId, sid, "while you were away");
   await until(() => texts(p2.store, agentId, sid).includes("echo: while you were away"));
   p1.net.start();
   await until(() => texts(p1.store, agentId, sid).includes("echo: while you were away"));
-  // p2 never started this session itself; it learned it from agent_info and syncs it
+  // p2 never started this session itself; it opened the session learned from agent_info
   expect(session(p2.store, agentId, sid).harness).toBe("fake");
 });
 
@@ -185,6 +224,7 @@ test("a phone offline while the session crashes learns it is dead after reconnec
   const p2 = phone();
   const { agentId } = await pairedAgent([p1.net, p2.net], "box-crash");
   const sid = await p1.net.startSession(agentId, "fake", PROJ);
+  for (const p of [p1, p2]) p.net.setTranscripts([sessionKey(agentId, sid)]);
   p1.net.stop();
   await p2.net.refresh(agentId);
   await p2.net.send(agentId, sid, "crash");
@@ -373,6 +413,7 @@ test("syncing a dormant session with a buffer does not show it as waking (the ag
   const { store, net } = phone();
   const { agentId } = await pairedAgent([net], "box-dormant");
   const sid = await net.startSession(agentId, "fake", PROJ);
+  net.setTranscripts([sessionKey(agentId, sid)]);
   await net.send(agentId, sid, "hi");
   await until(() => texts(store, agentId, sid).includes("echo: hi") && session(store, agentId, sid).state === "idle");
   await net.closeSession(agentId, sid);
@@ -391,6 +432,7 @@ test("agent restart: sessions stay, the phone's view resets to the new epoch and
   const p2 = phone();
   const { agent, agentId, home } = await pairedAgent([p1.net, p2.net], "box-restart");
   const sid = await p1.net.startSession(agentId, "fake", PROJ);
+  for (const p of [p1, p2]) p.net.setTranscripts([sessionKey(agentId, sid)]);
   for (const t of ["one", "two"]) {
     await p1.net.send(agentId, sid, t);
     await until(() => texts(p1.store, agentId, sid).includes(`echo: ${t}`) && session(p1.store, agentId, sid).state === "idle");
