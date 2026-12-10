@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { Decision } from "@harelay/protocol";
 import { getNet, run, store } from "../../app";
-import { isWebUrl, tokenize } from "../../lib/inline-md";
+import { Markdown } from "../../lib/markdown";
 import { sessionKey } from "../../lib/store";
 import { scopeLabel } from "../../lib/approval";
 import { buildTranscript, type Item } from "../../lib/transcript";
@@ -20,21 +20,6 @@ export function useSessionSync(agentId: string, sid: string) {
       if (store.sessions.value[sessionKey(agentId, sid)]) await net.sync(agentId, sid); // still unknown: archived or gone
     });
   }, [agentId, sid, ready]);
-}
-
-function Markdown(props: { text: string }) {
-  return (
-    <>
-      {tokenize(props.text).map((t, i) =>
-        t.t === "code" ? <code key={i}>{t.text}</code>
-        : t.t === "bold" ? <strong key={i}>{t.text}</strong>
-        : t.t === "pre" ? <pre key={i}><code>{t.text}</code></pre>
-        : t.t === "link" ? (isWebUrl(t.href)
-          ? <a key={i} class="md-link" href={t.href} title={t.href} target="_blank" rel="noopener noreferrer">{t.text}</a>
-          : <span key={i} class="md-link" title={t.href}>{t.text}</span>)
-        : t.text)}
-    </>
-  );
 }
 
 function ItemView(props: { item: Item; pendingIds: Set<string>; busy: Set<string>; onDecide: (approvalId: string, d: Decision, scope?: "session") => void }) {
