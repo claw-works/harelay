@@ -95,10 +95,15 @@ relay.example.com {
 
 ### 启动工作机服务并配对
 
-在工作机以日常使用 harness 的用户运行。将示例域名替换为实际域名后，初始化工作机并启动服务。
+在工作机上，以日常使用 harness 的用户初始化一次，将示例域名替换为实际域名。
 
 ```sh
 "$HOME/.local/bin/harelay" init --relay wss://relay.example.com/ws --name mybox
+```
+
+每台工作机只选一种启动方式。使用 systemd 时执行下面的命令。手动通过 SSH 启动可跳到「用 nohup 在后台运行工作机」。
+
+```sh
 systemctl --user daemon-reload
 systemctl --user enable --now harelay-agent.service
 journalctl --user -u harelay-agent.service -n 30 --no-pager
@@ -108,6 +113,24 @@ journalctl --user -u harelay-agent.service -n 30 --no-pager
 在网页和工作机上完成第 3 节的确认即可。若日志中的 `harnesses:` 缺少预期工具，用 `command -v claude`、`command -v codex` 或 `command -v kiro-cli` 找到安装目录。将该目录加入 `harelay-agent.service` 的 `Environment=PATH=…`，执行 `systemctl --user daemon-reload` 和 `systemctl --user restart harelay-agent.service`。有自定义 `HARELAY_HOME` 时也要在此服务中设置它。
 
 需要开机后自动运行且退出 SSH 后继续服务时，在相应主机执行 `loginctl enable-linger "$(id -un)"`（可能需要管理员权限）。升级时保留工作机的 `~/.harelay` 和 harness 自身的配置、历史目录，重新构建并安装二进制，在会话空闲时重启对应服务。
+
+### 用 nohup 在后台运行工作机
+
+完成上面的 `init` 后，在工作机终端运行以下命令。示例沿用前面的安装路径。如果二进制放在 `~/harelay/dist/`，启动和配对时都将程序路径改为 `"$HOME/harelay/dist/harelay"`。
+
+```sh
+nohup "$HOME/.local/bin/harelay" start \
+  >> "$HOME/harelay-agent.log" 2>&1 < /dev/null &
+echo "$!" > "${HARELAY_HOME:-$HOME/.harelay}/agent.pid"
+```
+
+断开 SSH 后 agent 会继续运行。用 `tail -f "$HOME/harelay-agent.log"` 查看日志，按 Ctrl-C 退出日志查看。看到 `online` 后，可以在交互式终端运行 `"$HOME/.local/bin/harelay" pair` 配对。
+
+需要停止这次启动的 agent 时，执行以下命令。服务器重启后需要重新运行启动命令。
+
+```sh
+kill "$(cat "${HARELAY_HOME:-$HOME/.harelay}/agent.pid")" && rm "${HARELAY_HOME:-$HOME/.harelay}/agent.pid"
+```
 
 ## 工作机配置
 
