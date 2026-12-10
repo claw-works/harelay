@@ -34,6 +34,7 @@ interface Live {
   state: SessionState;
   idleSince: number;
   replaying?: boolean;
+  bufferingPage?: boolean;
   flushDeltas?: () => void;
 }
 
@@ -366,13 +367,17 @@ export class SessionManager {
     if (l.pending.size === 0) this.setState(l, "running");
   }
 
-  async sync(sid: string, lastSeq: number, maxBytes = 512 * 1024): Promise<{ events: SeqEvent[]; truncated: boolean; pendingApprovals: PendingApproval[]; epoch: string }> {
+  async sync(sid: string, lastSeq: number, maxBytes = 512 * 1024, page: { limit?: number; before?: number } = {}) {
     const d = this.get(sid);
     // Only an empty ring needs the harness's replay; otherwise reading must not respawn a closed harness.
-    if (d.state === "dormant" && d.ring.lastSeq === 0) await this.wake(sid);
+    if (d.state === "dormant" && d.ring.lastSeq === 0) {
+      // A paged reader will receive the requested suffix after wake. Keep replay out of the live stream.
+      if (page.limit) d.bufferingPage = true;
+      try { await this.wake(sid); } finally { d.bufferingPage = false; }
+    }
     const l = this.get(sid);
-    const r = l.ring.since(Number(lastSeq) || 0);
-    let pendingApprovals = [...l.pending.values()];
+    const r = l.ring.since(Math.floor(Number(lastSeq) || 0), page.before, page.limit);
+    let pendingApprovals = page.before === undefined ? [...l.pending.values()] : [];
     if (Buffer.byteLength(JSON.stringify(pendingApprovals)) > maxBytes / 2) {
       pendingApprovals = pendingApprovals.map((p) => ({
         ...p, input: { truncated: true, preview: (JSON.stringify(p.input) ?? "").slice(0, 1024) },
@@ -382,12 +387,15 @@ export class SessionManager {
     while (from > 0) {
       const n = Buffer.byteLength(JSON.stringify(r.events[from - 1]));
       if (used + n > maxBytes) break;
+      // Keep small pages cheap but allow one large event so a cursor can always advance.
+      if (page.limit && from < r.events.length && used + n > 96 * 1024) break;
       used += n;
       from--;
     }
     if (from > 0) truncated = true;
     const events = r.events.slice(from);
-    return { events, truncated, pendingApprovals, epoch: l.epoch };
+    return { events, truncated, pendingApprovals, epoch: l.epoch,
+      ...(page.limit && { hasEarlier: events.length > 0 && events[0].seq > l.ring.firstSeq }) };
   }
 
   /** Closes the harness process; the session goes back to dormant (archive is what hides it). */
@@ -421,6 +429,7 @@ export class SessionManager {
       if (r && !r.titleLocked && r.title === DEFAULT_TITLE && title) this.reg.patchSession(l.sid, { title });
     }
     const seq = l.ring.push(ev);
+    if (l.bufferingPage && l.state === "dormant" && ev.k !== "session_state" && ev.k !== "approval_request") return;
     try {
       this.broadcast({ t: "event", sid: l.sid, seq, ev, epoch: l.epoch });
     } catch (e) {

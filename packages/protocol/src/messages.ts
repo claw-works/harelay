@@ -76,7 +76,7 @@ export type PhoneToAgent =
   | { t: "send_image"; reqId: string; sid: string; text: string; image: ChatImage }
   | { t: "interrupt"; reqId: string; sid: string }
   | { t: "approval_response"; reqId: string; sid: string; approvalId: string; decision: Decision; message?: string; scope?: "session" } // scope: allow this request's key for the rest of the session
-  | { t: "sync"; reqId: string; sid: string; lastSeq: number }
+  | { t: "sync"; reqId: string; sid: string; lastSeq: number; limit?: number; before?: number }
   | { t: "close_session"; reqId: string; sid: string }
   | { t: "fs_list"; reqId: string; root: WsRoot; path: string }
   | { t: "fs_read"; reqId: string; root: WsRoot; path: string }
@@ -100,7 +100,7 @@ export type AgentToPhone =
   | { t: "index"; reqId: string; index: Index }
   | { t: "index_changed" }
   | { t: "event"; sid: string; seq: number; ev: HarnessEvent; epoch?: string }
-  | { t: "sync_reply"; reqId: string; sid: string; events: SeqEvent[]; pendingApprovals: PendingApproval[]; truncated: boolean; epoch?: string }
+  | { t: "sync_reply"; reqId: string; sid: string; events: SeqEvent[]; pendingApprovals: PendingApproval[]; truncated: boolean; epoch?: string; hasEarlier?: boolean }
   | { t: "fs_entries"; reqId: string; entries: FsEntry[]; truncated: boolean }
   | { t: "fs_file"; reqId: string; content?: string; hash: string; size: number; binary: boolean }
   | { t: "fs_written"; reqId: string; hash: string }

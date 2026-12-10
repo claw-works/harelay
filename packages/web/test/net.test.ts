@@ -11,8 +11,8 @@ import { saveConfig, saveIdentity } from "@harelay/agent/src/store";
 import { HarelayError } from "@harelay/agent/src/errors";
 
 const PROJ = realpathSync(mkdtempSync(join(tmpdir(), "harelay-web-proj-")));
-import { createStore, historyKey, MAX_EVENTS, sessionKey, type Store } from "../src/lib/store";
-import { Net, RequestError } from "../src/lib/net";
+import { createStore, historyKey, sessionKey, type Store } from "../src/lib/store";
+import { HISTORY_PAGE_SIZE, Net, RequestError } from "../src/lib/net";
 import { loadCache, memoryKV, type KV } from "../src/lib/storage";
 
 await ready;
@@ -142,18 +142,19 @@ test("lists skip transcripts; opening requests a bounded tail and older pages st
   };
   await net.refresh(agentId);
   const latest = store.agents.value[agentId].live.find((s) => s.sid === sid)!.lastSeq;
-  expect(latest).toBeGreaterThan(MAX_EVENTS);
+  expect(latest).toBeGreaterThan(HISTORY_PAGE_SIZE);
   expect(cursors).toEqual([]);
   expect(session(store, agentId, sid).events).toEqual([]);
   net.setTranscripts([sessionKey(agentId, sid)]);
   await net.sync(agentId, sid);
-  expect(cursors).toEqual([latest - MAX_EVENTS]);
+  expect(cursors).toEqual([latest - HISTORY_PAGE_SIZE]);
   const live = session(store, agentId, sid);
-  expect(live.events).toHaveLength(MAX_EVENTS);
+  expect(live.events).toHaveLength(HISTORY_PAGE_SIZE);
   const page = await net.historyBefore(agentId, sid, live.epoch, live.events[0].seq);
-  expect(page.events[0].seq).toBe(1);
+  expect(page.events).toHaveLength(HISTORY_PAGE_SIZE);
+  expect(page.events[0].seq).toBe(live.events[0].seq - HISTORY_PAGE_SIZE);
   expect(page.events.at(-1)!.seq).toBe(live.events[0].seq - 1);
-  expect(page.hasEarlier).toBe(false);
+  expect(page.hasEarlier).toBe(true);
   expect(session(store, agentId, sid).events).toBe(live.events);
   net.setTranscripts([]);
   await net.refresh(agentId);

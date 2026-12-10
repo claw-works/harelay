@@ -28,3 +28,12 @@ test("a lastSeq from the future (another ring) gets everything, truncated", () =
 test("empty buffer", () => {
   expect(new RingBuffer(3).since(0)).toEqual({ events: [], truncated: false });
 });
+
+test("older pages exclude the cursor and never include newer or evicted events", () => {
+  const r = new RingBuffer<number>(5);
+  for (let i = 1; i <= 8; i++) r.push(i);
+  expect(r.since(0, 7, 2).events.map(e => e.seq)).toEqual([5, 6]);
+  expect(r.since(0, 5, 2).events.map(e => e.seq)).toEqual([4]);
+  expect(r.since(0, 4, 2).events).toEqual([]);
+  expect(r.since(7, undefined, 2)).toEqual({ events: [{ seq: 8, ev: 8 }], truncated: false });
+});

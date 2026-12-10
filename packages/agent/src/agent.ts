@@ -285,8 +285,13 @@ export class Agent {
       case "approval_response":
         this.sessions.approve(m.sid, m.approvalId, m.decision, m.message, m.scope);
         return reply({ t: "ok", reqId: m.reqId });
-      case "sync":
-        return reply({ t: "sync_reply", reqId: m.reqId, sid: m.sid, ...(await this.sessions.sync(m.sid, m.lastSeq)) });
+      case "sync": {
+        if (m.limit !== undefined && (!Number.isSafeInteger(m.limit) || m.limit < 1 || m.limit > 160))
+          throw new HarelayError("bad_request", "limit must be between 1 and 160");
+        if (m.before !== undefined && (!Number.isSafeInteger(m.before) || m.before < 1))
+          throw new HarelayError("bad_request", "before must be a positive sequence number");
+        return reply({ t: "sync_reply", reqId: m.reqId, sid: m.sid, ...(await this.sessions.sync(m.sid, m.lastSeq, undefined, m)) });
+      }
       case "close_session":
         await this.sessions.close(m.sid);
         return reply({ t: "ok", reqId: m.reqId });

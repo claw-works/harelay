@@ -4,8 +4,10 @@ import {
   type AgentToPhone, type ApprovalLevel, type ChatImage, type Decision, type DeviceId, type ErrorCode, type Identity, type Index, type ModelInfo, type PairPayload, type PhoneToAgent, type WsRoot,
 } from "@harelay/protocol";
 import { tabKey } from "./desktop";
-import { MAX_EVENTS, recentEvents, sessionKey, type Store } from "./store";
+import { recentEvents, sessionKey, type Store } from "./store";
 import { cleanIndex, saveCache, type KV, type SavedAgent } from "./storage";
+
+export const HISTORY_PAGE_SIZE = 40;
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 export type Req = DistributiveOmit<Extract<PhoneToAgent, { reqId: string }>, "reqId">;
@@ -358,8 +360,8 @@ export class Net {
         const sent = { lastSeq: s?.lastSeq ?? 0, epoch: s?.epoch ?? "" };
         const indexSeq = indexed && indexed.epoch === sent.epoch ? indexed.lastSeq : 0;
         const latest = round === 0 ? Math.max(newestSeq, indexSeq) : 0;
-        const from = Math.max(sent.lastSeq, latest - MAX_EVENTS);
-        const r = await this.request(agentId, { t: "sync", sid, lastSeq: from });
+        const from = Math.max(sent.lastSeq, latest - HISTORY_PAGE_SIZE);
+        const r = await this.request(agentId, { t: "sync", sid, lastSeq: from, limit: HISTORY_PAGE_SIZE });
         if (!this.transcripts.has(k)) return;
         if (r.t !== "sync_reply" || r.sid !== sid || !Array.isArray(r.events) || !Array.isArray(r.pendingApprovals)) {
           throw new RequestError("internal", "会话记录回复无效");
@@ -384,15 +386,15 @@ export class Net {
     }
   }
 
-  /** Existing agents return a byte-limited suffix after lastSeq. Keep just the requested older page. */
+  /** Older agents ignore before/limit, so also bound the returned range on the client. */
   async historyBefore(agentId: DeviceId, sid: string, epoch: string, before: number) {
-    const from = Math.max(0, before - MAX_EVENTS - 1);
-    const r = await this.request(agentId, { t: "sync", sid, lastSeq: from });
+    const from = Math.max(0, before - HISTORY_PAGE_SIZE - 1);
+    const r = await this.request(agentId, { t: "sync", sid, lastSeq: from, before, limit: HISTORY_PAGE_SIZE });
     if (r.t !== "sync_reply" || r.sid !== sid || !Array.isArray(r.events)) throw new RequestError("internal", "历史记录回复无效");
     if (r.epoch !== undefined && r.epoch !== epoch) throw new RequestError("bad_request", "会话已重新连接，请返回最新记录");
     const events = recentEvents(r.events.filter((e) => e?.seq > from && e.seq < before && typeof e.ev?.k === "string"));
     const first = events[0]?.seq;
-    return { events, hasEarlier: first !== undefined && first > 1 && (!r.truncated || first > r.events[0]?.seq) };
+    return { events, hasEarlier: r.hasEarlier ?? (first !== undefined && first > 1 && (!r.truncated || first > r.events[0]?.seq)) };
   }
 
   // ---- pairing ----
