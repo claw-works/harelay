@@ -105,6 +105,7 @@ export function Transcript(props: { agentId: string; sid: string }) {
       {items.length === 0 && <div class="empty">发一条消息开始吧。</div>}
       {[...items, ...extra].map((it) => <ItemView key={it.key} item={it} pendingIds={pendingIds} busy={busy} onDecide={decide} />)}
       {waking && <div class="notice waking" role="status">正在唤醒 {s.harness}…</div>}
+      {!waking && s.state === "running" && <div class="notice working" role="status">正在工作<span class="dots" aria-hidden="true" /></div>}
     </div>
   );
 }

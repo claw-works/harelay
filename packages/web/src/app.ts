@@ -1,6 +1,7 @@
 import { effect, signal } from "@preact/signals";
 import { createStore } from "./lib/store";
 import { Net, RequestError } from "./lib/net";
+import { createQueue, type Queue } from "./lib/queue";
 import { loadAgents, loadCache, loadOrCreateIdentity, removeAgent as forgetAgent, saveAgent, type SavedAgent } from "./lib/storage";
 
 const ACTIVE_AGENT_KEY = "harelay.activeAgent";
@@ -9,6 +10,8 @@ export const banner = signal<{ tone: "error" | "info"; text: string } | null>(nu
 
 let net: Net;
 export const getNet = () => net;
+let queue: Queue;
+export const getQueue = () => queue;
 
 export function initApp() {
   const { identity, reset } = loadOrCreateIdentity(localStorage);
@@ -17,6 +20,9 @@ export function initApp() {
   }
   if (reset) banner.value = { tone: "error", text: "本机身份已损坏并已重置，需要重新配对所有电脑" };
   net = new Net(identity, store, { cache: localStorage });
+  queue = createQueue(store, (agentId, sid, text) => net.send(agentId, sid, text), (e) => {
+    banner.value = { tone: "error", text: `排队的消息没有发出：${e instanceof Error ? e.message : String(e)}` };
+  });
   for (const a of loadAgents(localStorage)) {
     net.addAgent(a);
     // shown at once, unconfirmed until the first refresh once online

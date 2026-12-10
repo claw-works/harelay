@@ -1,14 +1,19 @@
 import { useEffect, useState } from "preact/hooks";
 import type { Bot } from "@harelay/protocol";
 import { deleteAgent, getNet, run, store } from "../../app";
-import { filterSessions, groupSessions, relativeTime, type Group } from "../../lib/desktop";
-import { sessionKey, sessionTitle, type AgentView, type SessionView } from "../../lib/store";
+import { filterSessions, relativeTime, sideGroups } from "../../lib/desktop";
+import { baseName, sessionKey, sessionTitle, type AgentView, type SessionView } from "../../lib/store";
 import { agentStatus } from "../parts";
 import { openMenu, openMenuAt } from "./ContextMenu";
 import { BotAvatar, HarnessGlyph, Icon, StatusIcon } from "./icons";
 import { agentSessions, dialog, kbd, openPairLink, openSession } from "./state";
 
-const IDLE_KEY = "harelay.dk.idleCollapsed";
+/** Collapsed project ids (and OTHER), so a fresh project starts open. */
+const SHUT_KEY = "harelay.dk.collapsed";
+const OTHER = "_other";
+function loadShut(): Set<string> {
+  try { const v = JSON.parse(localStorage.getItem(SHUT_KEY) ?? "[]"); return new Set(Array.isArray(v) ? v.filter((x) => typeof x === "string") : []); } catch { return new Set(); }
+}
 export const BOT_DELETE = (name: string) => `删除 Bot「${name}」？会归档它的主聊天和家目录里的会话（家目录里的文件保留）。`;
 
 function Section(props: { title: string; count?: number; tone?: string; onAdd?: () => void; addLabel?: string; collapsed?: boolean; onToggle?: () => void }) {
@@ -27,18 +32,21 @@ function Section(props: { title: string; count?: number; tone?: string; onAdd?: 
   );
 }
 
-function SessionRow(props: { a: AgentView; s: SessionView; active: boolean }) {
+/** `inProject`: listed under its project, which then need not be repeated. */
+function SessionRow(props: { a: AgentView; s: SessionView; active: boolean; inProject?: boolean }) {
   const { a, s } = props;
   const bot = a.bots.find((b) => b.id === s.botId);
-  const project = s.projectId ? a.projects.find((p) => p.id === s.projectId)?.name ?? "已移除的项目" : undefined;
   const title = sessionTitle(s);
+  // a bot home's directory name is an opaque id
+  const where = s.projectId ? a.projects.find((p) => p.id === s.projectId)?.name ?? "已移除的项目" : bot ? undefined : baseName(s.cwd);
+  const project = props.inProject || where === title ? undefined : where;
   const net = getNet();
   const rename = () => {
     dialog.value = { kind: "text", title: "重命名会话", label: "标题", value: title, maxLength: 80, onSubmit: (v) => net.updateSession(a.id, s.sid, { title: v.trim() }) };
   };
   return (
     <button
-      class={`dk-row dk-srow ${props.active ? "on" : ""}`}
+      class={`dk-row dk-srow ${props.inProject ? "sub" : ""} ${props.active ? "on" : ""}`}
       onClick={(e) => openSession(a.id, s.sid, e.metaKey || e.ctrlKey)}
       onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); openSession(a.id, s.sid, true); } }}
       onContextMenu={(e) => openMenu(e, [
@@ -47,7 +55,7 @@ function SessionRow(props: { a: AgentView; s: SessionView; active: boolean }) {
         "sep",
         { label: "归档", danger: true, onSelect: () => void run(() => net.updateSession(a.id, s.sid, { archived: true })) }, // its tab is pruned with the new index
       ])}
-      title={`${title}${project ? ` · ${project}` : ""}`}
+      title={`${title}${where ? ` · ${where}` : ""}\n${s.cwd}`}
     >
       {bot ? <BotAvatar bot={bot} /> : <HarnessGlyph harness={s.harness} />}
       <span class="name">{title}{project && <span class="meta"> · {project}</span>}</span>
@@ -60,20 +68,25 @@ function SessionRow(props: { a: AgentView; s: SessionView; active: boolean }) {
 export function Sidebar(props: { agent: AgentView; hidden?: boolean }) {
   const a = props.agent;
   const net = getNet();
-  const [idleShut, setIdleShut] = useState(() => localStorage.getItem(IDLE_KEY) === "1");
+  const [shut, setShut] = useState(loadShut);
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 60_000); return () => clearInterval(t); }, []); // relative times
 
-  // a filter on a project removed elsewhere would hide every session
-  const filter = a.projects.some((p) => p.id === store.projectFilter.value) ? store.projectFilter.value : null;
-  useEffect(() => { if (!filter && store.projectFilter.value) store.projectFilter.value = null; }, [filter]);
   const all = agentSessions(a);
-  const groups = groupSessions(filterSessions(all, { projectId: filter, search: store.search.value, projects: a.projects, bots: a.bots }));
+  const searching = store.search.value.trim() !== "";
+  const shown = filterSessions(all, { search: store.search.value, projects: a.projects, bots: a.bots });
+  const groups = sideGroups(shown, a.projects, a.bots);
+  const isShut = (id: string) => !searching && shut.has(id); // a search shows every match
   const tab = store.openTabs.value[store.activeTab.value];
   const activeSid = tab?.kind === "session" ? tab.sid : undefined;
   const st = agentStatus(a);
 
-  const toggleIdle = () => { setIdleShut(!idleShut); localStorage.setItem(IDLE_KEY, idleShut ? "0" : "1"); };
+  const toggle = (id: string) => {
+    const n = new Set(shut);
+    if (!n.delete(id)) n.add(id);
+    setShut(n);
+    localStorage.setItem(SHUT_KEY, JSON.stringify([...n]));
+  };
   const openBot = async (b: Bot) => {
     const sid = await run(() => net.openBot(a.id, b.id));
     if (sid) openSession(a.id, sid);
@@ -87,7 +100,6 @@ export function Sidebar(props: { agent: AgentView; hidden?: boolean }) {
       {
         label: "移除", danger: true, onSelect: () => {
           if (!confirm(`移除项目「${p.name}」？只删除记录，不动目录里的文件。`)) return;
-          if (store.projectFilter.value === p.id) store.projectFilter.value = null;
           void run(() => net.removeProject(a.id, p.id));
         },
       },
@@ -124,7 +136,6 @@ export function Sidebar(props: { agent: AgentView; hidden?: boolean }) {
     },
   ], true);
 
-  const GROUPS: [Group, string, string][] = [["needs", "需要你", "needs"], ["running", "运行中", "running"], ["idle", "空闲", ""]];
 
   return (
     <nav class="dk-side" aria-label="侧栏" hidden={props.hidden}>
@@ -137,17 +148,34 @@ export function Sidebar(props: { agent: AgentView; hidden?: boolean }) {
       </label>
 
       <div class="dk-side-scroll">
-        <Section title="项目" onAdd={() => { dialog.value = { kind: "project" }; }} addLabel="添加项目" />
-        {a.projects.length === 0 && <div class="dk-hint">添加项目后可按项目筛选会话</div>}
-        {a.projects.map((p) => (
-          <button key={p.id} class={`dk-row ${filter === p.id ? "on" : ""}`} aria-pressed={filter === p.id}
-            onClick={() => { store.projectFilter.value = filter === p.id ? null : p.id; }}
-            onContextMenu={(e) => projectMenu(e, p)} title={p.path}>
-            <span class="dk-pdot" style={{ background: p.color }} />
-            <span class="name">{p.name}</span>
-            {p.branch && <span class="meta mono">{p.branch}</span>}
-          </button>
+        {([["needs", "需要你"], ["running", "运行中"]] as const).map(([g, title]) => groups[g].length > 0 && (
+          <div key={g} role="group" aria-label={title}>
+            <Section title={title} count={groups[g].length} tone={g} />
+            {groups[g].map((s) => <SessionRow key={s.sid} a={a} s={s} active={activeSid === s.sid} />)}
+          </div>
         ))}
+
+        <Section title="项目" onAdd={() => { dialog.value = { kind: "project" }; }} addLabel="添加项目" />
+        {a.projects.length === 0 && <div class="dk-hint">添加项目后，它的会话会列在它下面</div>}
+        {a.projects.map((p) => {
+          const list = groups.byProject[p.id] ?? [];
+          const closed = isShut(p.id);
+          const alert = all.some((s) => s.projectId === p.id && s.state === "waiting_approval");
+          return (
+            <div key={p.id} role="group" aria-label={p.name}>
+              <button class="dk-row" aria-expanded={!closed} onClick={() => toggle(p.id)} onContextMenu={(e) => projectMenu(e, p)} title={p.path}>
+                <span class={`dk-caret lead ${closed ? "shut" : ""}`}><Icon name="chevron" size={12} /></span>
+                <span class="dk-pdot" style={{ background: p.color }} />
+                <span class="name">{p.name}</span>
+                {alert && <span class="dot bad" aria-label="有待审批" />}
+                {closed && list.length > 0 && <span class="meta">{list.length}</span>}
+                {p.branch && <span class="meta mono">{p.branch}</span>}
+              </button>
+              {!closed && list.map((s) => <SessionRow key={s.sid} a={a} s={s} inProject active={activeSid === s.sid} />)}
+              {!closed && !searching && list.length === 0 && <div class="dk-hint sub">没有空闲的会话</div>}
+            </div>
+          );
+        })}
 
         <Section title="Bots" onAdd={() => { dialog.value = { kind: "bot" }; }} addLabel="新建 Bot" />
         {a.bots.length === 0 && <div class="dk-hint">Bot 是带人设的常驻助手</div>}
@@ -164,20 +192,13 @@ export function Sidebar(props: { agent: AgentView; hidden?: boolean }) {
           );
         })}
 
-        {GROUPS.map(([g, title, tone]) => {
-          const list = groups[g];
-          if (g !== "idle" && list.length === 0) return null;
-          const shut = g === "idle" && idleShut;
-          return (
-            <div key={g} role="group" aria-label={title}>
-              <Section title={title} count={list.length} tone={tone} collapsed={shut} onToggle={g === "idle" ? toggleIdle : undefined} />
-              {!shut && list.map((s) => <SessionRow key={s.sid} a={a} s={s} active={activeSid === s.sid} />)}
-              {!shut && g === "idle" && list.length === 0 && (
-                <div class="dk-hint">{store.search.value || filter ? "没有匹配的会话" : "还没有会话"}</div>
-              )}
-            </div>
-          );
-        })}
+        {groups.other.length > 0 && (
+          <div role="group" aria-label="其它目录">
+            <Section title="其它目录" count={groups.other.length} collapsed={isShut(OTHER)} onToggle={() => toggle(OTHER)} />
+            {!isShut(OTHER) && groups.other.map((s) => <SessionRow key={s.sid} a={a} s={s} active={activeSid === s.sid} />)}
+          </div>
+        )}
+        {searching && shown.length === 0 && <div class="dk-hint">没有匹配的会话</div>}
       </div>
 
       <div class="dk-foot">
