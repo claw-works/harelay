@@ -1,6 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import { formatInput, toolPreview, type Item, type ToolGroup } from "../../lib/transcript";
+import { CopyButton } from "../CopyButton";
 
 export function ToolGroupView({ group, renderItem }: { group: ToolGroup; renderItem: (item: Item) => ComponentChildren }) {
   const [open, setOpen] = useState(false);
@@ -21,6 +22,7 @@ export function ToolGroupView({ group, renderItem }: { group: ToolGroup; renderI
 
 export function ToolItem(props: { item: Extract<Item, { kind: "tool" }> }) {
   const it = props.item;
+  const input = formatInput(it.input);
   return (
     <details class="tool">
       <summary>
@@ -30,8 +32,9 @@ export function ToolItem(props: { item: Extract<Item, { kind: "tool" }> }) {
           {it.result ? (it.result.ok ? "完成" : "失败") : it.stopped ? "已停止" : "执行中"}
         </span>
       </summary>
-      {it.input !== undefined && <pre class="mono">{formatInput(it.input)}</pre>}
+      {it.input !== undefined && <><pre class="mono">{input}</pre><CopyButton text={input} label="复制输入" /></>}
       {it.result && <pre class="mono">{it.result.output}</pre>}
+      {it.result?.output && <CopyButton text={it.result.output} label="复制输出" />}
     </details>
   );
 }

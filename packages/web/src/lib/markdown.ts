@@ -2,6 +2,7 @@ import { h, type ComponentChildren } from "preact";
 import { useMemo } from "preact/hooks";
 import { Lexer, type Token, type Tokens } from "marked";
 import { highlight } from "./highlight";
+import { CopyButton } from "../ui/CopyButton";
 
 /** Only these may become real links; anything else (local paths, file:line, javascript:) is shown as text with its target as a tooltip. */
 export const isWebUrl = (href: string) => /^https?:\/\//i.test(href);
@@ -14,21 +15,12 @@ const decode = (s: string) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: 
   return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
 });
 
-// briefly relabel the button in place: no hooks, so the tree stays a pure function of the text
-const copy = (text: string) => (e: { currentTarget: HTMLButtonElement }) => {
-  const b = e.currentTarget;
-  void navigator.clipboard.writeText(text).then(() => "已复制", () => "复制失败").then((m) => {
-    b.textContent = m;
-    setTimeout(() => { b.textContent = "复制"; }, 1500);
-  });
-};
-
 function codeBlock(key: number, text: string, info: string | undefined) {
   const lang = info?.split(/\s/)[0] || undefined;
   // the one HTML string we render: highlight() returns hljs's escaped output (same as the file viewer)
   const html = highlight(text, lang);
   return h("div", { key, class: "md-code" },
-    h("div", { class: "md-code-bar" }, h("span", null, lang ?? ""), h("button", { type: "button", class: "md-copy", onClick: copy(text) }, "复制")),
+    h("div", { class: "md-code-bar" }, h("span", null, lang ?? ""), h(CopyButton, { text, label: "复制代码" })),
     html === null ? h("pre", null, h("code", null, text)) : h("pre", { class: "hljs" }, h("code", { dangerouslySetInnerHTML: { __html: html } })));
 }
 

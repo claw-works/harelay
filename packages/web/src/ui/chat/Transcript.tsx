@@ -6,6 +6,7 @@ import { agentReady, sessionKey } from "../../lib/store";
 import { scopeLabel } from "../../lib/approval";
 import { buildTranscript, groupToolActivity, type Item } from "../../lib/transcript";
 import { ApprovalCard } from "./ApprovalCard";
+import { CopyButton } from "../CopyButton";
 import { ToolGroupView, ToolItem } from "./ToolItem";
 
 /** Fetches the session on first sight and syncs it whenever the computer becomes reachable (this also wakes a dormant one). */
@@ -38,9 +39,9 @@ function ItemView(props: { item: Item; pendingIds: Set<string>; busy: Set<string
   const it = props.item;
   switch (it.kind) {
     case "user":
-      return <div class="msg user">{it.text}</div>;
+      return <div class="msg user">{it.text}<CopyButton text={it.text} label="复制整条" /></div>;
     case "assistant":
-      return <div class="msg assistant"><Markdown text={it.text} /></div>;
+      return <div class="msg assistant"><Markdown text={it.text} /><CopyButton text={it.text} label="复制整条" /></div>;
     case "notice":
       return <div class={`notice ${it.tone}`}>{it.text}</div>;
     case "auto":
