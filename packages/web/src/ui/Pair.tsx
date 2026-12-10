@@ -31,10 +31,10 @@ export function Pair() {
   const [relayUp, setRelayUp] = useState(false);
   const [link, setLink] = useState("");
   const abort = useRef<AbortController | null>(null);
-  // came from the in-app scanner: start at once (the computer's y/N prompt is the real confirmation)
-  const auto = useMemo(() => { const a = scanned.auto; scanned.auto = false; return a; }, []);
-  const startRef = useRef<(() => void) | null>(null);
-  useEffect(() => { if (auto && payload) startRef.current?.(); }, []);
+  // came from the in-app scanner: name this client first, then pair; the work machine confirms after that
+  const fromScan = useMemo(() => { const a = scanned.auto; scanned.auto = false; return a; }, []);
+  const nameInput = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (fromScan) { nameInput.current?.focus(); nameInput.current?.select(); } }, []);
   useEffect(() => () => { abort.current?.abort(); }, []);
   useEffect(() => {
     if (phase !== "waiting" || !payload) return;
@@ -85,8 +85,6 @@ export function Pair() {
     }
   };
 
-  startRef.current = start;
-
   return (
     <>
       <Bar title="配对新工作机" back="/" />
@@ -103,15 +101,15 @@ export function Pair() {
           配对后，工作机终端会显示一个确认提示，里面的设备 ID 应该是 <span class="mono">{myId}</span>。核对一致后再在工作机上输入 y。
         </div>
         {already && <div class="sub">这台工作机已经配对过（{already.name}），再次配对会更新它。</div>}
-        <label class="sub" for="phone-name">本机名称（显示在工作机上）</label>
-        <input id="phone-name" value={name} onInput={(e) => setName(e.currentTarget.value)} maxLength={64} disabled={phase === "waiting"} />
+        <label class="sub" for="phone-name">给这个客户端起个名字（工作机上确认时会显示）</label>
+        <input id="phone-name" ref={nameInput} value={name} onKeyDown={(e) => { if (e.key === "Enter" && phase !== "waiting") void start(); }} onInput={(e) => setName(e.currentTarget.value)} maxLength={64} disabled={phase === "waiting"} />
         {phase === "waiting" ? (
           <div class="actions">
             <div class="sub" style={{ alignSelf: "center" }}>{relayUp ? "等待工作机上确认…" : "连接 relay…"}</div>
             <button class="ghost" onClick={() => { abort.current?.abort(); setPhase("ready"); }}>取消</button>
           </div>
         ) : (
-          <button onClick={start}>配对</button>
+          <button onClick={start}>确认并配对</button>
         )}
         {phase === "error" && <div class="banner error"><span>{error}</span></div>}
       </main>

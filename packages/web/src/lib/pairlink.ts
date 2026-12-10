@@ -1,6 +1,6 @@
 import { decodePairFragment } from "@harelay/protocol";
 
-/** Set by the scanner so the Pair page starts pairing right away (the computer still asks y/N). */
+/** Set by the scanner so the Pair page puts the cursor in the name field. */
 export const scanned = { auto: false };
 
 /**
