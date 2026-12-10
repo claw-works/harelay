@@ -1,10 +1,20 @@
-import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { signal, type Signal } from "@preact/signals";
+import { useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import { getNet, getQueue, run, store } from "../../app";
 import { shouldSend } from "../../lib/desktop";
 import { sessionKey } from "../../lib/store";
 
-/** Unsent text by sessionKey: the desktop pane remounts on every tab switch. */
-const drafts = new Map<string, string>();
+interface Draft { text: Signal<string>; sending: Signal<boolean>; revision: number }
+const drafts = new Map<string, Draft>();
+function getDraft(key: string): Draft {
+  const existing = drafts.get(key);
+  if (existing) return existing;
+  let text = "";
+  try { text = sessionStorage.getItem(key) ?? ""; } catch { /* Storage may be disabled. */ }
+  const draft = { text: signal(text), sending: signal(false), revision: 0 };
+  drafts.set(key, draft);
+  return draft;
+}
 
 /** `enterToSend`: Enter sends and Shift+Enter breaks the line (desktop); otherwise Ctrl/Cmd+Enter sends (phone). */
 export function Composer(props: { agentId: string; sid: string; enterToSend?: boolean }) {
@@ -12,8 +22,17 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
   const key = sessionKey(agentId, sid);
   const s = store.sessions.value[key];
   const a = store.agents.value[agentId];
-  const [text, setTextState] = useState(() => drafts.get(key) ?? "");
-  const setText = (t: string) => { setTextState(t); if (t) drafts.set(key, t); else drafts.delete(key); };
+  const draftKey = `harelay.draft.${key}`;
+  const draft = useMemo(() => getDraft(draftKey), [draftKey]);
+  const text = draft.text.value;
+  const setText = (value: string) => {
+    draft.revision++;
+    draft.text.value = value;
+    try {
+      if (value) sessionStorage.setItem(draftKey, value);
+      else sessionStorage.removeItem(draftKey);
+    } catch { /* The in-memory draft still survives navigation in this tab. */ }
+  };
   const input = useRef<HTMLTextAreaElement>(null);
   const visible = !!s && !!a && s.state !== "dead";
   useLayoutEffect(() => {
@@ -44,14 +63,24 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
   const idle = s.state === "idle" || s.state === "dormant";
   // while a turn runs, or others wait before it, a message joins the queue
   const queueing = !idle || queued.length > 0;
-  const canSend = text.trim().length > 0 && (queueing || a.reachable);
+  const canSend = !draft.sending.value && text.trim().length > 0 && (queueing || a.reachable);
   const send = async () => {
     const t = text.trim();
-    if (!canSend) return;
-    setText("");
-    if (queueing) return queue.add(key, t);
-    const ok = await run(() => net.send(agentId, sid, t).then(() => true));
-    if (!ok) setText(t);
+    if (!canSend || draft.sending.peek()) return;
+    if (queueing) {
+      queue.add(key, t);
+      setText("");
+      return;
+    }
+    const revision = draft.revision;
+    draft.sending.value = true;
+    try {
+      const ok = await run(() => net.send(agentId, sid, t).then(() => true));
+      // An acknowledgement can arrive after a tab switch or after the user edits the draft.
+      if (ok && draft.revision === revision) setText("");
+    } finally {
+      draft.sending.value = false;
+    }
   };
   const onKeyDown = (e: KeyboardEvent) => {
     if (shouldSend(e, !!props.enterToSend)) { e.preventDefault(); void send(); }
@@ -80,7 +109,7 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
         onInput={(e) => setText(e.currentTarget.value)}
         onKeyDown={onKeyDown}
       />
-      <button onClick={send} disabled={!canSend}>{queueing ? "排队" : "发送"}</button>
+      <button onClick={send} disabled={!canSend}>{draft.sending.value ? "发送中…" : queueing ? "排队" : "发送"}</button>
       {!idle && <button class="ghost" onClick={() => run(() => net.interrupt(agentId, sid))}>中断</button>}
     </div>
   );
