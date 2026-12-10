@@ -41,7 +41,8 @@ export class KiroAdapter implements HarnessAdapter {
     if (!Array.isArray(groups) || !groups.every(g => typeof g?.cwd === "string" && Array.isArray(g.sessions))) return undefined;
     const rows = new Map<string, HistoryEntry>();
     for (const group of groups) {
-      if (dir && dir !== group.cwd) continue;
+      // Compare resolved paths: on macOS /var and /tmp are symlinks, so Kiro's recorded cwd may differ from ours.
+      if (dir && dir !== group.cwd && dir !== await realpath(group.cwd).catch(() => group.cwd)) continue;
       for (const item of group.sessions) {
         if (!["v1", "v2", "v3"].includes(item?.source)) continue;
         if (item.executionTarget && item.executionTarget !== "local") continue;

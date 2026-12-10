@@ -1,6 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
+import { h } from "preact";
 import { renderToString } from "preact-render-to-string";
-import { isWebUrl, renderMarkdown } from "../src/lib/markdown";
+
+// preact-render-to-string can't run hooks under Preact 11; the real CopyButton uses them, so render a stand-in.
+mock.module("../src/ui/CopyButton", () => ({ CopyButton: (p: { label: string }) => h("button", { class: "copy-button" }, p.label) }));
+const { isWebUrl, renderMarkdown } = await import("../src/lib/markdown");
 
 const md = (s: string) => renderToString(renderMarkdown(s));
 
