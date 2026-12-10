@@ -26,6 +26,9 @@ main { flex: 1; padding: 16px; display: flex; flex-direction: column; gap: 16px;
 .banner.error { background: color-mix(in srgb, var(--bad) 18%, var(--panel)); }
 .banner.info { background: var(--panel); }
 .banner span { flex: 1; }
+.shortcut-help { position: fixed; z-index: 5; inset-inline: 12px; bottom: calc(12px + env(safe-area-inset-bottom));
+  max-width: 680px; margin: 0 auto; align-items: center; border: 1px solid var(--line); box-shadow: 0 4px 18px #0006; }
+.shortcut-close { width: 44px; height: 44px; padding: 0; background: transparent; color: var(--text); }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
 .list { display: flex; flex-direction: column; gap: 8px; }
 .row { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--panel);

@@ -4,6 +4,7 @@ import { navigate } from "../router";
 import { sessionTitle } from "../lib/store";
 import { soleAgent } from "../lib/mobile";
 import { pairPath, scanned } from "../lib/pairlink";
+import { useHomeShortcut } from "./HomeShortcut";
 import { QrScanner } from "./QrScanner";
 import { Bar, Banner, Link, StateBadge, agentStatus } from "./parts";
 
@@ -11,6 +12,7 @@ import { Bar, Banner, Link, StateBadge, agentStatus } from "./parts";
 let entered = location.pathname !== "/";
 
 export function Home() {
+  const shortcut = useHomeShortcut();
   const agents = Object.values(store.agents.value).sort((a, b) => a.name.localeCompare(b.name));
   useLayoutEffect(() => {
     const id = entered ? null : soleAgent(agents.map((a) => a.id));
@@ -39,8 +41,11 @@ export function Home() {
 
   return (
     <>
-      <Bar title="harelay" />
+      <Bar title="harelay">
+        {shortcut.available && <button class="ghost" onClick={shortcut.add}>添加到主屏幕</button>}
+      </Bar>
       <Banner />
+      {shortcut.help}
       <main>
         <div class="section-title">工作机</div>
         {agents.length === 0 ? (

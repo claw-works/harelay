@@ -8,6 +8,7 @@ import { Dialogs } from "./desktop/dialogs/Host";
 import { Icon } from "./desktop/icons";
 import { SideList } from "./desktop/SideList";
 import { dialog } from "./desktop/state";
+import { useHomeShortcut } from "./HomeShortcut";
 import { Bar, Banner, agentStatus } from "./parts";
 
 const machinePath = (id: string) => `/m/${encodeURIComponent(id)}`;
@@ -30,6 +31,7 @@ function Overlays(props: { a: AgentView }) {
 
 /** A work machine on the phone: the sidebar's grouped list at touch size, a switcher in the title, a floating new-session button. */
 export function Machine(props: { agentId: string }) {
+  const shortcut = useHomeShortcut();
   const a = store.agents.value[props.agentId];
   const ready = agentReady(a);
   useEffect(() => { if (a) store.setActiveAgent(a.id); }, [a?.id]); // the wide layout opens the same machine
@@ -54,13 +56,16 @@ export function Machine(props: { agentId: string }) {
   const more = () => {
     sheet.value = {
       title: a.name,
-      items: [{
-        label: "移除这台工作机", danger: true, onSelect: () => {
-          if (!confirm(`从当前客户端移除「${a.name}」？工作机上的配对记录需要用 harelay unpair 另行删除。`)) return;
-          deleteAgent(a.id);
-          navigate("/");
+      items: [
+        ...(shortcut.available ? [{ label: "添加到主屏幕", onSelect: shortcut.add }] : []),
+        {
+          label: "移除这台工作机", danger: true, onSelect: () => {
+            if (!confirm(`从当前客户端移除「${a.name}」？工作机上的配对记录需要用 harelay unpair 另行删除。`)) return;
+            deleteAgent(a.id);
+            navigate("/");
+          },
         },
-      }],
+      ],
     };
   };
 
@@ -78,6 +83,7 @@ export function Machine(props: { agentId: string }) {
         <button class="dk-icon" aria-label="更多" aria-haspopup="menu" onClick={more}>⋯</button>
       </header>
       <Banner />
+      {shortcut.help}
       <main class="mb-main">
         {st.cls !== "on" && <div class="sub">{st.text}</div>}
         <label class="dk-search">
