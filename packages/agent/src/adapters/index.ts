@@ -1,8 +1,10 @@
+import { basename } from "node:path";
 import type { Config } from "../store";
 import { AcpAdapter } from "./acp";
 import { ClaudeAdapter } from "./claude";
 import { CodexAdapter } from "./codex";
 import { FakeAdapter } from "./fake";
+import { KiroAdapter } from "./kiro";
 import type { HarnessAdapter } from "./types";
 
 export const DEFAULT_ACP = { kiro: { command: "kiro-cli", args: ["acp"] } };
@@ -23,7 +25,11 @@ export function buildAdapters(config: Config, env: Record<string, string | undef
   } else {
     list.push(new ClaudeAdapter(config.claude));
   }
-  list.push(new CodexAdapter(), ...Object.entries(acp).map(([name, c]) => new AcpAdapter(name, c)));
+  list.push(new CodexAdapter());
+  for (const [name, c] of Object.entries(acp)) {
+    const kiro = name === "kiro" && basename(c.command) === "kiro-cli" && c.args?.length === 1 && c.args[0] === "acp";
+    list.push(kiro ? new KiroAdapter(c.command) : new AcpAdapter(name, c));
+  }
   if (env.HARELAY_FAKE === "1") list.push(new FakeAdapter());
   return list;
 }
