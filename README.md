@@ -1,136 +1,147 @@
 # harelay
 
-harelay lets you control coding harnesses (Claude Code, Kiro, and similar) running on your own computer from your phone, without exposing the computer to the internet. The phone and the computer both connect outbound to a small relay. Everything they say to each other is end-to-end encrypted, so the relay, which you can host anywhere and do not need to trust, only forwards opaque ciphertext.
+在手机或电脑浏览器里使用工作机上的 Claude Code、Codex 和 Kiro。**Relay server** 提供网页并转发加密消息，**工作机 agent** 在本地项目目录中运行编码工具（harness）。两个进程可以部署在同一台服务器，也可以分开部署。工作机只需能连出到 relay。
 
-## Architecture
+## 1. 启动 relay server
 
-```
- phone PWA  <──── E2E encrypted ────>  agent (your computer)
-     │                                      │
-     └──── wss ────>   relay   <──── wss ───┘
-                  (routes by device id,
-                   sees only ciphertext)
-```
-
-- `packages/protocol`: crypto (Ed25519 identities, sealed boxes), message types, relay client.
-- `packages/relay`: stateless `Bun.serve` WebSocket relay; authenticates devices by challenge and forwards boxes.
-- `packages/agent`: runs on your computer; manages harness sessions, talks to paired phones.
-- `packages/web`: the phone PWA (Preact + Vite); reuses `packages/protocol` in the browser.
-
-## Status
-
-The core pipeline (pairing, encrypted transport, session management, streaming, approvals) and the phone PWA (`packages/web`, Chinese UI) work end to end. Real harness adapters (Claude Code, Codex, Kiro via ACP) are registered by default; a fake demo harness is available with `HARELAY_FAKE=1`.
-
-## Requirements
-
-- [bun](https://bun.sh) >= 1.3.3 (runtime and package manager)
-
-## Quick start
+以下命令用 Bun 1.4.5 验证。要从源码在本机试用，在终端执行下面的命令。如果 relay 和工作机分开，两边分别准备源码和依赖。部署到服务器可直接使用文中「生产部署」提供的可执行文件构建步骤。
 
 ```sh
-bun install
+git clone https://github.com/claw-works/harelay.git
+cd harelay
+bun install --frozen-lockfile
+bun run serve
+```
 
-# 1. run a relay
-bun run relay            # env: HOST (127.0.0.1), PORT (15478), STATIC_DIR (serve the PWA),
-                         #      TRUST_PROXY=1 when behind a reverse proxy that sets X-Forwarded-For
+打开 <http://127.0.0.1:15478> 应能看到网页。`serve` 构建网页，并在同一端口提供首页、配对页 `/pair` 和 WebSocket 端点 `/ws`。`bun run relay` 默认只启动 WebSocket，适用于单独托管网页的场景。
 
-# 2. on your computer
+## 2. 启动工作机
+
+在工作机上，用拥有项目目录和 harness 登录凭据的用户打开第二个终端，进入仓库根目录。选择客户端和工作机**都能访问**的 relay 地址。
+
+| 使用场景 | 传给 `--relay` 的地址 |
+| --- | --- |
+| relay、agent 和浏览器都在本机 | `ws://127.0.0.1:15478/ws` |
+| 手机、另一台电脑或远程工作机 | `wss://relay.example.com/ws`，替换成客户端可访问且配置了 HTTPS 的域名 |
+
+```sh
 bun run agent init --relay ws://127.0.0.1:15478/ws --name mybox
-bun run agent pair       # shows a one-time QR code (valid 5 minutes); confirm the device with y/N
-bun run agent start      # connect to the relay and serve sessions
-
-# manage paired phones
-bun run agent peers
-bun run agent unpair <id-prefix|name>
+bun run agent start
 ```
 
-Agent state (identity key, config, paired peers) lives in `~/.harelay`; set `HARELAY_HOME` to use another directory. For public use put a TLS reverse proxy (Caddy, nginx) in front of the relay and use a `wss://` URL.
+首次 `init` 创建工作机身份和配置，之后启动只需 `start`。看到 `online` 表示已连接，`harnesses:` 后面会列出可用工具。使用真实模型前，先在同一用户下配置好对应工具的登录凭据。只想验证消息收发，可以用 `HARELAY_FAKE=1 bun run agent start` 启动，建会话时选 `fake`，发送 `hello` 会收到 `echo: hello`。
 
-### `harelay` command and running in the background
+手机上的 `127.0.0.1` 指向手机自己。即使 relay 和 agent 都在同一台服务器，给手机配对时也要用手机可访问的域名。已有工作机可重新执行带新地址的 `init`，它会沿用原身份。重启 agent 后，用新地址生成配对链接。
+
+## 3. 配对手机或电脑浏览器
+
+保持 relay 和 agent 运行，在**工作机上**以同一用户打开交互式终端。进入仓库根目录执行下面的命令。
 
 ```sh
-(cd packages/agent && bun link)   # once: puts `harelay` on your PATH (same as `bun run agent`)
-
-# keep the agent running after you close the terminal / SSH session
-nohup harelay start > ~/harelay-agent.log 2>&1 &
-
-tail -f ~/harelay-agent.log       # watch it
-pkill -f "harelay start"          # stop it (do this before starting it again; two agents compete)
+bun run agent pair
 ```
 
-`harelay pair` can run while the agent is running. `nohup` doesn't survive a reboot; for that use a systemd user service or tmux.
+1. 手机扫描终端里的二维码，或在要配对的浏览器打开终端打印的完整链接。链接一次有效，5 分钟后过期。
+2. 在网页上给客户端起名，点击「确认并配对」。核对终端显示的名称和设备 ID 与网页的「本机 ID」一致，然后在工作机终端输入 `y`。
+3. 网页会进入这台工作机。点击「添加项目」，填入工作机上的项目绝对路径。用项目右侧的「⋯」新建会话或续接外部会话。
 
-## Real harnesses
+```sh
+bun run agent peers                 # 查看已配对的设备及 ID
+bun run agent unpair '我的手机'      # 可使用唯一的名称或 ID 前缀，撤销立即生效
+```
 
-`bun run agent start` registers `claude` (Claude Code via the Agent SDK), `codex` (`codex app-server`) and `kiro` (`kiro-cli acp`), and prints the ones that are actually available, e.g. `harnesses: claude, codex, kiro`. Set `HARELAY_FAKE=1` to also register the demo harness.
+`init`、`start` 和 `pair` 共用 `~/.harelay`。如设置了 `HARELAY_HOME`，所有终端和后台服务都需要指向同一个目录。每个工作机身份只运行一个 `start` 进程。
 
-Approvals depend on each harness's own permission policy, so the phone only sees what the harness asks about:
+## 生产部署（可执行文件）
 
-- Claude: your Claude Code permission rules apply; tools they auto-allow never prompt.
-- Codex: runs with on-request approvals and a workspace-write sandbox, so writes inside the project do not prompt; only out-of-sandbox actions and network access do.
-- Kiro: per your Kiro configuration.
+### 构建和分发
 
-Add these keys to `$HARELAY_HOME/config.json` (keep the existing `relay`, `name` and `projects`). `projects` lists project paths pinned to the top of the phone's project picker. Full example:
+在与目标机操作系统和 CPU 架构匹配的构建机上执行。以下命令已用 Bun 1.4.5 在 Linux x86_64 验证，relay 构建使用 `bun build --asset` 内嵌网页。
+
+```sh
+bun install --frozen-lockfile
+bun run build
+```
+
+| 构建产物 | 复制到哪里 | 用途 |
+| --- | --- | --- |
+| `dist/harelay-relay` | relay 主机 | 同一个可执行文件提供网页、配对页和 WebSocket |
+| `dist/harelay` | 每台工作机 | 提供 `init`、`start`、`pair`、`peers` 和 `unpair` |
+
+也可单独运行 `bun run build:relay` 或 `bun run build:agent`。目标机运行 harelay 只需对应的可执行文件，无需复制源码、网页目录或安装 Bun。工作机按需安装 `claude`、`codex`、`kiro-cli` 并完成登录，确保 agent 的 `PATH` 包含这些命令及其运行依赖。
+
+下面以同一台 Linux 服务器承担两个角色为例。将构建产物和仓库中的 `deploy/systemd/` 复制到服务器后，从包含 `dist/` 和 `deploy/` 的目录执行。分机部署时，在各自主机只安装和启用对应的文件。
+
+```sh
+install -d "$HOME/.local/bin" "$HOME/.config/systemd/user"
+install -m 755 dist/harelay-relay dist/harelay "$HOME/.local/bin/"
+install -m 644 deploy/systemd/harelay-*.service "$HOME/.config/systemd/user/"
+systemctl --user daemon-reload
+systemctl --user enable --now harelay-relay.service
+curl --fail http://127.0.0.1:15478/pair
+```
+
+### 让手机通过 HTTPS 访问 relay
+
+将域名解析到 relay 的反向代理，允许访问 80/443。下面的 Caddy 配置假设代理和 relay 同机。将域名替换为自己的域名，加载配置后，Caddy 会申请 TLS 证书并转发网页和 WebSocket。
+
+```caddyfile
+relay.example.com {
+    reverse_proxy 127.0.0.1:15478
+}
+```
+
+用浏览器打开 `https://relay.example.com` 验证网页。relay 默认监听 `127.0.0.1:15478`，可通过 `HOST` 和 `PORT` 更改。只有 relay 接受的连接全部来自设置 `X-Forwarded-For` 的可信代理时，才应设置 `TRUST_PROXY=1`，使限流按客户端 IP 计算。`STATIC_DIR` 可指定替代内置网页的静态目录。
+
+### 启动工作机服务并配对
+
+在工作机以日常使用 harness 的用户运行。将示例域名替换为实际域名后，初始化工作机并启动服务。
+
+```sh
+"$HOME/.local/bin/harelay" init --relay wss://relay.example.com/ws --name mybox
+systemctl --user daemon-reload
+systemctl --user enable --now harelay-agent.service
+journalctl --user -u harelay-agent.service -n 30 --no-pager
+"$HOME/.local/bin/harelay" pair
+```
+
+在网页和工作机上完成第 3 节的确认即可。若日志中的 `harnesses:` 缺少预期工具，用 `command -v claude`、`command -v codex` 或 `command -v kiro-cli` 找到安装目录。将该目录加入 `harelay-agent.service` 的 `Environment=PATH=…`，执行 `systemctl --user daemon-reload` 和 `systemctl --user restart harelay-agent.service`。有自定义 `HARELAY_HOME` 时也要在此服务中设置它。
+
+需要开机后自动运行且退出 SSH 后继续服务时，在相应主机执行 `loginctl enable-linger "$(id -un)"`（可能需要管理员权限）。升级时保留工作机的 `~/.harelay` 和 harness 自身的配置、历史目录，重新构建并安装二进制，在会话空闲时重启对应服务。
+
+## 工作机配置
+
+可以在 `~/.harelay/config.json`（或 `$HARELAY_HOME/config.json`）中补充项目候选目录、Claude 可执行路径和自定义 ACP 工具。下面是示例，保留自己初始化时写入的域名和名称。修改后重启 agent。
 
 ```json
 {
   "relay": "wss://relay.example.com/ws",
   "name": "mybox",
-  "projects": ["/Users/me/work/app", "/Users/me/work/site"],
-  "claude": { "executable": "/path/to/claude" },
+  "projects": ["/home/me/projects/app"],
+  "claude": { "executable": "/home/me/.local/bin/claude" },
   "acp": { "myagent": { "command": "my-agent", "args": ["acp"] } }
 }
 ```
 
-Any ACP agent can be added under `acp`; its key becomes the harness name (`claude`, `codex` and `fake` are reserved).
+`projects` 中的目录会出现在「添加项目」的候选列表。源码版 Claude 默认使用 Agent SDK 附带的 CLI，可执行文件版默认从 `PATH` 找 `claude`。`claude.executable` 可以指定其他路径。Codex 使用 `codex app-server`，Kiro 使用 `kiro-cli acp`。自定义 ACP 名称须避开 `claude`、`codex` 和 `fake`。
 
-Real smoke test (costs a few tokens; skipped unless `HARELAY_REAL=1`, and per harness if unavailable):
-
-```sh
-HARELAY_REAL=1 bun run test packages/agent/test/real.test.ts
-```
-
-## Try the phone UI locally
-
-Everything below binds to 127.0.0.1 only.
+## 开发和测试
 
 ```sh
-bun install
-bun run serve            # builds the PWA and serves it from the relay at http://127.0.0.1:15478
+bun run dev          # relay 在 15478，支持热更新的 Vite 网页在 5173
+# 工作机仍按第 2 节启动，在另一个终端为开发网页配对
+bun run agent pair --web http://127.0.0.1:5173
 
-# in another terminal
-export HARELAY_HOME=$(mktemp -d)/h
-bun run agent init --relay ws://127.0.0.1:15478/ws --name mybox
-bun run agent pair       # open the printed http://127.0.0.1:15478/pair#… link in your browser, then confirm with y
-HARELAY_FAKE=1 bun run agent start   # enables the fake demo harness ("fake")
-```
-
-In the fake harness (needs `HARELAY_FAKE=1`), any message is echoed back; `approve <command>` asks for an approval; `crash` ends the session so you can try resuming it.
-
-For UI development with hot reload, run `bun run dev` (relay on 15478 + Vite on 5173) and pair with
-`bun run agent pair --web http://127.0.0.1:5173`.
-
-To simulate two computers, repeat the agent steps in another terminal with a different `HARELAY_HOME`.
-
-## Testing
-
-```sh
-bun run test        # all packages
 bun run typecheck
+bun run test
 ```
 
-The `test` script sets `NO_PROXY`/`no_proxy` for `127.0.0.1,localhost`, because an HTTP proxy configured on the machine otherwise breaks loopback fetches.
+`--web` 只设置配对网页的地址。浏览器仍然连接 `init --relay` 配置的 WebSocket 地址。需要使用真实模型验证时，运行 `HARELAY_REAL=1 bun run test packages/agent/test/real.test.ts`，可能产生模型调用费用。
 
-## Security model
+代码按角色放在 `packages/relay`、`packages/agent`、`packages/web`。设备身份、加密协议和 relay 客户端在 `packages/protocol`。
 
-- All application messages are end-to-end encrypted between paired devices; the relay sees only ciphertext plus routing metadata (device ids, timing, sizes).
-- Devices authenticate to the relay with an Ed25519 challenge; messages carry timestamps and ids and are checked for replay.
-- Pairing requires the one-time token from the QR code (shown only on your computer) and an explicit y/N confirmation on that computer. Unpaired devices are ignored, and `unpair` takes effect without a restart.
-- Harness trust:
-  - Claude sessions load the target project's `.claude/settings*.json` (hooks and allow rules) without a trust prompt. Only start sessions in projects you trust: a cloned repo's settings can run commands without phone approval. Kiro project config carries the same class of risk.
-  - Harness child processes inherit the agent's environment (they need credentials). Do not run the agent with secrets in its environment that harnesses should not see.
-  - Codex runs with workspace-write: writes inside the project do not prompt. harelay refuses project directories that contain its own state directory (`$HARELAY_HOME`).
-- Known limitations:
-  - No forward secrecy: a leaked device key exposes traffic encrypted to it.
-  - If the relay serves the PWA, you must trust the relay to serve honest code; a malicious relay could serve a PWA that leaks keys.
-  - The relay can see who talks to whom and when, and can drop or delay messages.
+## 安全模型
+
+- 工作机和浏览器通过 Ed25519 身份验证，配对后的应用消息端到端加密。relay 可以看到设备 ID、通信时间与大小，也可以丢弃或延迟消息。协议没有前向保密性，设备私钥泄露会影响历史密文。
+- 浏览器从托管网页的主机加载客户端代码，因此需要信任网页发布者。工作机私钥、已配对设备及项目记录保存在工作机状态目录中，备份时请保护其访问权限。
+- 编码工具继承 agent 的用户权限、凭据和环境变量。仅在信任的项目上启动会话，项目内的 hooks 或工具配置可能执行命令。网页显示的审批取决于所选模式和工具自身的策略。Codex 默认使用 `on-request` 和 `workspace-write`，允许直接写入工作区。
