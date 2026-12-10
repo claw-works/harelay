@@ -165,14 +165,11 @@ main.session { padding-bottom: 96px; }
 .dk-caret { display: inline-grid; margin-left: auto; padding-right: 4px; transition: transform .15s; }
 .dk-caret.shut { transform: rotate(-90deg); }
 .dk-caret.lead { margin: 0 -2px 0 -2px; padding: 0; color: var(--dim); }
-.dk-srow.sub, .dk-hint.sub { padding-left: 30px; }
+.dk-srow.sub { padding-left: 30px; }
 .dk-hint { color: var(--dim); opacity: .7; font-size: 12px; padding: 2px 8px 4px; }
-.dk-prow { position: relative; display: flex; align-items: center; }
-.dk-prow .dk-row { padding-right: 34px; }
-.dk-padd { position: absolute; right: 2px; width: 24px; height: 24px; opacity: 0; }
-.dk-prow:hover .dk-padd, .dk-padd:focus-visible { opacity: 1; }
-.dk-hint-btn { display: block; width: 100%; text-align: left; border: 0; background: none; cursor: pointer; font: inherit; font-size: 12px; }
-.dk-hint-btn:hover { opacity: 1; color: var(--text, inherit); }
+.dk-prow { display: flex; align-items: center; }
+.dk-prow .dk-row { flex: 1; min-width: 0; }
+.dk-prow .dk-more { font-size: 18px; letter-spacing: 1px; }
 .dk-row { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 8px; margin: 1px 0; border: 0; border-radius: 6px;
   background: transparent; color: var(--text); text-align: left; }
 .dk-row:hover { background: var(--hover); }
@@ -348,14 +345,10 @@ header.bar .mb-title h1 { flex: 0 1 auto; }
 .mb .dk-search input { height: 44px; padding: 0 12px 0 32px; }
 .mb .dk-sec { height: 44px; margin-top: 8px; font-size: 13px; }
 .mb .dk-icon, .mb .dk-icon.sm { width: 44px; height: 44px; border-radius: 10px; }
-.mb .dk-more { font-size: 18px; letter-spacing: 1px; }
 .mb .dk-row { height: 48px; gap: 10px; padding: 0 10px; font-size: 15px; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .mb .dk-row .meta, .mb .dk-row .time { font-size: 12.5px; }
-.mb .dk-prow .dk-row { padding-right: 10px; }
-.mb .dk-padd { position: static; opacity: 1; }
-.mb .dk-srow.sub, .mb .dk-hint.sub { padding-left: 36px; }
+.mb .dk-srow.sub { padding-left: 36px; }
 .mb .dk-hint { font-size: 13px; padding: 4px 10px 6px; }
-.mb .dk-hint-btn { min-height: 44px; font-size: 14px; }
 .mb .dk-av { width: 26px; height: 26px; font-size: 15px; border-radius: 7px; }
 .mb .dk-pdot { width: 10px; height: 10px; }
 .mb-fab { position: fixed; z-index: 3; right: calc(16px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom));

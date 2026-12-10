@@ -4,7 +4,7 @@ import { getNet, run, store } from "../../app";
 import { filterSessions, relativeTime, sideGroups } from "../../lib/desktop";
 import { longPress } from "../../lib/mobile";
 import { baseName, sessionKey, sessionTitle, type AgentView, type SessionView } from "../../lib/store";
-import { openMenu, sheet, type MenuItem } from "./ContextMenu";
+import { openMenu, openMenuAt, sheet, type MenuItem } from "./ContextMenu";
 import { BotAvatar, HarnessIcon, Icon, StatusIcon } from "./icons";
 import { agentSessions, dialog, openSession } from "./state";
 
@@ -78,11 +78,14 @@ function menuOn(touch: boolean, title: string, items: () => MenuItem[]) {
   };
 }
 
-/** The visible way to a row's menu on a touch screen (a long press is not discoverable). */
-function More(props: { title: string; items: () => MenuItem[] }) {
+function More(props: { title: string; items: () => MenuItem[]; touch: boolean }) {
   return (
     <button class="dk-icon dk-more" aria-label={`${props.title} 的操作`} aria-haspopup="menu"
-      onClick={() => { sheet.value = { title: props.title, items: props.items() }; }}>⋯</button>
+      onClick={(e) => {
+        const items = props.items();
+        if (props.touch) sheet.value = { title: props.title, items };
+        else openMenuAt(e.currentTarget, items);
+      }}>⋯</button>
   );
 }
 
@@ -125,7 +128,7 @@ function SessionRow(props: { a: AgentView; s: SessionView; active: boolean; inPr
       <StatusIcon state={s.state} waking={!!store.waking.value[sessionKey(s.agentId, s.sid)]} />
     </button>
   );
-  return touch ? <div class="dk-prow">{row}<More title={title} items={items} /></div> : row;
+  return touch ? <div class="dk-prow">{row}<More title={title} items={items} touch /></div> : row;
 }
 
 /**
@@ -185,16 +188,9 @@ export function SideList(props: { a: AgentView; activeSid?: string; touch?: bool
                 {closed && list.length > 0 && <span class="meta">{list.length}</span>}
                 {p.branch && <span class="meta mono">{p.branch}</span>}
               </button>
-              <button class="dk-icon dk-padd" aria-label={`在 ${p.name} 新建会话`} title="新建会话" onClick={() => { dialog.value = { kind: "new", target: `p:${p.id}` }; }}><Icon name="plus" size={14} /></button>
-              {touch && <More title={p.name} items={items} />}
+              <More title={p.name} items={items} touch={touch} />
             </div>
-            {!closed && !searching && (
-              <button class="dk-hint sub dk-hint-btn" onClick={() => { dialog.value = { kind: "resume", agentId: a.id, project: p }; }}>续接外部会话</button>
-            )}
             {!closed && list.map((s) => row(s, true))}
-            {!closed && !searching && list.length === 0 && (
-              <button class="dk-hint sub dk-hint-btn" onClick={() => { dialog.value = { kind: "new", target: `p:${p.id}` }; }}>＋ 新建会话</button>
-            )}
           </div>
         );
       })}
@@ -213,7 +209,7 @@ export function SideList(props: { a: AgentView; activeSid?: string; touch?: bool
             <span class="meta">{b.harness}</span>
           </button>
         );
-        return touch ? <div key={b.id} class="dk-prow">{bot}<More title={b.name} items={items} /></div> : bot;
+        return touch ? <div key={b.id} class="dk-prow">{bot}<More title={b.name} items={items} touch /></div> : bot;
       })}
 
       {groups.other.length > 0 && (
