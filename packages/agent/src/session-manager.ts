@@ -236,6 +236,7 @@ export class SessionManager {
     await new Promise((r) => setImmediate(r));
     l.replaying = false;
     l.flushDeltas?.();
+    l.bufferingPage = false;
     if (!ended && l.session === session && this.sessions.get(l.sid) === l && (l.state === "dormant" || l.state === "dead")) this.setState(l, "idle");
   }
 
@@ -331,7 +332,9 @@ export class SessionManager {
 
   async send(sid: string, text: string, images: ChatImage[] = []): Promise<void> {
     if (typeof text !== "string") throw new HarelayError("bad_request", "text must be a string");
-    if (this.get(sid).state === "dormant") await this.wake(sid);
+    const waking = this.waking.get(sid);
+    if (waking) await waking;
+    else if (this.get(sid).state === "dormant") await this.wake(sid);
     const l = this.alive(sid);
     if (l.state !== "idle") throw new HarelayError("busy", "a turn is already running; wait or interrupt");
     if (images.length && !l.session!.supportsImages) throw new HarelayError("bad_request", "当前 harness 不支持图片输入");
@@ -374,6 +377,8 @@ export class SessionManager {
       // A paged reader will receive the requested suffix after wake. Keep replay out of the live stream.
       if (page.limit) d.bufferingPage = true;
       try { await this.wake(sid); } finally { d.bufferingPage = false; }
+    } else if (d.bufferingPage) {
+      await this.waking.get(sid);
     }
     const l = this.get(sid);
     const r = l.ring.since(Math.floor(Number(lastSeq) || 0), page.before, page.limit);
@@ -429,7 +434,7 @@ export class SessionManager {
       if (r && !r.titleLocked && r.title === DEFAULT_TITLE && title) this.reg.patchSession(l.sid, { title });
     }
     const seq = l.ring.push(ev);
-    if (l.bufferingPage && l.state === "dormant" && ev.k !== "session_state" && ev.k !== "approval_request") return;
+    if (l.bufferingPage && ev.k !== "session_state" && ev.k !== "approval_request" && ev.k !== "approval_resolved") return;
     try {
       this.broadcast({ t: "event", sid: l.sid, seq, ev, epoch: l.epoch });
     } catch (e) {

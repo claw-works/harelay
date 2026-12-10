@@ -319,6 +319,30 @@ test("idle sessions go back to dormant after idleMs; busy ones stay", async () =
   await sm.closeAll();
 });
 
+test("a cold paged sync keeps even multi-turn replay out of live broadcasts", async () => {
+  const reg = new Registry({ home: newHome(), debounceMs: 0 });
+  reg.upsertSession({ id: "s", harness: "h", cwd: CWD, title: "t", resumeId: "r", createdAt: 1, updatedAt: 1 });
+  const q = new AsyncQueue<HarnessEvent>();
+  for (let i = 0; i < 80; i++) {
+    q.push({ k: "text", text: String(i) });
+    q.push({ k: "turn_end", status: "completed" });
+  }
+  const adapter: HarnessAdapter = {
+    name: "h", available: async () => true, listSessions: async () => [],
+    start: async () => ({ resumeId: Promise.resolve("r"), events: q, send() {}, interrupt: async () => {}, respondApproval() {}, close: async () => q.end() }),
+  };
+  const broadcast: AgentToPhone[] = [];
+  const sm = new SessionManager({ adapters: [adapter], broadcast: (m) => broadcast.push(m), registry: reg });
+  try {
+    const page = await sm.sync("s", 0, undefined, { limit: 10 });
+    expect(page.events).toHaveLength(10);
+    expect(page.hasEarlier).toBe(true);
+    expect(broadcast.filter((m) => m.t === "event").map((m) => m.ev.k)).toEqual(["session_state"]);
+    await sm.send("s", "live");
+    expect(broadcast.some((m) => m.t === "event" && m.ev.k === "user_text" && m.ev.text === "live")).toBe(true);
+  } finally { await sm.closeAll(); }
+});
+
 test("coalesced replay deltas are flushed before a wake reports idle", async () => {
   const reg = new Registry({ home: newHome(), debounceMs: 0 });
   reg.upsertSession({ id: "s-1", harness: "h", cwd: CWD, title: "t", resumeId: "r1", createdAt: 1, updatedAt: 1 });
