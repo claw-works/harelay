@@ -100,7 +100,7 @@ details.tool pre { margin: 8px 0 0; max-height: 280px; overflow: auto; white-spa
 .composer { position: sticky; bottom: 0; display: flex; gap: 8px; align-items: end; padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
   background: var(--bg); border-top: 1px solid var(--line); }
 .composer button { flex: none; white-space: nowrap; }
-.composer textarea { min-height: 44px; max-height: 160px; flex: 1 1 0; min-width: 0; }
+.composer textarea { field-sizing: content; min-height: 44px; max-height: 160px; flex: 1 1 0; min-width: 0; overflow-y: auto; }
 .composer { flex-wrap: wrap; }
 .queue { flex: 0 0 100%; display: flex; flex-direction: column; gap: 4px; }
 .queue .sub { display: flex; align-items: center; gap: 8px; }
@@ -219,7 +219,7 @@ main.session { padding-bottom: 96px; }
 .dk .approval .actions > * { flex: none; min-width: 88px; padding: 7px 14px; border-radius: 8px; }
 .dk-resume { max-width: 880px; margin: 0 auto 16px; padding: 0 32px; }
 .dk-pane .composer { position: static; width: 100%; max-width: 880px; margin: 0 auto; padding: 8px 32px 18px; background: transparent; border: 0; }
-.dk .composer textarea { field-sizing: content; min-height: 44px; max-height: 200px; padding: 11px 14px; border-radius: 10px; font-size: 14px; }
+.dk .composer textarea { max-height: 200px; padding: 11px 14px; border-radius: 10px; font-size: 14px; }
 .dk .composer button { height: 44px; padding: 0 18px; border-radius: 10px; }
 .dk-empty { align-items: center; justify-content: center; }
 .dk-empty-in { width: min(440px, 90%); display: flex; flex-direction: column; gap: 6px; }

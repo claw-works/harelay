@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { getNet, getQueue, run, store } from "../../app";
 import { shouldSend } from "../../lib/desktop";
 import { sessionKey } from "../../lib/store";
@@ -14,7 +14,28 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
   const a = store.agents.value[agentId];
   const [text, setTextState] = useState(() => drafts.get(key) ?? "");
   const setText = (t: string) => { setTextState(t); if (t) drafts.set(key, t); else drafts.delete(key); };
-  if (!s || !a || s.state === "dead") return null;
+  const input = useRef<HTMLTextAreaElement>(null);
+  const visible = !!s && !!a && s.state !== "dead";
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (!field || CSS.supports("field-sizing", "content")) return;
+    // Older browsers need to remeasure both after edits and when the same draft wraps at a new width.
+    let width = field.offsetWidth;
+    const fit = () => {
+      field.style.height = "auto";
+      const borders = field.offsetHeight - field.clientHeight;
+      field.style.height = `${field.scrollHeight + borders}px`;
+    };
+    fit();
+    const observer = new ResizeObserver(() => {
+      if (width === field.offsetWidth) return;
+      width = field.offsetWidth;
+      fit();
+    });
+    observer.observe(field);
+    return () => observer.disconnect();
+  }, [visible, text]);
+  if (!visible) return null;
   const net = getNet();
   const queue = getQueue();
   const queued = queue.queued.value[key] ?? [];
@@ -51,6 +72,7 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
         </div>
       )}
       <textarea
+        ref={input}
         rows={1}
         aria-label="消息"
         value={text}
