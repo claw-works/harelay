@@ -320,16 +320,18 @@ export class Net {
     return r.sid;
   }
 
-  async send(agentId: DeviceId, sid: string, text: string, image?: ChatImage) {
-    const msg: Req = image ? { t: "send_image", sid, text, image } : { t: "send", sid, text };
-    if (image && new TextEncoder().encode(JSON.stringify(msg)).length > 750 * 1024)
+  async send(agentId: DeviceId, sid: string, text: string, images: ChatImage[] = []) {
+    let msg: Req = { t: "send", sid, text };
+    if (images.length === 1) msg = { t: "send_image", sid, text, image: images[0] };
+    if (images.length > 1) msg = { t: "send_images", sid, text, images };
+    if (images.length && new TextEncoder().encode(JSON.stringify(msg)).length > 750 * 1024)
       throw new RequestError("too_large", "图片和文字超出单条消息大小限制，请缩短文字后再试");
     this.store.markWaking(agentId, sid);
     try {
       await this.request(agentId, msg);
     } catch (e) {
-      if (image && e instanceof RequestError && e.code === "bad_request" && e.message.includes("unknown message type"))
-        throw new RequestError("bad_request", "这台工作机的 harelay 版本尚未支持发图，请更新工作机后再试");
+      if (images.length && e instanceof RequestError && e.code === "bad_request" && e.message.includes("unknown message type"))
+        throw new RequestError("bad_request", "这台工作机的 harelay 版本尚未支持这种图片消息，请更新工作机后再试");
       throw e;
     } finally { this.store.clearWaking(agentId, sid); } // the agent answers once the harness is up
   }

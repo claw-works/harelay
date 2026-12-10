@@ -30,7 +30,7 @@ export interface HarnessSession {
   /** The harness's own session id; may resolve only after the first turn starts. */
   readonly resumeId: Promise<string>;
   readonly supportsImages?: boolean;
-  send(text: string, image?: ChatImage): void;
+  send(text: string, images?: ChatImage[]): void;
   interrupt(): Promise<void>;
   respondApproval(approvalId: string, decision: Decision, message?: string): void;
   close(): Promise<void>;

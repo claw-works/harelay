@@ -1,4 +1,4 @@
-import { isChatImage } from "@harelay/protocol";
+import { isChatImage, MAX_IMAGES_PER_MESSAGE } from "@harelay/protocol";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
@@ -272,7 +272,12 @@ export class Agent {
         return reply({ t: "ok", reqId: m.reqId });
       case "send_image":
         if (!isChatImage(m.image)) throw new HarelayError("bad_request", "图片格式无效或超过大小限制");
-        await this.sessions.send(m.sid, m.text, m.image);
+        await this.sessions.send(m.sid, m.text, [m.image]);
+        return reply({ t: "ok", reqId: m.reqId });
+      case "send_images":
+        if (!Array.isArray(m.images) || !m.images.length || m.images.length > MAX_IMAGES_PER_MESSAGE || !m.images.every(isChatImage))
+          throw new HarelayError("bad_request", "图片数量、格式或大小无效");
+        await this.sessions.send(m.sid, m.text, m.images);
         return reply({ t: "ok", reqId: m.reqId });
       case "interrupt":
         await this.sessions.interrupt(m.sid);

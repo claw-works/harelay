@@ -142,11 +142,11 @@ class ClaudeSession implements HarnessSession {
 
   readonly supportsImages = true;
 
-  send(text: string, image?: ChatImage) {
+  send(text: string, images: ChatImage[] = []) {
     this.interrupted = false; // a late interrupt after the last result must not mislabel this turn
-    const content = image ? [
+    const content = images.length ? [
       ...(text ? [{ type: "text" as const, text }] : []),
-      { type: "image" as const, source: { type: "base64" as const, media_type: image.mimeType, data: image.data } },
+      ...images.map(({ mimeType, data }) => ({ type: "image" as const, source: { type: "base64" as const, media_type: mimeType, data } })),
     ] : text;
     this.input.push({ type: "user", message: { role: "user", content }, parent_tool_use_id: null } as SDKUserMessage);
   }

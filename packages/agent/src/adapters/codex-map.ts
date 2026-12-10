@@ -1,3 +1,4 @@
+import { imagePreviews } from "@harelay/protocol";
 import type { HarnessEvent } from "@harelay/protocol";
 import type { Thread, ThreadItem } from "./codex-types";
 
@@ -48,9 +49,10 @@ export function mapCodexHistory(thread: Thread): HarnessEvent[] {
   for (const turn of thread.turns ?? []) {
     for (const item of turn.items) {
       if (item.type === "userMessage") {
-        const text = (item as Extract<ThreadItem, { type: "userMessage" }>).content.map((c) => ("text" in c ? c.text : "")).filter(Boolean).join("\n");
-        const hasImage = (item as Extract<ThreadItem, { type: "userMessage" }>).content.some((c) => c.type === "image" || c.type === "localImage");
-        evs.push({ k: "user_text", text, ...(hasImage && { image: {} }) });
+        const { content } = item as Extract<ThreadItem, { type: "userMessage" }>;
+        const text = content.map((c) => ("text" in c ? c.text : "")).filter(Boolean).join("\n");
+        const images = content.filter((c) => c.type === "image" || c.type === "localImage").map(() => ({}));
+        evs.push({ k: "user_text", text, ...imagePreviews(images) });
       } else if (item.type === "agentMessage") evs.push({ k: "text", text: (item as Extract<ThreadItem, { type: "agentMessage" }>).text });
       else if (item.type === "commandExecution" || item.type === "fileChange") evs.push(...toolCall(item), ...toolResult(item));
     }

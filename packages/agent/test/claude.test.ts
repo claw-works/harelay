@@ -88,12 +88,16 @@ async function until(s: HarnessSession, k: HarnessEvent["k"]): Promise<HarnessEv
 let s: HarnessSession | undefined;
 afterEach(async () => { await s?.close(); s = undefined; });
 
-test("a photo is a native SDK image block, including a turn without text", async () => {
+test("multiple photos become ordered native SDK image blocks in one turn without text", async () => {
   const f = fake(CHAT);
   s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/work" });
-  s.send("", { mimeType: "image/png", data: "iVBORw0KGgo=", preview: "/9j/" });
+  s.send("", [{ mimeType: "image/png", data: "iVBORw0KGgo=", preview: "/9j/" },
+    { mimeType: "image/jpeg", data: "/9j/1234", preview: "/9j/" }]);
   await until(s, "turn_end");
-  expect(f.prompts[0]).toMatchObject({ message: { content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } }] } });
+  expect(f.prompts[0]).toMatchObject({ message: { content: [
+    { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } },
+    { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "/9j/1234" } },
+  ] } });
 });
 
 test("plain chat streams text and resolves resumeId from the first message", async () => {

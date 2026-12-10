@@ -1,3 +1,4 @@
+import { imagePreviews } from "@harelay/protocol";
 import { existsSync, mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
@@ -327,16 +328,16 @@ export class SessionManager {
     if (!lowered) this.reg.patchSession(sid, patch);
   }
 
-  async send(sid: string, text: string, image?: ChatImage): Promise<void> {
+  async send(sid: string, text: string, images: ChatImage[] = []): Promise<void> {
     if (typeof text !== "string") throw new HarelayError("bad_request", "text must be a string");
     if (this.get(sid).state === "dormant") await this.wake(sid);
     const l = this.alive(sid);
     if (l.state !== "idle") throw new HarelayError("busy", "a turn is already running; wait or interrupt");
-    if (image && !l.session!.supportsImages) throw new HarelayError("bad_request", "当前 harness 不支持图片输入");
-    this.emit(l, { k: "user_text", text, ...(image && { image: { preview: image.preview } }) });
+    if (images.length && !l.session!.supportsImages) throw new HarelayError("bad_request", "当前 harness 不支持图片输入");
+    this.emit(l, { k: "user_text", text, ...imagePreviews(images.map(({ preview }) => ({ preview }))) });
     this.setState(l, "running");
     try {
-      l.session!.send(text, image);
+      l.session!.send(text, images);
     } catch (e) {
       this.emit(l, { k: "turn_end", status: "failed", error: e instanceof Error ? e.message : String(e) });
       this.setState(l, "idle");
@@ -416,7 +417,7 @@ export class SessionManager {
     if (!clamped) ev = clampEvent(ev);
     if (ev.k === "user_text") {
       const r = this.reg.session(l.sid);
-      const title = [...ev.text.replace(/\s+/g, " ").trim()].slice(0, 40).join("") || (ev.image ? "图片" : "");
+      const title = [...ev.text.replace(/\s+/g, " ").trim()].slice(0, 40).join("") || (ev.image || ev.images?.length ? "图片" : "");
       if (r && !r.titleLocked && r.title === DEFAULT_TITLE && title) this.reg.patchSession(l.sid, { title });
     }
     const seq = l.ring.push(ev);

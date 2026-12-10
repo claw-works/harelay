@@ -1,15 +1,15 @@
 import { signal, type Signal } from "@preact/signals";
-import { isChatImage, type ChatImage } from "@harelay/protocol";
+import { isChatImage, MAX_IMAGES_PER_MESSAGE, type ChatImage } from "@harelay/protocol";
 import { useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import { getNet, getQueue, run, store } from "../../app";
 import { shouldSend } from "../../lib/desktop";
-import { prepareChatImage } from "../../lib/chat-image";
+import { fitChatImages, prepareChatImage } from "../../lib/chat-image";
 import { sessionKey } from "../../lib/store";
 import { Icon } from "../desktop/icons";
 
 interface Draft {
-  text: Signal<string>; image: Signal<ChatImage | undefined>; sending: Signal<boolean>;
-  preparing: Signal<boolean>; imageNote: Signal<string>; revision: number;
+  text: Signal<string>; images: Signal<ChatImage[]>; sending: Signal<boolean>;
+  preparing: Signal<number>; pending: Promise<void>; imageNote: Signal<string>; revision: number;
 }
 const drafts = new Map<string, Draft>();
 function getDraft(key: string): Draft {
@@ -17,13 +17,14 @@ function getDraft(key: string): Draft {
   if (existing) return existing;
   let text = "";
   try { text = sessionStorage.getItem(key) ?? ""; } catch { /* Storage may be disabled. */ }
-  let image: ChatImage | undefined;
+  let images: ChatImage[] = [];
   try {
     const saved: unknown = JSON.parse(sessionStorage.getItem(key + ".image") ?? "null");
-    if (isChatImage(saved)) image = saved;
+    if (isChatImage(saved)) images = [saved]; // drafts from the single-image composer
+    else if (Array.isArray(saved) && saved.length <= MAX_IMAGES_PER_MESSAGE && saved.every(isChatImage)) images = saved;
   } catch { /* Ignore a missing or damaged attachment. */ }
-  const draft: Draft = { text: signal(text), image: signal<ChatImage | undefined>(image), sending: signal(false),
-    preparing: signal(false), imageNote: signal(""), revision: 0 };
+  const draft: Draft = { text: signal(text), images: signal(images), sending: signal(false),
+    preparing: signal(0), pending: Promise.resolve(), imageNote: signal(""), revision: 0 };
   drafts.set(key, draft);
   return draft;
 }
@@ -37,7 +38,7 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
   const draftKey = `harelay.draft.${key}`;
   const draft = useMemo(() => getDraft(draftKey), [draftKey]);
   const text = draft.text.value;
-  const image = draft.image.value;
+  const images = draft.images.value;
   const setText = (value: string) => {
     draft.revision++;
     draft.text.value = value;
@@ -48,22 +49,34 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
   };
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const setImage = (value?: ChatImage) => {
-    draft.image.value = value;
+  const setImages = (value: ChatImage[]) => {
+    draft.images.value = value;
     draft.imageNote.value = "";
     try {
-      sessionStorage.removeItem(draftKey + ".image");
-      if (value) sessionStorage.setItem(draftKey + ".image", JSON.stringify(value));
-    } catch { if (value) draft.imageNote.value = "浏览器空间不足，刷新前请先发送这张图片。"; }
+      if (value.length) sessionStorage.setItem(draftKey + ".image", JSON.stringify(value));
+      else sessionStorage.removeItem(draftKey + ".image");
+    } catch {
+      // Avoid restoring an older set of attachments if the updated draft exceeds storage quota.
+      try { sessionStorage.removeItem(draftKey + ".image"); } catch { /* Storage may be disabled. */ }
+      draft.imageNote.value = "浏览器无法保存图片草稿，刷新前请先发送。";
+    }
   };
-  const attach = async (files: File[]) => {
-    if (!files.length || draft.preparing.peek()) return;
-    if (files.length > 1) { draft.imageNote.value = "每条消息可以附一张图片。"; return; }
-    draft.preparing.value = true;
-    draft.imageNote.value = "";
-    try { setImage(await prepareChatImage(files[0])); }
-    catch (e) { draft.imageNote.value = e instanceof Error ? e.message : "无法读取图片"; }
-    finally { draft.preparing.value = false; }
+  const attach = (files: File[]) => {
+    if (!files.length) return;
+    if (draft.images.peek().length + draft.preparing.peek() + files.length > MAX_IMAGES_PER_MESSAGE) {
+      draft.imageNote.value = `每条消息最多可以附 ${MAX_IMAGES_PER_MESSAGE} 张图片。`;
+      return;
+    }
+    draft.preparing.value += files.length;
+    // Serialize batches so a second paste while decoding appends in the order it was received.
+    draft.pending = draft.pending.then(async () => {
+      try {
+        const added: ChatImage[] = [];
+        for (const file of files) added.push(await prepareChatImage(file));
+        setImages(await fitChatImages([...draft.images.peek(), ...added]));
+      } catch (e) { draft.imageNote.value = e instanceof Error ? e.message : "无法读取图片"; }
+      finally { draft.preparing.value -= files.length; }
+    });
   };
   const paste = (e: ClipboardEvent) => {
     const data = e.clipboardData;
@@ -111,26 +124,24 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
   const idle = s.state === "idle" || s.state === "dormant";
   // while a turn runs, or others wait before it, a message joins the queue
   const queueing = !idle || queued.length > 0;
-  const canSend = !draft.preparing.value && !draft.sending.value && (!!text.trim() || !!image) && (queueing || a.reachable);
+  const canSend = !draft.preparing.value && !draft.sending.value && (!!text.trim() || images.length > 0) && (queueing || a.reachable);
   const send = async () => {
     const t = text.trim();
     if (!canSend || draft.sending.peek() || draft.preparing.peek()) return;
     if (queueing) {
-      queue.add(key, t, image);
+      queue.add(key, t, images);
       setText("");
-      setImage();
+      setImages([]);
       return;
     }
     const revision = draft.revision;
     draft.sending.value = true;
-    try {
-      const ok = await run(() => net.send(agentId, sid, t, image).then(() => true));
-      // An acknowledgement can arrive after a tab switch or after the user edits the draft.
+    draft.pending = run(() => net.send(agentId, sid, t, images).then(() => true)).then(ok => {
+      // A paste arriving before the acknowledgement appends to the next draft.
       if (ok && draft.revision === revision) setText("");
-      if (ok && draft.image.peek() === image) setImage();
-    } finally {
-      draft.sending.value = false;
-    }
+      if (ok) setImages([]);
+    }).finally(() => { draft.sending.value = false; });
+    await draft.pending;
   };
   const onKeyDown = (e: KeyboardEvent) => {
     if (shouldSend(e, !!props.enterToSend)) { e.preventDefault(); void send(); }
@@ -144,25 +155,28 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
           </div>
           {queued.map((q, i) => (
             <div key={i} class="queue-item">
-              <span>{q.image ? "[图片] " : ""}{q.text}</span>
+              <span>{q.images?.length ? `[${q.images.length} 张图片] ` : ""}{q.text}</span>
               <button class="ghost" aria-label={`取消排队：${q.text.slice(0, 40) || "图片"}`} onClick={() => queue.remove(key, i)}>✕</button>
             </div>
           ))}
         </div>
       )}
-      {image && <div class="attachment">
-        <img src={`data:image/jpeg;base64,${image.preview}`} alt="待发送的图片" />
-        <button class="ghost" aria-label="移除图片" onClick={() => setImage()} disabled={draft.preparing.value}>移除</button>
+      {images.length > 0 && <div class="attachments" role="group" aria-label="待发送的图片">
+        {images.map((image, i) => <div class="attachment" key={i}>
+          <img src={`data:image/jpeg;base64,${image.preview}`} alt={`待发送的图片 ${i + 1}`} />
+          <button type="button" class="ghost" aria-label={`移除第 ${i + 1} 张图片`} disabled={!!draft.preparing.value || draft.sending.value}
+            onClick={() => setImages(images.filter((_, index) => index !== i))}>✕</button>
+        </div>)}
       </div>}
-      {(draft.preparing.value || draft.imageNote.value) && <div class="attachment-note sub" role="status">
+      {(!!draft.preparing.value || draft.imageNote.value) && <div class="attachment-note sub" role="status">
         {draft.preparing.value ? "正在处理图片…" : draft.imageNote.value}
       </div>}
-      <input hidden type="file" ref={picker} accept="image/*" onChange={(e) => {
+      <input hidden multiple type="file" ref={picker} accept="image/*" onChange={(e) => {
         const files = Array.from(e.currentTarget.files ?? []);
         e.currentTarget.value = "";
         void attach(files);
       }} />
-      <button type="button" class="ghost attach-image" aria-label="上传图片" title="上传图片" disabled={draft.preparing.value}
+      <button type="button" class="ghost attach-image" aria-label="上传图片" title="上传图片" disabled={draft.sending.value}
         onClick={() => picker.current?.click()}><Icon name="image" size={20} /></button>
       <textarea
         ref={input}

@@ -46,8 +46,8 @@ class FakeSession implements HarnessSession {
 
   readonly supportsImages = true;
 
-  send(text: string, image?: ChatImage) {
-    void this.run(image ? [text, "[图片]"].filter(Boolean).join(" ") : text);
+  send(text: string, images: ChatImage[] = []) {
+    void this.run([text, ...images.map(() => "[图片]")].filter(Boolean).join(" "));
   }
 
   private async run(text: string) {

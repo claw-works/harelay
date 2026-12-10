@@ -76,19 +76,25 @@ test("pair, refresh, start a session, chat", async () => {
   await until(() => texts(store, agentId, sid).includes("echo: hi") && session(store, agentId, sid).state === "idle");
 });
 
-test("image-only messages reach the harness and only a thumbnail is synced back", async () => {
+test("single and multi-image messages reach the harness with only thumbnails synced back", async () => {
   const { store, net } = phone();
   const { agentId } = await pairedAgent([net], "box-image");
   const sid = await net.startSession(agentId, "fake", PROJ);
   const image = { mimeType: "image/png" as const, data: "iVBORw0KGgo=", preview: "/9j/" };
-  await expect(net.send(agentId, sid, "", { ...image, data: "broken" })).rejects.toMatchObject({ code: "bad_request" });
-  await net.send(agentId, sid, "", image);
+  await expect(net.send(agentId, sid, "", [image, { ...image, data: "broken" }])).rejects.toMatchObject({ code: "bad_request" });
+  await net.send(agentId, sid, "", [image]);
   net.setTranscripts([sessionKey(agentId, sid)]);
   await net.sync(agentId, sid);
   expect(texts(store, agentId, sid)).toContain("echo: [图片]");
   expect(session(store, agentId, sid).events.filter(({ ev }) => ev.k === "user_text").map(({ ev }) => ev)).toEqual([
     { k: "user_text", text: "", image: { preview: image.preview } },
   ]);
+  await net.send(agentId, sid, "both", [image, { ...image, preview: "/9j/abcd" }]);
+  await net.sync(agentId, sid);
+  expect(texts(store, agentId, sid)).toContain("echo: both [图片] [图片]");
+  expect(session(store, agentId, sid).events.map(({ ev }) => ev)).toContainEqual({
+    k: "user_text", text: "both", images: [{ preview: image.preview }, { preview: "/9j/abcd" }],
+  });
 });
 
 test("projects and history load into the store", async () => {

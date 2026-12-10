@@ -197,7 +197,7 @@ class CodexSession implements HarnessSession {
 
   readonly supportsImages = true;
 
-  send(text: string, image?: ChatImage) {
+  send(text: string, images: ChatImage[] = []) {
     this.turnOpen = true;
     this.lastError = undefined;
     // shortcut: clearing the model omits it, so the thread keeps the last one until it is reopened; send the isDefault model if that matters.
@@ -207,8 +207,8 @@ class CodexSession implements HarnessSession {
     this.wasYolo ||= yolo;
     this.turnYolo = yolo;
     const input = [
-      ...(text || !image ? [{ type: "text", text, text_elements: [] }] : []),
-      ...(image ? [{ type: "image", url: `data:${image.mimeType};base64,${image.data}` }] : []),
+      ...(text || !images.length ? [{ type: "text", text, text_elements: [] }] : []),
+      ...images.map(({ mimeType, data }) => ({ type: "image", url: `data:${mimeType};base64,${data}` })),
     ];
     this.turnStart = this.rpc.request("turn/start", { threadId: this.threadId, input, ...policy, ...model }).then(
       (r) => { const id = r?.turn?.id; if (id && !this.ended.has(id)) this.currentTurnId ??= id; },

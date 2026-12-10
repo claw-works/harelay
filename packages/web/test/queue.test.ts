@@ -18,20 +18,20 @@ function setup(fail = false) {
   const q = createQueue(store, async (_a, _s, text, image) => {
     if (fail) throw new Error("busy");
     sent.push(text);
-    if (image) images.push(image);
+    if (image) images.push(...image);
   }, (e) => errors.push(e));
   return { store, q, sent, images, errors, ev, state, key: sessionKey("A", "s1") };
 }
 const tick = () => Bun.sleep(0);
 
-test("a queued image-only message keeps its attachment until the next turn", async () => {
+test("a queued image-only message keeps both attachments until the next turn", async () => {
   const { q, key, sent, images, state } = setup();
   const image = { mimeType: "image/png" as const, data: "iVBORw0KGgo=", preview: "/9j/" };
-  q.add(key, "", image);
+  q.add(key, "", [image, image]);
   expect(images).toEqual([]);
   state("idle");
   await tick();
-  expect(images).toEqual([image]);
+  expect(images).toEqual([image, image]);
   expect(sent).toEqual([""]);
   expect(q.queued.value[key]).toBeUndefined();
 });

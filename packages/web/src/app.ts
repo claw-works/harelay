@@ -21,7 +21,7 @@ export function initApp() {
   }
   if (reset) banner.value = { tone: "error", text: "本机身份已损坏并已重置，需要重新配对所有工作机" };
   net = new Net(identity, store, { cache: localStorage });
-  queue = createQueue(store, (agentId, sid, text, image) => net.send(agentId, sid, text, image), (e) => {
+  queue = createQueue(store, (agentId, sid, text, images) => net.send(agentId, sid, text, images), (e) => {
     banner.value = { tone: "error", text: `排队的消息没有发出：${e instanceof Error ? e.message : String(e)}` };
   });
   effect(() => {

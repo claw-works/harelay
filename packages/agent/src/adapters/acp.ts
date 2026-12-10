@@ -186,7 +186,7 @@ class AcpSession implements HarnessSession {
 
   get supportsImages() { return this.caps.promptCapabilities?.image === true; }
 
-  send(text: string, image?: ChatImage): void {
+  send(text: string, images: ChatImage[] = []): void {
     // ACP has no system-prompt field: the persona rides on the session's first successful prompt.
     if (this.instructions) text = `[角色设定]\n${this.instructions}\n[/角色设定]\n\n${text}`;
     const turn: Turn = {
@@ -200,8 +200,8 @@ class AcpSession implements HarnessSession {
     };
     this.turn = turn;
     const prompt = [
-      ...(text || !image ? [{ type: "text", text }] : []),
-      ...(image ? [{ type: "image", mimeType: image.mimeType, data: image.data }] : []),
+      ...(text || !images.length ? [{ type: "text", text }] : []),
+      ...images.map(({ mimeType, data }) => ({ type: "image", mimeType, data })),
     ];
     this.rpc.request("session/prompt", { sessionId: this.id, prompt }, 0).then(
       (r) => { this.instructions = undefined; turn.end(stopReasonToTurnEnd(r?.stopReason)); },
