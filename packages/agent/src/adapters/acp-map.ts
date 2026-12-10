@@ -21,6 +21,7 @@ export function mapAcpUpdate(u: Json): HarnessEvent[] {
     case "agent_message_chunk":
       return u.content?.type === "text" && typeof u.content.text === "string" ? [{ k: "text_delta", text: u.content.text }] : [];
     case "user_message_chunk": // only seen while session/load replays history
+      if (u.content?.type === "image") return [{ k: "user_text", text: "", image: {} }];
       return u.content?.type === "text" && typeof u.content.text === "string" ? [{ k: "user_text", text: u.content.text }] : [];
     case "tool_call": // a replayed tool_call may already carry its final status
       return [{ k: "tool_call", callId: String(u.toolCallId), tool: str(u.title) ?? str(u.kind) ?? "tool", input: u.rawInput ?? null }, ...toolResult(u)];

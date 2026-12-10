@@ -39,7 +39,12 @@ function ItemView(props: { item: Item; pendingIds: Set<string>; busy: Set<string
   const it = props.item;
   switch (it.kind) {
     case "user":
-      return <div class="msg user">{it.text}<CopyButton text={it.text} label="复制整条" /></div>;
+      return <div class="msg user">
+        {it.image && (it.image.preview
+          ? <img class="chat-image" src={`data:image/jpeg;base64,${it.image.preview}`} alt="已发送的图片" />
+          : <span class="sent-image-label">[图片]</span>)}
+        {it.text}{it.text && <CopyButton text={it.text} label="复制整条" />}
+      </div>;
     case "assistant":
       return <div class="msg assistant"><Markdown text={it.text} /><CopyButton text={it.text} label="复制整条" /></div>;
     case "notice":

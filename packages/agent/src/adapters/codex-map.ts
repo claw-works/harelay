@@ -49,7 +49,8 @@ export function mapCodexHistory(thread: Thread): HarnessEvent[] {
     for (const item of turn.items) {
       if (item.type === "userMessage") {
         const text = (item as Extract<ThreadItem, { type: "userMessage" }>).content.map((c) => ("text" in c ? c.text : "")).filter(Boolean).join("\n");
-        evs.push({ k: "user_text", text });
+        const hasImage = (item as Extract<ThreadItem, { type: "userMessage" }>).content.some((c) => c.type === "image" || c.type === "localImage");
+        evs.push({ k: "user_text", text, ...(hasImage && { image: {} }) });
       } else if (item.type === "agentMessage") evs.push({ k: "text", text: (item as Extract<ThreadItem, { type: "agentMessage" }>).text });
       else if (item.type === "commandExecution" || item.type === "fileChange") evs.push(...toolCall(item), ...toolResult(item));
     }

@@ -42,6 +42,18 @@ const outcomes = (evs: HarnessEvent[]) => answers(evs).map((a) => a.result?.outc
 const turnEnds = (evs: HarnessEvent[]) => evs.filter((e) => e.k === "turn_end");
 const texts = (evs: HarnessEvent[]) => evs.flatMap((e) => (e.k === "text_delta" ? [e.text] : []));
 
+test("ACP image prompts follow the negotiated image capability", async () => {
+  const a = adapter({ initialize: [{ reply: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } } } }],
+    "session/prompt": [chunk("$line"), { reply: { stopReason: "end_turn" } }] });
+  const s = await a.start({ cwd: "/w" });
+  expect(s.supportsImages).toBe(true);
+  const { evs } = collect(s);
+  s.send("", { mimeType: "image/png", data: "iVBORw0KGgo=", preview: "/9j/" });
+  await until(() => turnEnds(evs).length === 1);
+  expect(JSON.parse(texts(evs)[0]).params.prompt).toEqual([{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" }]);
+  expect((await adapter({}).start({ cwd: "/w" })).supportsImages).toBe(false);
+});
+
 test("new + prompt streams text and ends completed; messages carry jsonrpc 2.0; _kiro notifications ignored", async () => {
   const a = adapter({ "session/prompt": [
     { notify: { method: "_kiro/sessions/changed", params: { sessionId: "$params.sessionId" } } },

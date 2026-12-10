@@ -1,5 +1,5 @@
 import { tmpdir } from "node:os";
-import type { ApprovalKind, Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
+import type { ApprovalKind, Decision, HarnessEvent, ChatImage, ModelInfo, SessionInfo } from "@harelay/protocol";
 import { AsyncQueue } from "../util/async-queue";
 import type { HarnessAdapter, HarnessSession, SessionConfig } from "./types";
 
@@ -44,8 +44,10 @@ class FakeSession implements HarnessSession {
     this.resumeId = Promise.resolve(id);
   }
 
-  send(text: string) {
-    void this.run(text);
+  readonly supportsImages = true;
+
+  send(text: string, image?: ChatImage) {
+    void this.run(image ? [text, "[图片]"].filter(Boolean).join(" ") : text);
   }
 
   private async run(text: string) {

@@ -1,4 +1,4 @@
-import type { Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
+import type { Decision, HarnessEvent, ChatImage, ModelInfo, SessionInfo } from "@harelay/protocol";
 import { insideProject } from "../paths";
 import { AsyncQueue } from "../util/async-queue";
 import { childEnv } from "../util/env";
@@ -195,7 +195,9 @@ class CodexSession implements HarnessSession {
     });
   }
 
-  send(text: string) {
+  readonly supportsImages = true;
+
+  send(text: string, image?: ChatImage) {
     this.turnOpen = true;
     this.lastError = undefined;
     // shortcut: clearing the model omits it, so the thread keeps the last one until it is reopened; send the isDefault model if that matters.
@@ -204,7 +206,11 @@ class CodexSession implements HarnessSession {
     const yolo = this.config.approval === "yolo", policy = yolo ? YOLO : this.wasYolo ? SAFE : {};
     this.wasYolo ||= yolo;
     this.turnYolo = yolo;
-    this.turnStart = this.rpc.request("turn/start", { threadId: this.threadId, input: [{ type: "text", text, text_elements: [] }], ...policy, ...model }).then(
+    const input = [
+      ...(text || !image ? [{ type: "text", text, text_elements: [] }] : []),
+      ...(image ? [{ type: "image", url: `data:${image.mimeType};base64,${image.data}` }] : []),
+    ];
+    this.turnStart = this.rpc.request("turn/start", { threadId: this.threadId, input, ...policy, ...model }).then(
       (r) => { const id = r?.turn?.id; if (id && !this.ended.has(id)) this.currentTurnId ??= id; },
       (e) => this.endTurn({ k: "turn_end", status: "failed", error: e instanceof Error ? e.message : String(e) }),
     );

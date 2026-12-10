@@ -30,6 +30,18 @@ async function collect(s: HarnessSession, stop: (evs: HarnessEvent[]) => boolean
   return out;
 }
 
+test("an image and its caption are sent in the same turn/start", async () => {
+  const a = fake({ ...newThread, "turn/start": [
+    { reply: { turn: { id: "u1" } } }, N("item/agentMessage/delta", { delta: "$line" }), done(),
+  ] });
+  const s = await a.start({ cwd: "/work" });
+  s.send("caption", { mimeType: "image/png", data: "iVBORw0KGgo=", preview: "/9j/" });
+  const [event] = await collect(s);
+  expect(event.k === "text_delta" && JSON.parse(event.text).params.input).toEqual([
+    { type: "text", text: "caption", text_elements: [] }, { type: "image", url: "data:image/png;base64,iVBORw0KGgo=" },
+  ]);
+});
+
 test("available() checks the command", async () => {
   expect(await new CodexAdapter({ command: "bun" }).available()).toBe(true);
   expect(await new CodexAdapter({ command: "no-such-codex-binary-xyz" }).available()).toBe(false);

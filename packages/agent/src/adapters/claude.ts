@@ -2,7 +2,7 @@ import { tmpdir } from "node:os";
 import type {
   CanUseTool, Options, PermissionMode, PermissionResult, Query, SDKUserMessage, getSessionMessages, listSessions, query,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { ApprovalLevel, Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
+import type { ApprovalLevel, ChatImage, Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
 import { withTimeout } from "../errors";
 import { AsyncQueue } from "../util/async-queue";
 import { childEnv } from "../util/env";
@@ -140,9 +140,15 @@ class ClaudeSession implements HarnessSession {
     });
   };
 
-  send(text: string) {
+  readonly supportsImages = true;
+
+  send(text: string, image?: ChatImage) {
     this.interrupted = false; // a late interrupt after the last result must not mislabel this turn
-    this.input.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null } as SDKUserMessage);
+    const content = image ? [
+      ...(text ? [{ type: "text" as const, text }] : []),
+      { type: "image" as const, source: { type: "base64" as const, media_type: image.mimeType, data: image.data } },
+    ] : text;
+    this.input.push({ type: "user", message: { role: "user", content }, parent_tool_use_id: null } as SDKUserMessage);
   }
 
   async interrupt() {

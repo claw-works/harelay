@@ -76,6 +76,21 @@ test("pair, refresh, start a session, chat", async () => {
   await until(() => texts(store, agentId, sid).includes("echo: hi") && session(store, agentId, sid).state === "idle");
 });
 
+test("image-only messages reach the harness and only a thumbnail is synced back", async () => {
+  const { store, net } = phone();
+  const { agentId } = await pairedAgent([net], "box-image");
+  const sid = await net.startSession(agentId, "fake", PROJ);
+  const image = { mimeType: "image/png" as const, data: "iVBORw0KGgo=", preview: "/9j/" };
+  await expect(net.send(agentId, sid, "", { ...image, data: "broken" })).rejects.toMatchObject({ code: "bad_request" });
+  await net.send(agentId, sid, "", image);
+  net.setTranscripts([sessionKey(agentId, sid)]);
+  await net.sync(agentId, sid);
+  expect(texts(store, agentId, sid)).toContain("echo: [图片]");
+  expect(session(store, agentId, sid).events.filter(({ ev }) => ev.k === "user_text").map(({ ev }) => ev)).toEqual([
+    { k: "user_text", text: "", image: { preview: image.preview } },
+  ]);
+});
+
 test("projects and history load into the store", async () => {
   const { store, net } = phone();
   const { agentId } = await pairedAgent([net], "box-lists");

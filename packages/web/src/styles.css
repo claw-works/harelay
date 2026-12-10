@@ -104,6 +104,13 @@ details.tool pre { margin: 8px 0 0; max-height: 280px; overflow: auto; white-spa
 .composer button { flex: none; white-space: nowrap; }
 .composer textarea { field-sizing: content; min-height: 44px; max-height: 160px; flex: 1 1 0; min-width: 0; overflow-y: auto; }
 .composer { flex-wrap: wrap; }
+.composer .attach-image, .dk .composer .attach-image { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; }
+.attachment, .attachment-note { flex-basis: 100%; }
+.attachment { display: flex; gap: 8px; align-items: center; }
+.attachment img { width: auto; max-width: 130px; height: auto; max-height: 70px; border-radius: 6px; }
+.chat-image { display: block; max-width: 100%; border-radius: 6px; }
+.chat-image:not(:last-child) { margin-bottom: 4px; }
+.sent-image-label { display: block; }
 .queue { flex: 0 0 100%; display: flex; flex-direction: column; gap: 4px; }
 .queue .sub { display: flex; align-items: center; gap: 8px; }
 .composer .queue button.ghost { min-height: 0; height: auto; padding: 2px 10px; font-size: 13px; border-radius: 6px; }

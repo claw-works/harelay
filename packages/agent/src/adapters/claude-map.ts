@@ -58,7 +58,8 @@ export function mapHistoryMessage(sm: SessionMessage): HarnessEvent[] {
   const content = (sm.message as { content?: unknown } | null)?.content;
   if (typeof content === "string") return [{ k: "user_text", text: content }];
   const text = blocks(sm.message).filter((b) => b.type === "text").map((b) => String(b.text)).join("\n");
-  return [...(text ? [{ k: "user_text", text } as const] : []), ...toolResults(sm.message)];
+  const hasImage = blocks(sm.message).some((b) => b.type === "image");
+  return [...(text || hasImage ? [{ k: "user_text", text, ...(hasImage && { image: {} }) } as const] : []), ...toolResults(sm.message)];
 }
 
 /** Where each file tool reads or writes; Grep/Glob default to cwd. */

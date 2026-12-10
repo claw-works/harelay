@@ -1,4 +1,4 @@
-import type { Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
+import type { Decision, HarnessEvent, ChatImage, ModelInfo, SessionInfo } from "@harelay/protocol";
 import { HarelayError } from "../errors";
 import { AsyncQueue } from "../util/async-queue";
 import { childEnv } from "../util/env";
@@ -184,7 +184,9 @@ class AcpSession implements HarnessSession {
     });
   }
 
-  send(text: string): void {
+  get supportsImages() { return this.caps.promptCapabilities?.image === true; }
+
+  send(text: string, image?: ChatImage): void {
     // ACP has no system-prompt field: the persona rides on the session's first successful prompt.
     if (this.instructions) text = `[角色设定]\n${this.instructions}\n[/角色设定]\n\n${text}`;
     const turn: Turn = {
@@ -197,7 +199,11 @@ class AcpSession implements HarnessSession {
       },
     };
     this.turn = turn;
-    this.rpc.request("session/prompt", { sessionId: this.id, prompt: [{ type: "text", text }] }, 0).then(
+    const prompt = [
+      ...(text || !image ? [{ type: "text", text }] : []),
+      ...(image ? [{ type: "image", mimeType: image.mimeType, data: image.data }] : []),
+    ];
+    this.rpc.request("session/prompt", { sessionId: this.id, prompt }, 0).then(
       (r) => { this.instructions = undefined; turn.end(stopReasonToTurnEnd(r?.stopReason)); },
       (e) => turn.end({ k: "turn_end", status: "failed", error: e instanceof Error ? e.message : String(e) }),
     );

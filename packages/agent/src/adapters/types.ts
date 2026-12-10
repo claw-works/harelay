@@ -1,4 +1,4 @@
-import type { ApprovalLevel, Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
+import type { ApprovalLevel, ChatImage, Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
 
 /** Model and approval level of a session; model undefined = the harness's own default. */
 export interface SessionConfig { model?: string; approval?: ApprovalLevel }
@@ -29,7 +29,8 @@ export interface HarnessSession {
    */
   /** The harness's own session id; may resolve only after the first turn starts. */
   readonly resumeId: Promise<string>;
-  send(text: string): void;
+  readonly supportsImages?: boolean;
+  send(text: string, image?: ChatImage): void;
   interrupt(): Promise<void>;
   respondApproval(approvalId: string, decision: Decision, message?: string): void;
   close(): Promise<void>;

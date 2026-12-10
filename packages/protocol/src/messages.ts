@@ -1,3 +1,4 @@
+import type { ChatImage } from "./image";
 import type { DeviceId } from "./identity";
 
 // ---- relay framing (visible to relay) ----
@@ -25,7 +26,7 @@ export interface ModelInfo { id: string; name: string }
 export type SessionState = "idle" | "running" | "waiting_approval" | "dead" | "dormant";
 
 export type HarnessEvent =
-  | { k: "user_text"; text: string }
+  | { k: "user_text"; text: string; image?: { preview?: string } }
   | { k: "text_delta"; text: string }
   | { k: "text"; text: string }
   | { k: "tool_call"; callId: string; tool: string; input: unknown }
@@ -71,6 +72,7 @@ export type PhoneToAgent =
   | { t: "session_update"; reqId: string; sid: string; title?: string; archived?: boolean; model?: string; approval?: ApprovalLevel } // model "" = harness default
   | { t: "list_models"; reqId: string; harness: string }
   | { t: "send"; reqId: string; sid: string; text: string }
+  | { t: "send_image"; reqId: string; sid: string; text: string; image: ChatImage }
   | { t: "interrupt"; reqId: string; sid: string }
   | { t: "approval_response"; reqId: string; sid: string; approvalId: string; decision: Decision; message?: string; scope?: "session" } // scope: allow this request's key for the rest of the session
   | { t: "sync"; reqId: string; sid: string; lastSeq: number }

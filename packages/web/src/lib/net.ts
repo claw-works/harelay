@@ -1,7 +1,7 @@
 import { effect } from "@preact/signals-core";
 import {
   PeerCrypto, RelayClient, deviceIdOf, publicKeyOf,
-  type AgentToPhone, type ApprovalLevel, type Decision, type DeviceId, type ErrorCode, type Identity, type Index, type ModelInfo, type PairPayload, type PhoneToAgent, type WsRoot,
+  type AgentToPhone, type ApprovalLevel, type ChatImage, type Decision, type DeviceId, type ErrorCode, type Identity, type Index, type ModelInfo, type PairPayload, type PhoneToAgent, type WsRoot,
 } from "@harelay/protocol";
 import { tabKey } from "./desktop";
 import { MAX_EVENTS, recentEvents, sessionKey, type Store } from "./store";
@@ -320,9 +320,18 @@ export class Net {
     return r.sid;
   }
 
-  async send(agentId: DeviceId, sid: string, text: string) {
+  async send(agentId: DeviceId, sid: string, text: string, image?: ChatImage) {
+    const msg: Req = image ? { t: "send_image", sid, text, image } : { t: "send", sid, text };
+    if (image && new TextEncoder().encode(JSON.stringify(msg)).length > 750 * 1024)
+      throw new RequestError("too_large", "图片和文字超出单条消息大小限制，请缩短文字后再试");
     this.store.markWaking(agentId, sid);
-    try { await this.request(agentId, { t: "send", sid, text }); } finally { this.store.clearWaking(agentId, sid); } // the agent answers once the harness is up
+    try {
+      await this.request(agentId, msg);
+    } catch (e) {
+      if (image && e instanceof RequestError && e.code === "bad_request" && e.message.includes("unknown message type"))
+        throw new RequestError("bad_request", "这台工作机的 harelay 版本尚未支持发图，请更新工作机后再试");
+      throw e;
+    } finally { this.store.clearWaking(agentId, sid); } // the agent answers once the harness is up
   }
   async interrupt(agentId: DeviceId, sid: string) { await this.request(agentId, { t: "interrupt", sid }); }
   /** scope "session" (allow only): also allow this request's kind of action for the rest of the session. */

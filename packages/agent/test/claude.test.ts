@@ -27,12 +27,14 @@ const TOUCH = "toolu_bdrk_01Jks79NNYwQUA3QyTaQB9TG";
  */
 function fake(script: any[][], opts: { interruptRejects?: boolean; refuseMode?: boolean; modeReply?: (m: string) => unknown; hangModels?: boolean } = {}) {
   const calls: any[] = [], decisions: any[] = [], signals: AbortController[] = [], controls: unknown[][] = [];
+  const prompts: unknown[] = [];
   const query = (params: { prompt: AsyncIterable<unknown>; options: any }) => {
     calls.push(params);
     let stop = false, active = false;
     const gen = (async function* () {
       let i = 0;
-      for await (const _ of params.prompt) {
+      for await (const prompt of params.prompt) {
+        prompts.push(prompt);
         active = true;
         let waiting: Promise<unknown>[] = [];
         for (const line of script[i++] ?? []) {
@@ -70,7 +72,7 @@ function fake(script: any[][], opts: { interruptRejects?: boolean; refuseMode?: 
     });
   };
   const none = (async () => []) as any;
-  return { calls, decisions, signals, controls, deps: { query: query as any, listSessions: none, getSessionMessages: none } };
+  return { calls, prompts, decisions, signals, controls, deps: { query: query as any, listSessions: none, getSessionMessages: none } };
 }
 
 async function until(s: HarnessSession, k: HarnessEvent["k"]): Promise<HarnessEvent[]> {
@@ -85,6 +87,14 @@ async function until(s: HarnessSession, k: HarnessEvent["k"]): Promise<HarnessEv
 
 let s: HarnessSession | undefined;
 afterEach(async () => { await s?.close(); s = undefined; });
+
+test("a photo is a native SDK image block, including a turn without text", async () => {
+  const f = fake(CHAT);
+  s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/work" });
+  s.send("", { mimeType: "image/png", data: "iVBORw0KGgo=", preview: "/9j/" });
+  await until(s, "turn_end");
+  expect(f.prompts[0]).toMatchObject({ message: { content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } }] } });
+});
 
 test("plain chat streams text and resolves resumeId from the first message", async () => {
   const f = fake(CHAT);
