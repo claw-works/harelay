@@ -9,7 +9,6 @@ figure { min-width: 0; margin: 0; }
 .pair > figure { display: grid; justify-items: center; gap: 18px; }
 .large { padding: clamp(32px, 8vw, 52px) 0 26px; border-block: 1px solid #cbd2c9; }
 .icon { display: block; overflow: hidden; border-radius: 22%; }
-.old { background-color: #0f1216; }
 .large img { width: clamp(90px, 28vw, 152px); height: auto; aspect-ratio: 1; }
 .large figcaption { font-size: 15px; }
 .settings { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; margin: 26px 0 12px; }
