@@ -3,6 +3,7 @@ import { decodePairFragment, publicKeyOf, type PairPayload } from "@harelay/prot
 import { banner, getNet, rememberAgent, shortId, store } from "../app";
 import { RequestError } from "../lib/net";
 import { navigate } from "../router";
+import { pairPath, scanned } from "../lib/pairlink";
 import { Bar, Banner } from "./parts";
 import { wide } from "./desktop/state";
 
@@ -30,6 +31,10 @@ export function Pair() {
   const [relayUp, setRelayUp] = useState(false);
   const [link, setLink] = useState("");
   const abort = useRef<AbortController | null>(null);
+  // came from the in-app scanner: start at once (the computer's y/N prompt is the real confirmation)
+  const auto = useMemo(() => { const a = scanned.auto; scanned.auto = false; return a; }, []);
+  const startRef = useRef<(() => void) | null>(null);
+  useEffect(() => { if (auto && payload) startRef.current?.(); }, []);
   useEffect(() => () => { abort.current?.abort(); }, []);
   useEffect(() => {
     if (phase !== "waiting" || !payload) return;
@@ -39,13 +44,11 @@ export function Pair() {
 
   if (!payload) {
     const open = () => {
-      try {
-        const u = new URL(link.trim());
-        if (u.pathname.endsWith("/pair") && u.hash.length > 1) {
-          history.replaceState(null, "", `/pair${u.hash}`);
-          return location.reload();
-        }
-      } catch { /* fall through */ }
+      const path = pairPath(link);
+      if (path) {
+        history.replaceState(null, "", path);
+        return location.reload();
+      }
       banner.value = { tone: "error", text: "这不是有效的配对链接" };
     };
     return (
@@ -81,6 +84,8 @@ export function Pair() {
       setError(e instanceof RequestError || e instanceof Error ? e.message : String(e));
     }
   };
+
+  startRef.current = start;
 
   return (
     <>

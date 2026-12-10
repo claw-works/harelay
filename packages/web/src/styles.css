@@ -294,3 +294,10 @@ main.session { padding-bottom: 96px; }
 .dk-none-card h1 { margin: 0; font-size: 22px; }
 .dk-none-card p { margin: 0; color: var(--dim); line-height: 1.7; }
 .dk-av.lg { width: 40px; height: 40px; border-radius: 11px; font-size: 22px; align-self: flex-end; }
+
+/* QR scanner (phone) */
+.qr { position: fixed; inset: 0; z-index: 100; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.qr-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.qr-frame { position: relative; width: min(70vw, 320px); aspect-ratio: 1; border: 2px solid var(--accent); border-radius: 16px; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .45); }
+.qr-text { position: relative; margin-top: 20px; padding: 0 24px; color: #fff; text-align: center; font-size: 14px; }
+.qr-close { position: absolute; bottom: calc(24px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); min-width: 120px; }

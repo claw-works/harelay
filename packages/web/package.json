@@ -11,6 +11,7 @@
     "@preact/signals": "^2.11.4",
     "@preact/signals-core": "^1.14.5",
     "highlight.js": "^11.12.0",
+    "jsqr": "^1.4.0",
     "preact": "^11.3.0"
   },
   "devDependencies": {

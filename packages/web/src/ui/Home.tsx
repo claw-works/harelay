@@ -2,6 +2,8 @@ import { useState } from "preact/hooks";
 import { banner, store } from "../app";
 import { navigate } from "../router";
 import { sessionTitle } from "../lib/store";
+import { pairPath, scanned } from "../lib/pairlink";
+import { QrScanner } from "./QrScanner";
 import { Bar, Banner, Link, StateBadge, agentStatus } from "./parts";
 
 export function Home() {
@@ -10,12 +12,19 @@ export function Home() {
     .filter((s) => s.state !== "dead" && s.state !== "dormant" && store.agents.value[s.agentId]?.reachable)
     .sort((a, b) => Number(b.state === "waiting_approval") - Number(a.state === "waiting_approval"));
   const [link, setLink] = useState("");
+  const [scan, setScan] = useState(false);
+  const onScan = (text: string) => {
+    const path = pairPath(text);
+    if (!path) return false; // keep scanning
+    setScan(false);
+    scanned.auto = true;
+    navigate(path);
+    return true;
+  };
 
   const openLink = () => {
-    try {
-      const u = new URL(link.trim());
-      if (u.pathname.endsWith("/pair") && u.hash.length > 1) return navigate(`/pair${u.hash}`);
-    } catch { /* fall through */ }
+    const path = pairPath(link);
+    if (path) return navigate(path);
     banner.value = { tone: "error", text: "这不是有效的配对链接" };
   };
 
@@ -70,12 +79,15 @@ export function Home() {
           </>
         )}
 
-        <div class="section-title">粘贴配对链接</div>
+        <div class="section-title">添加电脑</div>
+        <button onClick={() => setScan(true)}>扫码添加电脑</button>
+        <div class="sub" style={{ whiteSpace: "normal" }}>在电脑上运行 <span class="mono">harelay pair</span>，扫它显示的二维码；也可以粘贴它给出的链接：</div>
         <div class="actions">
           <input aria-label="配对链接" value={link} onInput={(e) => setLink(e.currentTarget.value)} placeholder="http://…/pair#…" />
           <button class="ghost" style={{ flex: "none" }} onClick={openLink} disabled={!link.trim()}>打开</button>
         </div>
       </main>
+      {scan && <QrScanner onResult={onScan} onClose={() => setScan(false)} />}
     </>
   );
 }
