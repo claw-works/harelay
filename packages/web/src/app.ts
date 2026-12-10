@@ -35,7 +35,7 @@ export function initApp() {
     net.addAgent(a);
     // shown at once, unconfirmed until the first refresh once online
     const c = loadCache(localStorage, a.id);
-    if (c) { store.applyIndex(a.id, c.index, true); store.restoreTabs(a.id, c.openTabs, c.activeTab); }
+    if (c) { store.applyIndex(a.id, c.index, true, c.indexTag); store.restoreTabs(a.id, c.openTabs, c.activeTab); }
   }
   store.setActiveAgent(localStorage.getItem(ACTIVE_AGENT_KEY));
   effect(() => { const id = store.activeAgentId.value; if (id) localStorage.setItem(ACTIVE_AGENT_KEY, id); });

@@ -100,8 +100,8 @@ test("single and multi-image messages reach the harness with only thumbnails syn
 
 test("reopening a cached transcript paints offline and syncs just the missing events", async () => {
   const agentId = "machine", sid = "chat", key = sessionKey(agentId, sid);
-  const events = [{ seq: 41, ev: { k: "text" as const, text: "already read" } },
-    { seq: 42, ev: { k: "approval_request" as const, tool: "Bash", approvalId: "expired", input: {} } }];
+  const events: Snapshot["events"] = [{ seq: 41, ev: { k: "text" as const, text: "already read" } },
+    { seq: 42, ev: { k: "approval_request" as const, tool: "Bash", approvalId: "expired", input: {}, kind: "exec", key: "Bash" } }];
   let saved: Snapshot | undefined = { epoch: "old", events };
   const history: TranscriptCache = {
     async load() { return saved; },
@@ -482,12 +482,29 @@ test("index_changed refreshes once per burst", async () => {
   expect(n).toBe(1);
 });
 
+test("an unchanged saved index validates on reload without transferring the list", async () => {
+  const cache = memoryKV();
+  const { net } = phone({}, cache);
+  const { agentId } = await pairedAgent([net], "box-index-cache");
+  await net.addProject(agentId, PROJ);
+  await net.refresh(agentId);
+  net.flushCaches();
+  const c = loadCache(cache, agentId)!;
+  expect(c.indexTag).toHaveLength(43);
+  const r = await net.request(agentId, { t: "hello", includeIndex: true, knownIndex: c.indexTag });
+  expect(r).toMatchObject({ t: "agent_info", indexTag: c.indexTag, liveSessions: [] });
+  expect(r).not.toHaveProperty("index");
+  await net.updateProject(agentId, c.index.projects[0].id, { name: "Renamed" });
+  const changed = await net.request(agentId, { t: "hello", includeIndex: true, knownIndex: c.indexTag });
+  expect(changed).toMatchObject({ t: "agent_info", index: { projects: [{ name: "Renamed" }] } });
+});
+
 test("an agent without list_index falls back to hello", async () => {
   const { store, net } = phone();
   const { agent, agentId } = await pairedAgent([net], "box-old");
   const handle = (agent as any).handle.bind(agent);
   (agent as any).handle = (from: string, m: { t: string }) =>
-    m.t === "list_index" ? Promise.reject(new HarelayError("bad_request", "unknown message type list_index")) : handle(from, m);
+    m.t === "list_index" ? Promise.reject(new HarelayError("bad_request", "unknown message type list_index")) : handle(from, m.t === "hello" ? { ...m, includeIndex: false } : m);
   const sid = await net.startSession(agentId, "fake", PROJ);
   await net.refresh(agentId);
   expect(store.agents.value[agentId]).toMatchObject({ name: "box-old", harnesses: ["fake"], reachable: true, projects: [] });

@@ -16,6 +16,7 @@ export interface AgentView extends SavedAgent {
   bots: Bot[];
   /** False while showing only the cached index (not yet refreshed from the agent). */
   confirmed: boolean;
+  indexTag?: string;
   /** Recent working directories (list_projects), for the new-session picker. */
   dirs: { path: string; lastUsed?: number }[];
   /** Keyed by historyKey(harness, cwd). */
@@ -299,9 +300,13 @@ export function createStore() {
     },
 
     /** The agent's index replaces projects, bots and session metadata; `cached` ones are shown but not confirmed. */
-    applyIndex(id: DeviceId, index: Index, cached = false): string[] {
-      patchAgent(id, { projects: index.projects, bots: index.bots, live: index.sessions, ...(cached ? {} : { reachable: true, confirmed: true }) });
+    applyIndex(id: DeviceId, index: Index, cached = false, indexTag?: string): string[] {
+      patchAgent(id, { indexTag, projects: index.projects, bots: index.bots, live: index.sessions, ...(cached ? {} : { reachable: true, confirmed: true }) });
       return applySessions(id, index.sessions);
+    },
+
+    confirmIndex(id: DeviceId) {
+      if (!agents.peek()[id]?.confirmed) patchAgent(id, { confirmed: true });
     },
 
     applyDirs(id: DeviceId, dirs: AgentView["dirs"]) {

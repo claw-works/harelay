@@ -1,4 +1,5 @@
 import { isChatImage, MAX_IMAGES_PER_MESSAGE } from "@harelay/protocol";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
@@ -212,11 +213,13 @@ export class Agent {
   private async handle(from: DeviceId, m: PhoneToAgent): Promise<void> {
     const reply = (r: AgentToPhone) => this.send(from, r);
     switch (m.t) {
-      case "hello":
-        return reply({
-          t: "agent_info", reqId: m.reqId, agentName: this.config.name,
-          harnesses: await this.sessions.harnesses(), liveSessions: this.sessionIndex(),
-        });
+      case "hello": {
+        const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, harnesses: await this.sessions.harnesses() };
+        if (!m.includeIndex) return reply({ ...info, liveSessions: this.sessionIndex() });
+        const index = this.index();
+        const indexTag = createHash("sha256").update(JSON.stringify(index)).digest("base64url");
+        return reply({ ...info, liveSessions: [], indexTag, ...(m.knownIndex === indexTag ? {} : { index }) });
+      }
       case "list_projects":
         return reply({ t: "projects", reqId: m.reqId, items: await this.projects() });
       case "list_sessions":

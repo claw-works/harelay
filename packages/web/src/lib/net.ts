@@ -227,33 +227,45 @@ export class Net {
   }
 
   private async doRefresh(agentId: DeviceId, quiet = false): Promise<void> {
-    let r: AgentToPhone, ix: AgentToPhone | null;
+    const knownIndex = this.store.agents.peek()[agentId]?.indexTag;
+    let behind: string[];
     try {
-      // hello still carries the name and harnesses; agents that predate list_index answer it with bad_request
-      [r, ix] = await Promise.all([
-        this.request(agentId, { t: "hello" }),
-        this.request(agentId, { t: "list_index" }).catch((e) => {
+      const r = await this.request(agentId, { t: "hello", includeIndex: true, knownIndex });
+      if (r.t !== "agent_info" || !Array.isArray(r.liveSessions) || !Array.isArray(r.harnesses) || typeof r.agentName !== "string") return;
+      if (typeof r.indexTag === "string") {
+        this.store.applyAgentInfo(agentId, r, false);
+        const index = cleanIndex(r.index);
+        if (index) {
+          behind = this.takeIndex(agentId, index, r.indexTag);
+        } else {
+          const a = this.store.agents.peek()[agentId];
+          // A simultaneous edit can replace the snapshot while this reply is in flight.
+          if (!a || !knownIndex || r.indexTag !== knownIndex || a.indexTag !== knownIndex) return;
+          this.store.confirmIndex(agentId);
+          behind = a.live.filter((l) => l.lastSeq > (this.store.sessions.peek()[sessionKey(agentId, l.sid)]?.lastSeq ?? 0)).map((l) => l.sid);
+        }
+      } else {
+        // Older workers send the sessions in hello; versions with projects also implement list_index.
+        const ix = await this.request(agentId, { t: "list_index" }).catch((e) => {
           if (e instanceof RequestError && e.code === "bad_request") return null;
           throw e;
-        }),
-      ]);
+        });
+        const index = ix?.t === "index" ? cleanIndex(ix.index) : null;
+        const liveSessions = cleanIndex({ projects: [], bots: [], sessions: r.liveSessions })!.sessions;
+        behind = this.store.applyAgentInfo(agentId, { ...r, liveSessions }, !index);
+        if (index) behind = this.takeIndex(agentId, index);
+      }
     } catch (e) {
       if (!quiet && e instanceof RequestError && e.code === "timeout") this.store.setReachable(agentId, false);
       throw e;
     }
-    if (r.t !== "agent_info" || !Array.isArray(r.liveSessions) || !Array.isArray(r.harnesses) || typeof r.agentName !== "string") return;
-    const index = ix?.t === "index" ? cleanIndex(ix.index) : null;
-    const liveSessions = cleanIndex({ projects: [], bots: [], sessions: r.liveSessions })!.sessions;
-    const behind = index
-      ? (this.store.applyAgentInfo(agentId, { ...r, liveSessions }, false), this.takeIndex(agentId, index))
-      : this.store.applyAgentInfo(agentId, { ...r, liveSessions });
     for (const sid of behind) {
       if (this.transcripts.has(sessionKey(agentId, sid))) await this.sync(agentId, sid).catch(() => {});
     }
   }
 
   /** Applies an index from the agent and caches it (debounced). */
-  private takeIndex(agentId: DeviceId, index: Index): string[] {
+  private takeIndex(agentId: DeviceId, index: Index, indexTag?: string): string[] {
     if (this.opts.history) {
       const present = new Set(index.sessions.map((l) => l.sid));
       for (const { sid } of this.store.agents.peek()[agentId]?.live ?? []) {
@@ -265,7 +277,7 @@ export class Net {
         void this.opts.history.forget(agentId, sid);
       }
     }
-    const behind = this.store.applyIndex(agentId, index);
+    const behind = this.store.applyIndex(agentId, index, false, indexTag);
     this.cacheSoon(agentId);
     return behind;
   }
@@ -279,7 +291,7 @@ export class Net {
     const a = this.store.agents.peek()[agentId];
     if (!this.opts.cache || !a?.confirmed || !this.agentRelay.has(agentId)) return;
     const { tabs, active } = this.store.tabsByAgent.peek()[agentId] ?? { tabs: [], active: -1 };
-    saveCache(this.opts.cache, agentId, { index: { projects: a.projects, bots: a.bots, sessions: a.live }, openTabs: tabs, activeTab: tabs[active] ? tabKey(tabs[active]) : null });
+    saveCache(this.opts.cache, agentId, { indexTag: a.indexTag, index: { projects: a.projects, bots: a.bots, sessions: a.live }, openTabs: tabs, activeTab: tabs[active] ? tabKey(tabs[active]) : null });
   }
 
   private debounce(key: string, ms: number, fn: () => void) {

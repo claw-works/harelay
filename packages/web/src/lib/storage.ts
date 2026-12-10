@@ -69,13 +69,13 @@ export function cleanIndex(x: any): Index | null {
 }
 
 /** The index and tab metadata for immediate startup; recent transcripts are stored separately in IndexedDB. */
-export interface Cache { index: Index; openTabs: unknown[]; activeTab: string | null }
+export interface Cache { index: Index; indexTag?: string; openTabs: unknown[]; activeTab: string | null }
 const CACHE_MAX = 512 * 1024;
 const cacheKey = (agentId: DeviceId) => `harelay.cache.${agentId}`;
 
 export function saveCache(kv: KV, agentId: DeviceId, c: Cache): void {
   let json = JSON.stringify(c);
-  if (json.length > CACHE_MAX) json = JSON.stringify({ index: c.index, openTabs: [], activeTab: null });
+  if (json.length > CACHE_MAX) json = JSON.stringify({ index: c.index, indexTag: c.indexTag, openTabs: [], activeTab: null });
   try {
     if (json.length > CACHE_MAX) kv.removeItem(cacheKey(agentId)); // a stale cache would be worse than none
     else kv.setItem(cacheKey(agentId), json);
@@ -87,7 +87,7 @@ export function loadCache(kv: KV, agentId: DeviceId): Cache | null {
     const c = JSON.parse(kv.getItem(cacheKey(agentId)) ?? "null");
     const index = cleanIndex(c?.index);
     if (!index) return null;
-    return { index, openTabs: Array.isArray(c.openTabs) ? c.openTabs : [], activeTab: typeof c.activeTab === "string" ? c.activeTab : null };
+    return { index, ...(typeof c.indexTag === "string" && c.indexTag.length === 43 && { indexTag: c.indexTag }), openTabs: Array.isArray(c.openTabs) ? c.openTabs : [], activeTab: typeof c.activeTab === "string" ? c.activeTab : null };
   } catch {
     return null;
   }

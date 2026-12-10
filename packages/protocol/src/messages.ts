@@ -57,7 +57,7 @@ export interface GitEntry { path: string; status: string } // "M" "A" "D" "R" "?
 
 export type PhoneToAgent =
   | { t: "pair_request"; token: string; name: string }
-  | { t: "hello"; reqId: string }
+  | { t: "hello"; reqId: string; includeIndex?: boolean; knownIndex?: string }
   | { t: "list_projects"; reqId: string }
   | { t: "list_sessions"; reqId: string; harness: string; cwd?: string }
   | { t: "start_session"; reqId: string; harness: string; cwd?: string; resumeId?: string; projectId?: string; botId?: string; model?: string; approval?: ApprovalLevel }
@@ -91,7 +91,7 @@ export type ErrorCode =
 
 export type AgentToPhone =
   | { t: "pair_ok"; agentName: string }
-  | { t: "agent_info"; reqId: string; agentName: string; harnesses: string[]; liveSessions: LiveSession[] }
+  | { t: "agent_info"; reqId: string; agentName: string; harnesses: string[]; liveSessions: LiveSession[]; indexTag?: string; index?: Index }
   | { t: "projects"; reqId: string; items: { path: string; lastUsed?: number }[] }
   | { t: "sessions"; reqId: string; harness: string; items: SessionInfo[] }
   | { t: "session_started"; reqId: string; sid: string; harness: string; cwd: string; resumeId?: string }
