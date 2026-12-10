@@ -177,7 +177,7 @@ main.session { padding-bottom: 96px; }
 .dk-pdot { width: 8px; height: 8px; border-radius: 3px; flex: none; margin: 0 4px 0 2px; }
 .dk-av { position: relative; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; flex: none; font-size: 12px; line-height: 1; }
 .dk-av .alert { position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 0 2px var(--side); }
-.dk-glyph { background: var(--line); color: var(--dim); font: 600 10.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.dk-av.dk-harness { border-radius: 0; object-fit: contain; color: var(--dim); }
 .dk-foot { display: flex; align-items: center; gap: 4px; padding: 8px 6px; border-top: 1px solid var(--line); }
 .dk-machine { flex: 1; min-width: 0; height: 32px; color: var(--text); }
 .dk-machine > svg { color: var(--dim); flex: none; }

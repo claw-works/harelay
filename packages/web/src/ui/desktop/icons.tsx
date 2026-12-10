@@ -9,6 +9,7 @@ const P = {
   panel: "M2.5 3.5h11v9h-11zM10 3.5v9",
   sidebar: "M2.5 3.5h11v9h-11zM6 3.5v9",
   monitor: "M2.5 3h11v7.5h-11zM6 13.5h4M8 10.5v3",
+  terminal: "M2 3h12v10H2zM4.5 6l2 2-2 2M8.5 10H11",
   file: "M4 1.5h5l3 3v10H4zM9 1.5v3h3",
   diff: "M5 2.5v5M2.5 5h5M8.5 12.5h5",
   refresh: "M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2v3h-3",
@@ -40,7 +41,14 @@ export function BotAvatar(props: { bot: Bot; alert?: boolean; size?: "lg" }) {
   );
 }
 
-/** Monogram for a session without a bot. */
-export function HarnessGlyph(props: { harness: string }) {
-  return <span class="dk-av dk-glyph" aria-hidden="true">{props.harness.slice(0, 1).toUpperCase()}</span>;
+const HARNESS_NAMES = new Map([["codex", "Codex"], ["claude", "Claude Code"], ["kiro", "Kiro"]]);
+
+export function HarnessIcon({ harness }: { harness: string }) {
+  const name = HARNESS_NAMES.get(harness);
+  if (name) return <img class="dk-av dk-harness" src={`/harness-icons/${harness}.svg`} alt={name} title={name} />;
+  return (
+    <span class="dk-av dk-harness" role="img" aria-label={harness} title={harness}>
+      <Icon name="terminal" size={16} />
+    </span>
+  );
 }

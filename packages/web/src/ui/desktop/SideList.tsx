@@ -5,7 +5,7 @@ import { filterSessions, relativeTime, sideGroups } from "../../lib/desktop";
 import { longPress } from "../../lib/mobile";
 import { baseName, sessionKey, sessionTitle, type AgentView, type SessionView } from "../../lib/store";
 import { openMenu, sheet, type MenuItem } from "./ContextMenu";
-import { BotAvatar, HarnessGlyph, Icon, StatusIcon } from "./icons";
+import { BotAvatar, HarnessIcon, Icon, StatusIcon } from "./icons";
 import { agentSessions, dialog, openSession } from "./state";
 
 /** Collapsed project ids (and OTHER), so a fresh project starts open. */
@@ -118,7 +118,7 @@ function SessionRow(props: { a: AgentView; s: SessionView; active: boolean; inPr
       {...menuOn(touch, title, items)}
       title={`${title}${where ? ` · ${where}` : ""}\n${s.cwd}`}
     >
-      {bot ? <BotAvatar bot={bot} /> : <HarnessGlyph harness={s.harness} />}
+      <HarnessIcon harness={s.harness} />
       <span class="name">{title}{project && <span class="meta"> · {project}</span>}</span>
       <span class="time">{relativeTime(s.updatedAt)}</span>
       <StatusIcon state={s.state} waking={!!store.waking.value[sessionKey(s.agentId, s.sid)]} />

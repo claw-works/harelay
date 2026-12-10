@@ -5,7 +5,7 @@ import { Composer } from "../chat/Composer";
 import { SessionControls } from "../chat/SessionControls";
 import { SessionPlaceholder, Transcript, useSessionSync } from "../chat/Transcript";
 import { StateBadge } from "../parts";
-import { BotAvatar, HarnessGlyph, StatusIcon } from "./icons";
+import { BotAvatar, HarnessIcon, StatusIcon } from "./icons";
 import { agentSessions, dialog, kbd, listedSession, openSession } from "./state";
 
 /** Breadcrumb, transcript and composer of one session; mounted per tab, so becoming active syncs it once. */
@@ -60,17 +60,14 @@ export function EmptyPane(props: { agent: AgentView }) {
         {recent.length > 0 && (
           <>
             <div class="dk-sec"><span class="dk-sec-t">最近</span></div>
-            {recent.map((s) => {
-              const bot = props.agent.bots.find((b) => b.id === s.botId);
-              return (
-                <button key={s.sid} class="dk-row" onClick={() => openSession(s.agentId, s.sid)}>
-                  {bot ? <BotAvatar bot={bot} /> : <HarnessGlyph harness={s.harness} />}
-                  <span class="name">{sessionTitle(s)}<span class="meta"> · {s.harness}</span></span>
-                  <span class="time">{relativeTime(s.updatedAt)}</span>
-                  <StatusIcon state={s.state} />
-                </button>
-              );
-            })}
+            {recent.map((s) => (
+              <button key={s.sid} class="dk-row" onClick={() => openSession(s.agentId, s.sid)}>
+                <HarnessIcon harness={s.harness} />
+                <span class="name">{sessionTitle(s)}<span class="meta"> · {s.harness}</span></span>
+                <span class="time">{relativeTime(s.updatedAt)}</span>
+                <StatusIcon state={s.state} />
+              </button>
+            ))}
           </>
         )}
       </div>
