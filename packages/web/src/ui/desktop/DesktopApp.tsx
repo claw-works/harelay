@@ -8,27 +8,13 @@ import { EmptyPane, SessionPane } from "./SessionPane";
 import { Sidebar } from "./Sidebar";
 import { TabBar } from "./TabBar";
 import { IS_MAC, agentSessions, dialog, listedSession, openPairLink } from "./state";
+import { Dialogs } from "./dialogs/Host";
 import { DiffPane } from "./workspace/DiffPane";
 import { FilePane } from "./workspace/FilePane";
 import { Panel } from "./workspace/Panel";
 import { closeTabSafely, pruneDrafts, rightOpen, rightWidth, setRightOpen } from "./workspace/state";
-import { BotEditor } from "./dialogs/BotEditor";
-import { NewSession } from "./dialogs/NewSession";
-import { ProjectAdd } from "./dialogs/ProjectAdd";
-import { Rename } from "./dialogs/Rename";
-import type { AgentView } from "../../lib/store";
 
 const SIDE_KEY = "harelay.sidebar";
-
-function Dialogs(props: { a: AgentView }) {
-  const d = dialog.value;
-  const close = () => { dialog.value = null; };
-  if (!d) return null;
-  if (d.kind === "new") return <NewSession a={props.a} target={d.target} onClose={close} />;
-  if (d.kind === "project") return <ProjectAdd a={props.a} onClose={close} />;
-  if (d.kind === "bot") return <BotEditor a={props.a} bot={d.bot} onClose={close} key={d.bot?.id} />;
-  return <Rename req={d} onClose={close} />;
-}
 
 function NoComputer() {
   const [link, setLink] = useState("");

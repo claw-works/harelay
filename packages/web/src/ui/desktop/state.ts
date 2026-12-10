@@ -18,9 +18,12 @@ export type DialogReq =
   | { kind: "text"; title: string; label: string; value: string; color?: string; placeholder?: string; maxLength?: number; onSubmit: (value: string, color?: string) => Promise<void> };
 export const dialog = signal<DialogReq | null>(null);
 
-/** Opens a session tab: in place of the active one unless `newTab` (or the active one has unsaved edits). */
-export const openSession = (agentId: string, sid: string, newTab = false) =>
-  newTab ? store.openTab({ kind: "session", agentId, sid }) : openHere({ kind: "session", agentId, sid });
+/** Opens a session tab: in place of the active one unless `newTab` (or the active one has unsaved edits); on a phone, its page. */
+export function openSession(agentId: string, sid: string, newTab = false) {
+  if (!wide.value) navigate(`/s/${encodeURIComponent(agentId)}/${encodeURIComponent(sid)}`);
+  else if (newTab) store.openTab({ kind: "session", agentId, sid });
+  else openHere({ kind: "session", agentId, sid });
+}
 
 // Session lists read through these: they re-render when a listed field changes, not on every streamed event.
 const sessions = () => { void store.sessionsListKey.value; return store.sessions.peek(); };

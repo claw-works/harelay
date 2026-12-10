@@ -4,7 +4,7 @@ import { getNet } from "../../../app";
 import type { AgentView } from "../../../lib/store";
 import { LevelSelect, ModelSelect } from "../../chat/SessionControls";
 import { PALETTE } from "../state";
-import { BOT_DELETE } from "../Sidebar";
+import { BOT_DELETE } from "../SideList";
 import { Dialog, Swatches, useAction } from "./Dialog";
 
 const EMOJI = ["🤖", "🦊", "🐱", "🐼", "🐸", "🦉", "🐙", "🦄", "🐳", "🐝", "🦁", "🐧", "👾", "🧠", "🛠️", "📚", "🎨", "🎧", "🧪", "🚀", "🌱", "🔥", "⚡", "🍀"];

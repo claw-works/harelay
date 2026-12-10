@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { signal } from "@preact/signals";
+import { batch, signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 export type MenuItem = { label: string; icon?: ComponentChildren; danger?: boolean; disabled?: boolean; onSelect: () => void } | "sep";
@@ -69,6 +69,32 @@ export function ContextMenu() {
           {it.icon}<span>{it.label}</span>
         </button>
       ))}
+    </div>
+  );
+}
+
+/** The phone's menu: a sheet from the bottom with the same items. */
+export const sheet = signal<{ title: string; items: MenuItem[] } | null>(null);
+
+/** Closes on a tap on the backdrop, 取消 or Esc; focus moves into it so a keyboard can reach the items. */
+export function ActionSheet() {
+  const s = sheet.value;
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (s) ref.current?.focus(); }, [s]);
+  if (!s) return null;
+  const close = () => { sheet.value = null; };
+  return (
+    <div class="mb-sheet-bg" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
+      <div class="mb-sheet" role="menu" aria-label={s.title} tabIndex={-1} ref={ref} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } }}>
+        <div class="mb-sheet-t">{s.title}</div>
+        {s.items.map((it, i) => it === "sep" ? <hr key={i} /> : (
+          // batched: the sheet closing and a dialog opening count as one change (see the back-button handling)
+          <button key={i} role="menuitem" class={it.danger ? "danger" : ""} disabled={it.disabled} onClick={() => batch(() => { sheet.value = null; it.onSelect(); })}>
+            {it.icon}<span>{it.label}</span>
+          </button>
+        ))}
+        <button class="cancel" onClick={close}>取消</button>
+      </div>
     </div>
   );
 }

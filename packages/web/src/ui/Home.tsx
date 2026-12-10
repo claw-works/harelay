@@ -1,13 +1,22 @@
-import { useState } from "preact/hooks";
+import { useLayoutEffect, useState } from "preact/hooks";
 import { banner, store } from "../app";
 import { navigate } from "../router";
 import { sessionTitle } from "../lib/store";
+import { soleAgent } from "../lib/mobile";
 import { pairPath, scanned } from "../lib/pairlink";
 import { QrScanner } from "./QrScanner";
 import { Bar, Banner, Link, StateBadge, agentStatus } from "./parts";
 
+/** Only opening the app at / goes straight in: 添加工作机 in the switcher (or any later visit) lands on this list. */
+let entered = location.pathname !== "/";
+
 export function Home() {
   const agents = Object.values(store.agents.value).sort((a, b) => a.name.localeCompare(b.name));
+  useLayoutEffect(() => {
+    const id = entered ? null : soleAgent(agents.map((a) => a.id));
+    entered = true;
+    if (id) navigate(`/m/${encodeURIComponent(id)}`, true);
+  }, []);
   const sessions = Object.values(store.sessions.value)
     .filter((s) => s.state !== "dead" && s.state !== "dormant" && store.agents.value[s.agentId]?.reachable)
     .sort((a, b) => Number(b.state === "waiting_approval") - Number(a.state === "waiting_approval"));
