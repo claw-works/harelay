@@ -4,9 +4,9 @@ import { getNet, run, store, visibleTranscript } from "../../app";
 import { Markdown } from "../../lib/markdown";
 import { sessionKey } from "../../lib/store";
 import { scopeLabel } from "../../lib/approval";
-import { buildTranscript, type Item } from "../../lib/transcript";
+import { buildTranscript, groupToolActivity, type Item } from "../../lib/transcript";
 import { ApprovalCard } from "./ApprovalCard";
-import { ToolItem } from "./ToolItem";
+import { ToolGroupView, ToolItem } from "./ToolItem";
 
 /** Fetches the session on first sight and syncs it whenever the computer becomes reachable (this also wakes a dormant one). */
 export function useSessionSync(agentId: string, sid: string) {
@@ -104,6 +104,7 @@ export function Transcript(props: { agentId: string; sid: string }) {
     try { await run(() => getNet().approve(agentId, sid, approvalId, d, scope)); }
     finally { setBusy((b) => { const n = new Set(b); n.delete(approvalId); return n; }); }
   };
+  const renderItem = (it: Item) => <ItemView key={it.key} item={it} pendingIds={pendingIds} busy={busy} onDecide={decide} />;
 
   return (
     <div class="transcript" ref={root}>
@@ -116,9 +117,13 @@ export function Transcript(props: { agentId: string; sid: string }) {
         </div>
       )}
       {items.length === 0 && <div class="empty">{before > 1 || page ? "这段记录没有可显示的消息。" : "发一条消息开始吧。"}</div>}
-      {[...items, ...extra].map((it) => <ItemView key={it.key} item={it} pendingIds={pendingIds} busy={busy} onDecide={decide} />)}
+      {groupToolActivity([...items, ...extra], pendingIds).map((row) =>
+        row.kind === "tools"
+          ? <ToolGroupView key={row.key} group={row} renderItem={renderItem} />
+          : renderItem(row))}
       {waking && <div class="notice waking" role="status">正在唤醒 {s.harness}…</div>}
       {!waking && s.state === "running" && <div class="notice working" role="status">正在工作<span class="dots" aria-hidden="true" /></div>}
     </div>
   );
+
 }

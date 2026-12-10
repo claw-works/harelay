@@ -17,6 +17,29 @@ type Assistant = Extract<Item, { kind: "assistant" }>;
 type Tool = Extract<Item, { kind: "tool" }>;
 type Approval = Extract<Item, { kind: "approval" }>;
 
+export interface ToolGroup {
+  kind: "tools";
+  key: string;
+  entries: Item[];
+}
+
+/** Keep the conversation in order and leave actionable approvals outside the disclosures. */
+export function groupToolActivity(items: Item[], pendingIds: Set<string>): (Item | ToolGroup)[] {
+  const rows: (Item | ToolGroup)[] = [];
+  for (const item of items) {
+    const activity = item.kind === "tool" || item.kind === "auto" ||
+      (item.kind === "approval" && (item.status !== "pending" || !pendingIds.has(item.approvalId)));
+    if (!activity) {
+      rows.push(item);
+      continue;
+    }
+    const previous = rows.at(-1);
+    if (previous?.kind === "tools") previous.entries.push(item);
+    else rows.push({ kind: "tools", key: `tools-${item.key}`, entries: [item] });
+  }
+  return rows;
+}
+
 /** Folds the raw event stream into display items. Pure; call it again whenever events change. */
 export function buildTranscript(events: SeqEvent[]): Item[] {
   const items: Item[] = [];

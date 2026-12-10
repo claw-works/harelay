@@ -1,8 +1,27 @@
 import { expect, test } from "bun:test";
 import type { HarnessEvent } from "@harelay/protocol";
-import { buildTranscript, formatInput, isTruncatedInput, toolPreview } from "../src/lib/transcript";
+import { buildTranscript, formatInput, groupToolActivity, isTruncatedInput, toolPreview } from "../src/lib/transcript";
 
 const seq = (evs: HarnessEvent[]) => evs.map((ev, i) => ({ seq: i + 1, ev }));
+
+test("tool groups preserve message order and keep a live approval visible until resolved", () => {
+  const events = seq([
+    { k: "text", text: "checking" },
+    { k: "tool_call", callId: "r", tool: "Read", input: {} },
+    { k: "approval_auto", approvalId: "read", why: "read", tool: "Read", input: {} },
+    { k: "tool_call", callId: "e", tool: "Edit", input: {} },
+    { k: "approval_request", approvalId: "edit", tool: "Edit", input: {}, kind: "edit", key: "Edit" },
+    { k: "tool_call", callId: "t", tool: "Test", input: {} },
+    { k: "text", text: "done" },
+  ]);
+  const rows = groupToolActivity(buildTranscript(events), new Set(["edit"]));
+  expect(rows.map((r) => r.kind)).toEqual(["assistant", "tools", "approval", "tools", "assistant"]);
+  expect(rows[1]).toMatchObject({ key: "tools-2", entries: [{ key: "2" }, { key: "3" }, { key: "4" }] });
+  events.push({ seq: 8, ev: { k: "approval_resolved", approvalId: "edit", decision: "allow" } });
+  const resolved = groupToolActivity(buildTranscript(events), new Set());
+  expect(resolved.map((r) => r.kind)).toEqual(["assistant", "tools", "assistant"]);
+  expect(resolved[1]).toMatchObject({ key: "tools-2", entries: [{ key: "2" }, { key: "3" }, { key: "4" }, { status: "allow" }, { key: "6" }] });
+});
 
 test("user text, streamed deltas and the final text block merge into one assistant item", () => {
   const items = buildTranscript(seq([
