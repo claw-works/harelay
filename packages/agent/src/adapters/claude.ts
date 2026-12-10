@@ -14,7 +14,7 @@ export interface ClaudeDeps { query?: typeof query; listSessions?: typeof listSe
 
 type Sdk = Required<Omit<ClaudeDeps, "modelsTimeoutMs">>;
 const ASK_DENIED = "当前客户端不支持选项式提问，请直接在回复文字里提出问题，用户会在聊天里回答。";
-const USER_DENIED = "用户在手机上拒绝了这个操作";
+const USER_DENIED = "用户拒绝了这个操作";
 const INTERRUPTED = "已中断";
 const SUPERSEDED = "同一个工具调用又请求了一次审批，旧的请求作废";
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));

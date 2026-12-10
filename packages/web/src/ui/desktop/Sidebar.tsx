@@ -29,7 +29,7 @@ export function Sidebar(props: { agent: AgentView; hidden?: boolean }) {
   const settingsMenu = (el: Element) => openMenuAt(el, [
     {
       label: "移除这台工作机", danger: true, onSelect: () => {
-        if (confirm(`从这个浏览器移除「${a.name}」？工作机上的配对记录需要用 harelay unpair 另行删除。`)) deleteAgent(a.id);
+        if (confirm(`从当前客户端移除「${a.name}」？工作机上的配对记录需要用 harelay unpair 另行删除。`)) deleteAgent(a.id);
       },
     },
   ], true);

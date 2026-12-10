@@ -190,7 +190,7 @@ export class Agent {
   }
 
   private onEnvelope(from: DeviceId, box: string) {
-    if (!this.isPeer(from)) return this.log(`ignored message from unpaired device ${JSON.stringify(from.slice(0, 12))} (expected while a new phone is pairing)`);
+    if (!this.isPeer(from)) return this.log(`ignored message from unpaired device ${JSON.stringify(from.slice(0, 12))} (expected while a new client is pairing)`);
     const m = this.crypto.open<PhoneToAgent>(from, box);
     if (!m || typeof m !== "object" || typeof m.t !== "string") return this.log(`dropped undecryptable message from ${JSON.stringify(from.slice(0, 12))}`);
     if (m.t === "pair_request") return; // only `harelay pair` handles these

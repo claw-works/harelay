@@ -7,6 +7,8 @@ import { pairPath, scanned } from "../lib/pairlink";
 import { Bar, Banner } from "./parts";
 import { wide } from "./desktop/state";
 
+const DEFAULT_CLIENT_NAME = "我的浏览器";
+
 type Phase = "ready" | "waiting" | "error";
 
 function parse(hash: string): PairPayload | null {
@@ -25,7 +27,7 @@ export function Pair() {
     if (location.hash) history.replaceState(null, "", "/pair");
     return p;
   }, []);
-  const [name, setName] = useState("我的手机");
+  const [name, setName] = useState(DEFAULT_CLIENT_NAME);
   const [phase, setPhase] = useState<Phase>("ready");
   const [error, setError] = useState("");
   const [relayUp, setRelayUp] = useState(false);
@@ -74,7 +76,7 @@ export function Pair() {
     setRelayUp(getNet().relayStatus(payload.relay) === "online");
     setError("");
     try {
-      const saved = await getNet().pair(payload, name.trim() || "我的手机", ctl.signal);
+      const saved = await getNet().pair(payload, name.trim() || DEFAULT_CLIENT_NAME, ctl.signal);
       rememberAgent(saved);
       store.setActiveAgent(saved.id);
       navigate(wide.value ? "/" : `/m/${encodeURIComponent(saved.id)}`);

@@ -156,7 +156,7 @@ export class Net {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(reqId);
-        reject(new RequestError("timeout", "请求超时：请检查工作机是否在线，以及手机和工作机的时钟是否准确"));
+        reject(new RequestError("timeout", "请求超时。请检查工作机是否在线，并确认当前设备和工作机的时间都准确。"));
       }, timeoutMs);
       this.pending.set(reqId, { agentId, resolve, reject, timer });
       if (!relay.send(agentId, this.crypto.seal(agentId, { ...msg, reqId } as PhoneToAgent))) {

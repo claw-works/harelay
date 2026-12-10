@@ -65,7 +65,7 @@ switch (cmd) {
       },
       onUrl: (url) => {
         qrcode.generate(url, { small: true });
-        console.log(`\nscan the QR code, or open this link on your phone:\n${url}\n\nwaiting up to 5 minutes...`);
+        console.log(`\nScan the QR code or open the link below in the browser you want to pair.\n${url}\n\nwaiting up to 5 minutes...`);
       },
     }).catch((e) => die(e instanceof Error ? e.message : String(e), 1));
     console.log(`paired with ${r.name} (${r.id.slice(0, 8)})`);

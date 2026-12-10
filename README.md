@@ -31,7 +31,7 @@ bun run agent start
 
 首次 `init` 创建工作机身份和配置，之后启动只需 `start`。看到 `online` 表示已连接，`harnesses:` 后面会列出可用工具。使用真实模型前，先在同一用户下配置好对应工具的登录凭据。只想验证消息收发，可以用 `HARELAY_FAKE=1 bun run agent start` 启动，建会话时选 `fake`，发送 `hello` 会收到 `echo: hello`。
 
-手机上的 `127.0.0.1` 指向手机自己。即使 relay 和 agent 都在同一台服务器，给手机配对时也要用手机可访问的域名。已有工作机可重新执行带新地址的 `init`，它会沿用原身份。重启 agent 后，用新地址生成配对链接。
+在其他设备上访问时，`127.0.0.1` 指向打开浏览器的设备。即使 relay 和 agent 部署在同一台服务器，配对链接也要使用客户端可以访问的地址。已有工作机可重新执行带新地址的 `init`，它会沿用原身份。重启 agent 后，用新地址生成配对链接。
 
 ## 3. 配对手机或电脑浏览器
 
@@ -49,7 +49,7 @@ bun run agent pair
 
 ```sh
 bun run agent peers                 # 查看已配对的设备及 ID
-bun run agent unpair '我的手机'      # 可使用唯一的名称或 ID 前缀，撤销立即生效
+bun run agent unpair '我的浏览器'      # 可使用唯一的名称或 ID 前缀，撤销立即生效
 ```
 
 `init`、`start` 和 `pair` 共用 `~/.harelay`。如设置了 `HARELAY_HOME`，所有终端和后台服务都需要指向同一个目录。每个工作机身份只运行一个 `start` 进程。
@@ -83,7 +83,7 @@ systemctl --user enable --now harelay-relay.service
 curl --fail http://127.0.0.1:15478/pair
 ```
 
-### 让手机通过 HTTPS 访问 relay
+### 让浏览器通过 HTTPS 访问 relay
 
 将域名解析到 relay 的反向代理，允许访问 80/443。下面的 Caddy 配置假设代理和 relay 同机。将域名替换为自己的域名，加载配置后，Caddy 会申请 TLS 证书并转发网页和 WebSocket。
 
