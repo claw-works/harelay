@@ -26,7 +26,7 @@ export function ToolItem(props: { item: Extract<Item, { kind: "tool" }> }) {
   return (
     <details class="tool">
       <summary>
-        <span class="mono">{it.tool}</span>
+        <span class="tool-name mono" title={it.tool}>{it.tool}</span>
         <span class="preview mono">{toolPreview(it.input)}</span>
         <span class={`badge ${it.result ? (it.result.ok ? "on" : "bad") : ""}`}>
           {it.result ? (it.result.ok ? "完成" : "失败") : it.stopped ? "已停止" : "执行中"}
