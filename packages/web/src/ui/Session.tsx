@@ -25,12 +25,14 @@ export function Session(props: { agentId: string; sid: string }) {
 
   return (
     <>
-      <Bar title={sessionTitle(s)} back={`/m/${encodeURIComponent(agentId)}`}>
-        <StateBadge state={s.state} />
-      </Bar>
+      <div class="session-toolbar">
+        <Bar title={sessionTitle(s)} back={`/m/${encodeURIComponent(agentId)}`}>
+          <StateBadge state={s.state} />
+        </Bar>
+        <SessionControls agentId={agentId} sid={sid} />
+      </div>
       <Banner />
       <main class="session">
-        <SessionControls agentId={agentId} sid={sid} />
         <div class="sub wrap">{a.name} · {s.harness} · {s.cwd}</div>
         <Transcript agentId={agentId} sid={sid} />
         {s.state === "dead" && (

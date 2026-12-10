@@ -107,6 +107,9 @@ details.tool pre { margin: 8px 0 0; max-height: 280px; overflow: auto; white-spa
 .notice.working .dots::after { content: "…"; display: inline-block; animation: harelay-pulse 1.2s ease-in-out infinite; }
 @keyframes harelay-pulse { 50% { opacity: .2; } }
 @media (prefers-reduced-motion: reduce) { .notice.working .dots::after { animation: none; } }
+.session-toolbar { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line); }
+.session-toolbar header.bar { position: static; border-bottom: 0; }
+.session-toolbar .ctl { padding: 0 16px 8px; }
 main.session { padding-bottom: 96px; }
 .sub.wrap { white-space: normal; overflow-wrap: anywhere; }
 
