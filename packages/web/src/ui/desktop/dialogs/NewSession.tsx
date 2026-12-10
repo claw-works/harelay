@@ -7,10 +7,12 @@ import { LevelSelect, ModelSelect } from "../../chat/SessionControls";
 import { Dialog, useAction } from "./Dialog";
 
 /** Target is a project ("p:<id>") or a bot's home directory ("b:<id>"). */
-export function NewSession(props: { a: AgentView; onClose: () => void }) {
+export function NewSession(props: { a: AgentView; target?: string; onClose: () => void }) {
   const { a, onClose } = props;
   const filter = store.projectFilter.value;
-  const first = filter && a.projects.some((p) => p.id === filter) ? `p:${filter}`
+  const known = (t?: string) => !!t && (t.startsWith("p:") ? a.projects.some((p) => `p:${p.id}` === t) : a.bots.some((b) => `b:${b.id}` === t));
+  const first = known(props.target) ? props.target!
+    : filter && a.projects.some((p) => p.id === filter) ? `p:${filter}`
     : a.projects[0] ? `p:${a.projects[0].id}` : a.bots[0] ? `b:${a.bots[0].id}` : "";
   const [target, setTarget] = useState(first);
   const [harnessPick, setHarness] = useState("");

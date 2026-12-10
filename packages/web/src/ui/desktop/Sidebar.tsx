@@ -94,6 +94,8 @@ export function Sidebar(props: { agent: AgentView; hidden?: boolean }) {
   const projectMenu = (e: MouseEvent, p: AgentView["projects"][number]) => {
     const edit = () => { dialog.value = { kind: "text", title: "编辑项目", label: "名称", value: p.name, color: p.color, maxLength: 60, onSubmit: (name, color) => net.updateProject(a.id, p.id, { name: name.trim(), color }) }; };
     openMenu(e, [
+      { label: "新建会话", onSelect: () => { dialog.value = { kind: "new", target: `p:${p.id}` }; } },
+      "sep",
       { label: "改名", onSelect: edit },
       { label: "改颜色", onSelect: edit },
       "sep",
@@ -106,6 +108,7 @@ export function Sidebar(props: { agent: AgentView; hidden?: boolean }) {
     ]);
   };
   const botMenu = (e: MouseEvent, b: Bot) => openMenu(e, [
+    { label: "在家目录新建会话", onSelect: () => { dialog.value = { kind: "new", target: `b:${b.id}` }; } },
     { label: "编辑", onSelect: () => { dialog.value = { kind: "bot", bot: b }; } },
     "sep",
     {
@@ -163,16 +166,21 @@ export function Sidebar(props: { agent: AgentView; hidden?: boolean }) {
           const alert = all.some((s) => s.projectId === p.id && s.state === "waiting_approval");
           return (
             <div key={p.id} role="group" aria-label={p.name}>
-              <button class="dk-row" aria-expanded={!closed} onClick={() => toggle(p.id)} onContextMenu={(e) => projectMenu(e, p)} title={p.path}>
-                <span class={`dk-caret lead ${closed ? "shut" : ""}`}><Icon name="chevron" size={12} /></span>
-                <span class="dk-pdot" style={{ background: p.color }} />
-                <span class="name">{p.name}</span>
-                {alert && <span class="dot bad" aria-label="有待审批" />}
-                {closed && list.length > 0 && <span class="meta">{list.length}</span>}
-                {p.branch && <span class="meta mono">{p.branch}</span>}
-              </button>
+              <div class="dk-prow">
+                <button class="dk-row" aria-expanded={!closed} onClick={() => toggle(p.id)} onContextMenu={(e) => projectMenu(e, p)} title={p.path}>
+                  <span class={`dk-caret lead ${closed ? "shut" : ""}`}><Icon name="chevron" size={12} /></span>
+                  <span class="dk-pdot" style={{ background: p.color }} />
+                  <span class="name">{p.name}</span>
+                  {alert && <span class="dot bad" aria-label="有待审批" />}
+                  {closed && list.length > 0 && <span class="meta">{list.length}</span>}
+                  {p.branch && <span class="meta mono">{p.branch}</span>}
+                </button>
+                <button class="dk-icon dk-padd" aria-label={`在 ${p.name} 新建会话`} title="新建会话" onClick={() => { dialog.value = { kind: "new", target: `p:${p.id}` }; }}><Icon name="plus" size={14} /></button>
+              </div>
               {!closed && list.map((s) => <SessionRow key={s.sid} a={a} s={s} inProject active={activeSid === s.sid} />)}
-              {!closed && !searching && list.length === 0 && <div class="dk-hint sub">没有空闲的会话</div>}
+              {!closed && !searching && list.length === 0 && (
+                <button class="dk-hint sub dk-hint-btn" onClick={() => { dialog.value = { kind: "new", target: `p:${p.id}` }; }}>＋ 新建会话</button>
+              )}
             </div>
           );
         })}

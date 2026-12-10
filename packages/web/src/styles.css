@@ -130,6 +130,12 @@ main.session { padding-bottom: 96px; }
 .dk-caret.lead { margin: 0 -2px 0 -2px; padding: 0; color: var(--dim); }
 .dk-srow.sub, .dk-hint.sub { padding-left: 30px; }
 .dk-hint { color: var(--dim); opacity: .7; font-size: 12px; padding: 2px 8px 4px; }
+.dk-prow { position: relative; display: flex; align-items: center; }
+.dk-prow .dk-row { padding-right: 34px; }
+.dk-padd { position: absolute; right: 2px; width: 24px; height: 24px; opacity: 0; }
+.dk-prow:hover .dk-padd, .dk-padd:focus-visible { opacity: 1; }
+.dk-hint-btn { display: block; width: 100%; text-align: left; border: 0; background: none; cursor: pointer; font: inherit; font-size: 12px; }
+.dk-hint-btn:hover { opacity: 1; color: var(--text, inherit); }
 .dk-row { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 8px; margin: 1px 0; border: 0; border-radius: 6px;
   background: transparent; color: var(--text); text-align: left; }
 .dk-row:hover { background: var(--hover); }

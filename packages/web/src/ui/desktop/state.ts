@@ -11,7 +11,7 @@ export const wide = signal(mq.matches);
 mq.addEventListener("change", (e) => { wide.value = e.matches; });
 
 export type DialogReq =
-  | { kind: "new" }
+  | { kind: "new"; target?: string } // target: "p:<projectId>" or "b:<botId>" to preselect
   | { kind: "project" }
   | { kind: "bot"; bot?: Bot }
   /** One text field (and optional colour swatches); `onSubmit` throws to keep the dialog open with the error. */
