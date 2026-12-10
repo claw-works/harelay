@@ -3,8 +3,10 @@ import { banner } from "./app";
 
 export const path = signal(location.pathname);
 
-export function navigate(to: string) {
-  if (to !== location.pathname + location.hash) history.pushState(null, "", to);
+/** `replace`: no new history entry. An entry pushed for an open phone dialog or sheet is always replaced. */
+export function navigate(to: string, replace = false) {
+  if (replace || history.state?.modal) history.replaceState(null, "", to);
+  else if (to !== location.pathname + location.hash) history.pushState(null, "", to);
   banner.value = null;
   path.value = location.pathname;
 }
