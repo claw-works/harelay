@@ -1,0 +1,25 @@
+* { box-sizing: border-box; }
+:root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, "Noto Sans SC", system-ui, sans-serif; color: #172620; background: #f4f5ef; }
+body { margin: 0; }
+main { max-width: 680px; margin: auto; padding: clamp(28px, 8vw, 64px) clamp(16px, 5vw, 34px) 32px; }
+h1 { margin: 0 0 24px; font-size: clamp(24px, 4.8vw, 34px); font-weight: 650; letter-spacing: -.045em; }
+h2 { margin: 0; font-size: 16px; font-weight: 600; }
+figure { min-width: 0; margin: 0; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; }
+.pair > figure { display: grid; justify-items: center; gap: 18px; }
+.large { padding: clamp(32px, 8vw, 52px) 0 26px; border-block: 1px solid #cbd2c9; }
+.icon { display: block; overflow: hidden; border-radius: 22%; }
+.old { background-color: #0f1216; }
+.large img { width: clamp(90px, 28vw, 152px); height: auto; aspect-ratio: 1; }
+.large figcaption { font-size: 15px; }
+.settings { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; margin: 26px 0 12px; }
+fieldset { display: flex; margin: 0; border: 1px solid #cbd2c9; padding: 3px; border-radius: 24px; }
+legend, input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+label { display: block; padding: 8px 13px; border-radius: 18px; font-size: 13px; line-height: 20px; cursor: pointer; }
+input:checked + label { background: #233c31; color: white; }
+input:focus-visible + label { outline: 2px solid #127958; outline-offset: 2px; }
+main:has(#circle:checked) .icon { border-radius: 50%; }
+.homescreen { border-radius: 18px; padding: 26px 0 21px; color: #f4faf6; background: linear-gradient(115deg, #314841, #263238 55%, #333d4a); }
+.homescreen > figure { gap: 5px; }
+.homescreen .icon { width: 48px; height: 48px; }
+.homescreen figcaption { font-size: 12px; }
