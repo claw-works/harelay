@@ -190,9 +190,9 @@ test("a phone offline while the session crashes learns it is dead after reconnec
   await p2.net.send(agentId, sid, "crash");
   await until(() => session(p2.store, agentId, sid).state === "dead");
   p1.net.start();
-  await until(() => session(p1.store, agentId, sid).state === "dead");
+  // "dead" arrives with the index refresh; the error event follows with the sync, so wait for both.
+  await until(() => { const s = session(p1.store, agentId, sid); return s.state === "dead" && s.events.some((e) => e.ev.k === "error"); });
   expect(session(p1.store, agentId, sid).pending).toEqual([]);
-  expect(session(p1.store, agentId, sid).events.some((e) => e.ev.k === "error")).toBe(true);
 });
 
 test("invalid pair payloads are refused locally", async () => {
