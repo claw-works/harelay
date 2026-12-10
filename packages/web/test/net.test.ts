@@ -85,6 +85,26 @@ test("projects and history load into the store", async () => {
   expect(store.agents.value[agentId].history[historyKey("fake", PROJ)]?.[0]?.id).toBe("fake-history-1");
 });
 
+test("a project can import an external session, replay its history and continue under the same sid", async () => {
+  const { store, net } = phone();
+  const { agentId } = await pairedAgent([net], "box-resume");
+  await net.addProject(agentId, PROJ);
+  const project = store.agents.value[agentId].projects[0];
+  const [item] = await net.loadHistory(agentId, "fake", project.path);
+  expect(store.agents.value[agentId].live).toHaveLength(0);
+
+  const opts = { resumeId: item.id, projectId: project.id };
+  const sid = await net.startSession(agentId, "fake", item.cwd, opts);
+  net.setTranscripts([sessionKey(agentId, sid)]);
+  await net.sync(agentId, sid);
+  expect(session(store, agentId, sid).events.some(({ ev }) => ev.k === "user_text" && ev.text === "[history]")).toBe(true);
+  await net.send(agentId, sid, "continue");
+  await until(() => texts(store, agentId, sid).includes("echo: continue"));
+  expect(await net.startSession(agentId, "fake", item.cwd, opts)).toBe(sid);
+  await net.refresh(agentId);
+  expect(store.agents.value[agentId].live).toMatchObject([{ sid, cwd: PROJ, ...opts }]);
+});
+
 test("lists skip transcripts; opening requests a bounded tail and older pages stay out of the live stream", async () => {
   const { store, net } = phone();
   const { agentId, agent } = await pairedAgent([net], "box-long-history");

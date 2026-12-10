@@ -1,5 +1,5 @@
 import { signal } from "@preact/signals";
-import type { Bot } from "@harelay/protocol";
+import type { Bot, Project } from "@harelay/protocol";
 import { store } from "../../app";
 import { sessionKey, type AgentView, type SessionView } from "../../lib/store";
 import { navigate } from "../../router";
@@ -12,6 +12,7 @@ mq.addEventListener("change", (e) => { wide.value = e.matches; });
 
 export type DialogReq =
   | { kind: "new"; target?: string } // target: "p:<projectId>" or "b:<botId>" to preselect
+  | { kind: "resume"; agentId: string; project: Project }
   | { kind: "project" }
   | { kind: "bot"; bot?: Bot }
   /** One text field (and optional colour swatches); `onSubmit` throws to keep the dialog open with the error. */

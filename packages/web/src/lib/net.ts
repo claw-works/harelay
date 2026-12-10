@@ -301,14 +301,20 @@ export class Net {
     if (r.t === "projects" && Array.isArray(r.items)) this.store.applyDirs(agentId, r.items);
   }
 
-  async loadHistory(agentId: DeviceId, harness: string, cwd: string): Promise<void> {
+  async loadHistory(agentId: DeviceId, harness: string, cwd: string) {
     const r = await this.request(agentId, { t: "list_sessions", harness, cwd });
-    if (r.t === "sessions" && Array.isArray(r.items)) this.store.applyHistory(agentId, harness, cwd, r.items);
+    if (r.t !== "sessions" || r.harness !== harness || !Array.isArray(r.items)) throw new RequestError("internal", "会话列表回复无效");
+    const items = r.items.filter((s) => typeof s?.id === "string" && s.id && typeof s.title === "string" && typeof s.cwd === "string")
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    this.store.applyHistory(agentId, harness, cwd, items);
+    return items;
   }
 
   /** With a known resumeId the agent wakes that session and answers with its existing sid. */
   async startSession(agentId: DeviceId, harness: string, cwd?: string, o: { resumeId?: string; projectId?: string; botId?: string } & Config = {}): Promise<string> {
-    const r = await this.request(agentId, { t: "start_session", harness, cwd, ...o });
+    // A harness can spend up to 90s starting and replaying an external session.
+    const timeout = o.resumeId ? this.opts.requestTimeoutMs ?? 100_000 : undefined;
+    const r = await this.request(agentId, { t: "start_session", harness, cwd, ...o }, timeout);
     if (r.t !== "session_started") throw new RequestError("internal", "意外的回复");
     this.store.ensureSession(agentId, { sid: r.sid, harness: r.harness, cwd: r.cwd, resumeId: r.resumeId, projectId: o.projectId, botId: o.botId });
     return r.sid;
