@@ -1,0 +1,11 @@
+[Unit]
+Description=harelay work machine
+
+[Service]
+ExecStart=%h/.local/bin/harelay start
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=default.target

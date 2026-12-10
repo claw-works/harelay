@@ -1,0 +1,11 @@
+[Unit]
+Description=harelay relay server
+
+[Service]
+ExecStart=%h/.local/bin/harelay-relay
+Environment=HOST=127.0.0.1 PORT=15478
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=default.target
