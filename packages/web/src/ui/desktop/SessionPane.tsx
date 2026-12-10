@@ -3,7 +3,7 @@ import { sessionTitle, type AgentView } from "../../lib/store";
 import { relativeTime } from "../../lib/desktop";
 import { Composer } from "../chat/Composer";
 import { SessionControls } from "../chat/SessionControls";
-import { Transcript, useSessionSync } from "../chat/Transcript";
+import { SessionPlaceholder, Transcript, useSessionSync } from "../chat/Transcript";
 import { StateBadge } from "../parts";
 import { BotAvatar, HarnessGlyph, StatusIcon } from "./icons";
 import { agentSessions, dialog, kbd, listedSession, openSession } from "./state";
@@ -14,7 +14,7 @@ export function SessionPane(props: { agentId: string; sid: string }) {
   useSessionSync(agentId, sid);
   const s = listedSession(agentId, sid); // the transcript and composer follow the events themselves
   const a = store.agents.value[agentId];
-  if (!s || !a) return <div class="dk-pane"><div class="empty">正在加载，或会话已不存在。</div></div>;
+  if (!s || !a) return <div class="dk-pane"><SessionPlaceholder agentId={agentId} /></div>;
   const project = a.projects.find((p) => p.id === s.projectId);
   const bot = a.bots.find((b) => b.id === s.botId);
 

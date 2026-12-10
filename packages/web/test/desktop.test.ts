@@ -6,7 +6,7 @@ import type { WsRoot } from "@harelay/protocol";
 import type { SessionView } from "../src/lib/store";
 
 const sv = (sid: string, o: Partial<SessionView> = {}): SessionView => ({
-  agentId: "A", sid, harness: "fake", cwd: "/x", state: "idle", title: sid, epoch: "", events: [], lastSeq: 0, pending: [], updatedAt: 1, ...o,
+  agentId: "A", sid, harness: "fake", cwd: "/x", state: "idle", title: sid, epoch: "", transcriptStatus: "ready", events: [], lastSeq: 0, pending: [], updatedAt: 1, ...o,
 });
 const projects = [{ id: "p1", name: "Alpha", path: "/a", color: "", createdAt: 1 }, { id: "p2", name: "Beta", path: "/b", color: "", createdAt: 1 }];
 const bots = [{ id: "b1", name: "Helper", avatar: "", color: "", harness: "fake", instructions: "", createdAt: 1 }];

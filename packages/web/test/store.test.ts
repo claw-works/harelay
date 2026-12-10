@@ -187,6 +187,27 @@ test("another epoch resets the session's events; the same epoch keeps them", () 
   expect(s.sessions.value[k]).toMatchObject({ lastSeq: 1, epoch: "e4" });
 });
 
+test("an empty transcript is confirmed only by a sync reply, until it is released or the agent restarts", () => {
+  const s = setup();
+  const key = sessionKey("A", "s1");
+  const index = idx([{ sid: "s1", epoch: "e1" }]);
+  const status = () => s.sessions.value[key].transcriptStatus;
+  const reply = { t: "sync_reply" as const, reqId: "r", sid: "s1", epoch: "e1", events: [], pendingApprovals: [], truncated: false };
+  s.applyIndex("A", index, true);
+  expect(status()).toBe("loading");
+  s.setInitialSyncStatus(key, "error");
+  s.applyIndex("A", index);
+  expect(status()).toBe("error");
+  s.applySync("A", reply);
+  s.applyIndex("A", index);
+  expect(status()).toBe("ready");
+  s.releaseTranscript(key);
+  expect(status()).toBe("loading");
+  s.applySync("A", reply);
+  s.applyIndex("A", idx([{ sid: "s1", epoch: "e2" }]));
+  expect(status()).toBe("loading");
+});
+
 test("a sync reply from a different epoch than the request asks for a resync from 0", () => {
   const s = setup();
   const k = sessionKey("A", "s1");

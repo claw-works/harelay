@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { Decision, SeqEvent } from "@harelay/protocol";
 import { getNet, run, store, visibleTranscript } from "../../app";
 import { Markdown } from "../../lib/markdown";
-import { sessionKey } from "../../lib/store";
+import { agentReady, sessionKey } from "../../lib/store";
 import { scopeLabel } from "../../lib/approval";
 import { buildTranscript, groupToolActivity, type Item } from "../../lib/transcript";
 import { ApprovalCard } from "./ApprovalCard";
@@ -11,7 +11,8 @@ import { ToolGroupView, ToolItem } from "./ToolItem";
 /** Fetches the session on first sight and syncs it whenever the computer becomes reachable (this also wakes a dormant one). */
 export function useSessionSync(agentId: string, sid: string) {
   const a = store.agents.value[agentId];
-  const ready = a?.relayStatus === "online" && a.reachable;
+  const ready = agentReady(a);
+  const epoch = a?.live.find((session) => session.sid === sid)?.epoch;
   useEffect(() => {
     const key = sessionKey(agentId, sid);
     visibleTranscript.value = key;
@@ -24,7 +25,13 @@ export function useSessionSync(agentId: string, sid: string) {
       if (!store.sessions.value[sessionKey(agentId, sid)]) await net.refresh(agentId);
       if (store.sessions.value[sessionKey(agentId, sid)]) await net.sync(agentId, sid); // still unknown: archived or gone
     });
-  }, [agentId, sid, ready]);
+  }, [agentId, sid, ready, epoch]);
+}
+
+export function SessionPlaceholder({ agentId }: { agentId: string }) {
+  const a = store.agents.value[agentId];
+  const missing = !a || (a.confirmed && agentReady(a));
+  return <div class="empty" role="status">{missing ? "找不到这个会话。" : "正在加载会话记录…"}</div>;
 }
 
 function ItemView(props: { item: Item; pendingIds: Set<string>; busy: Set<string>; onDecide: (approvalId: string, d: Decision, scope?: "session") => void }) {
@@ -105,6 +112,18 @@ export function Transcript(props: { agentId: string; sid: string }) {
     finally { setBusy((b) => { const n = new Set(b); n.delete(approvalId); return n; }); }
   };
   const renderItem = (it: Item) => <ItemView key={it.key} item={it} pendingIds={pendingIds} busy={busy} onDecide={decide} />;
+  const ready = agentReady(store.agents.value[agentId]);
+  const emptyNotice = () => {
+    if (items.length || extra.length || waking) return null;
+    if (page || before > 1) return "这段记录没有可显示的消息。";
+    if (s.transcriptStatus === "error" && ready) {
+      return <>会话记录加载失败。 <button class="ghost" onClick={() => run(() => getNet().sync(agentId, sid))}>重试</button></>;
+    }
+    if (s.transcriptStatus !== "ready") return ready ? "正在加载会话记录…" : "正在加载会话记录，等待工作机连接…";
+    if (s.state === "running") return null;
+    return "发一条消息开始吧。";
+  };
+  const notice = emptyNotice();
 
   return (
     <div class="transcript" ref={root}>
@@ -116,7 +135,7 @@ export function Transcript(props: { agentId: string; sid: string }) {
           {page && <button class="ghost" disabled={loading} onClick={() => { first.current = true; setHistory(null); }}>返回最新</button>}
         </div>
       )}
-      {items.length === 0 && <div class="empty">{before > 1 || page ? "这段记录没有可显示的消息。" : "发一条消息开始吧。"}</div>}
+      {notice && <div class="empty" role="status">{notice}</div>}
       {groupToolActivity([...items, ...extra], pendingIds).map((row) =>
         row.kind === "tools"
           ? <ToolGroupView key={row.key} group={row} renderItem={renderItem} />
@@ -125,5 +144,4 @@ export function Transcript(props: { agentId: string; sid: string }) {
       {!waking && s.state === "running" && <div class="notice working" role="status">正在工作<span class="dots" aria-hidden="true" /></div>}
     </div>
   );
-
 }

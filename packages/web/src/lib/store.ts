@@ -38,6 +38,7 @@ export interface SessionView {
   updatedAt: number;
   /** The agent's buffer `events`/`lastSeq` belong to; seq numbers restart under a new epoch (agent restart). */
   epoch: string;
+  transcriptStatus: "loading" | "ready" | "error";
   events: SeqEvent[];
   lastSeq: number;
   pending: PendingApproval[];
@@ -153,9 +154,12 @@ export function createStore() {
     sessions.value = { ...sessions.value, [sessionKey(s.agentId, s.sid)]: s };
   };
 
+  const resetTranscript = (s: SessionView): SessionView => ({
+    ...s, transcriptStatus: "loading", events: [], lastSeq: 0, pending: [],
+  });
   /** Another epoch means the agent restarted and its seq numbers began again: what we hold is void. (Old agents send none.) */
   const atEpoch = (s: SessionView, epoch: string | undefined): SessionView =>
-    epoch !== undefined && epoch !== s.epoch ? { ...s, epoch, events: [], lastSeq: 0, pending: [] } : s;
+    epoch !== undefined && epoch !== s.epoch ? resetTranscript({ ...s, epoch }) : s;
 
   type Meta = { sid: string; harness: string; cwd: string; state?: SessionState; resumeId?: string; title?: string; projectId?: string; botId?: string; epoch?: string; updatedAt?: number; model?: string; approval?: ApprovalLevel };
   /** Creates the session view if missing and refreshes its metadata. */
@@ -171,6 +175,7 @@ export function createStore() {
       // the index says them always (absent = default); a bare start reply keeps what we had
       model: "model" in l ? l.model : s?.model, approval: "approval" in l ? l.approval : s?.approval,
       resumeId: l.resumeId ?? s?.resumeId, epoch: s ? s.epoch : l.epoch ?? "",
+      transcriptStatus: s?.transcriptStatus ?? "loading",
       events: s?.events ?? [], lastSeq: s?.lastSeq ?? 0, pending: state === "dead" ? [] : s?.pending ?? [],
     });
   };
@@ -270,7 +275,12 @@ export function createStore() {
 
     releaseTranscript(key: string) {
       const s = sessions.peek()[key];
-      if (s) putSession({ ...s, events: [], lastSeq: 0, pending: [] });
+      if (s) putSession(resetTranscript(s));
+    },
+
+    setInitialSyncStatus(key: string, status: "loading" | "error") {
+      const s = sessions.peek()[key];
+      if (s && s.transcriptStatus !== "ready" && s.transcriptStatus !== status) putSession({ ...s, transcriptStatus: status });
     },
 
     /** Returns the sids the agent has newer events for than we do (the caller should sync them). */
@@ -314,13 +324,13 @@ export function createStore() {
       const old = sessions.value[sessionKey(agentId, r.sid)];
       if (!old) return false;
       if (r.epoch !== undefined && r.epoch !== (sent?.epoch ?? old.epoch) && (sent?.lastSeq ?? old.lastSeq) > 0 && !r.truncated) {
-        putSession({ ...old, epoch: r.epoch, events: [], lastSeq: 0, pending: [] });
+        putSession(resetTranscript({ ...old, epoch: r.epoch }));
         return true;
       }
       const s = atEpoch(old, r.epoch);
       const base: SessionView = r.truncated ? { ...s, events: [], lastSeq: 0 } : s;
       const fresh = r.truncated ? r.events : r.events.filter((e) => e.seq > s.lastSeq);
-      putSession({ ...reduce(base, fresh), pending: r.pendingApprovals });
+      putSession({ ...reduce(base, fresh), transcriptStatus: "ready", pending: r.pendingApprovals });
       return false;
     },
   };

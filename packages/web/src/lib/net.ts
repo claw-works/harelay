@@ -330,6 +330,7 @@ export class Net {
     const k = sessionKey(agentId, sid);
     if (!this.transcripts.has(k) || this.syncing.has(k)) return;
     this.syncing.add(k);
+    this.store.setInitialSyncStatus(k, "loading");
     const indexed = this.store.agents.value[agentId]?.live.find((l) => l.sid === sid);
     // The agent only wakes dormant sessions with an empty buffer.
     if (indexed?.lastSeq === 0) this.store.markWaking(agentId, sid);
@@ -343,7 +344,9 @@ export class Net {
         const from = Math.max(sent.lastSeq, latest - MAX_EVENTS);
         const r = await this.request(agentId, { t: "sync", sid, lastSeq: from });
         if (!this.transcripts.has(k)) return;
-        if (r.t !== "sync_reply" || r.sid !== sid || !Array.isArray(r.events) || !Array.isArray(r.pendingApprovals)) return;
+        if (r.t !== "sync_reply" || r.sid !== sid || !Array.isArray(r.events) || !Array.isArray(r.pendingApprovals)) {
+          throw new RequestError("internal", "会话记录回复无效");
+        }
         const events = r.events.filter((e) => e && typeof e.seq === "number" && e.ev && typeof e.ev.k === "string");
         const again = this.store.applySync(agentId, {
           ...r,
@@ -354,6 +357,10 @@ export class Net {
         }, { ...sent, lastSeq: from });
         if (!again) return;
       }
+      throw new RequestError("internal", "工作机会话已变化，请重新加载记录");
+    } catch (e) {
+      if (this.transcripts.has(k)) this.store.setInitialSyncStatus(k, "error");
+      throw e;
     } finally {
       this.store.clearWaking(agentId, sid); // the agent wakes before it replies, so nothing is pending now
       this.syncing.delete(k);

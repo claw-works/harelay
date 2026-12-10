@@ -3,7 +3,7 @@ import { getNet, run, store } from "../app";
 import { sessionKey, sessionTitle } from "../lib/store";
 import { Composer } from "./chat/Composer";
 import { SessionControls } from "./chat/SessionControls";
-import { Transcript, useSessionSync } from "./chat/Transcript";
+import { SessionPlaceholder, Transcript, useSessionSync } from "./chat/Transcript";
 import { Bar, Banner, StateBadge } from "./parts";
 
 export function Session(props: { agentId: string; sid: string }) {
@@ -13,7 +13,7 @@ export function Session(props: { agentId: string; sid: string }) {
   useSessionSync(agentId, sid);
 
   if (!s || !a) {
-    return (<><Bar title="会话" back="/" /><Banner /><main><div class="empty">正在加载，或会话已不存在。</div></main></>);
+    return (<><Bar title="会话" back="/" /><Banner /><main><SessionPlaceholder agentId={agentId} /></main></>);
   }
 
   const resume = async () => {
