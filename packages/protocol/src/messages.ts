@@ -56,6 +56,10 @@ export interface QueueEntry { id: string; text: string; imageCount: number; stat
 export type IndexSession = Omit<SessionRecord, "id"> & { sid: string; queue?: QueueEntry[]; approvals?: { id: string; tool: string; summary: string }[]; state: SessionState; lastSeq: number; epoch: string };
 export interface Index { projects: (Project & { branch?: string })[]; bots: Bot[]; sessions: IndexSession[] }
 
+export interface BrowserPushSubscription { endpoint: string; keys: { p256dh: string; auth: string } }
+export interface PushSettings { publicKey: string; enabled: boolean }
+export type AttentionNotice = { kind: "approval"; sid: string; approvalId: string } | { kind: "failure"; sid: string };
+
 export interface SessionInfo { id: string; title: string; cwd: string; updatedAt: number }
 export type LiveSession = IndexSession;
 export interface PendingApproval { approvalId: string; tool: string; input: unknown; reason?: string; kind?: ApprovalKind; key?: string }
@@ -68,6 +72,8 @@ export interface GitEntry { path: string; status: string } // "M" "A" "D" "R" "?
 export type PhoneToAgent =
   | { t: "pair_request"; token: string; name: string }
   | { t: "hello"; reqId: string; includeIndex?: boolean; knownIndex?: string }
+  | { t: "set_push"; reqId: string; subscription: BrowserPushSubscription | null }
+  | { t: "test_push"; reqId: string }
   | { t: "list_projects"; reqId: string }
   | { t: "list_sessions"; reqId: string; harness: string; cwd?: string }
   | { t: "start_session"; reqId: string; harness: string; cwd?: string; resumeId?: string; projectId?: string; botId?: string; model?: string; approval?: ApprovalLevel }
@@ -112,7 +118,7 @@ export type AgentToPhone =
   | { t: "history_opened"; reqId: string; session: IndexSession }
   | { t: "message_text"; reqId: string; text: string; truncated: boolean }
   | { t: "handoff_text"; reqId: string; text: string }
-  | { t: "agent_info"; reqId: string; agentName: string; workerQueue?: boolean; historySearch?: boolean; handoff?: boolean; harnesses: string[]; liveSessions: LiveSession[]; indexTag?: string; index?: Index }
+  | { t: "agent_info"; reqId: string; agentName: string; push?: PushSettings; workerQueue?: boolean; historySearch?: boolean; handoff?: boolean; harnesses: string[]; liveSessions: LiveSession[]; indexTag?: string; index?: Index }
   | { t: "projects"; reqId: string; items: { path: string; lastUsed?: number }[] }
   | { t: "sessions"; reqId: string; harness: string; items: SessionInfo[] }
   | { t: "session_started"; reqId: string; sid: string; harness: string; cwd: string; resumeId?: string }

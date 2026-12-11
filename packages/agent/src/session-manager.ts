@@ -1,3 +1,4 @@
+import type { AttentionNotice } from "@harelay/protocol";
 import { imagePreviews } from "@harelay/protocol";
 import { existsSync, mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -57,6 +58,7 @@ export interface SessionManagerOptions {
   idleMs?: number;
   /** Called whenever a session's state value actually changes. */
   onStateChange?: (sid: string) => void;
+  onAttention?: (notice: AttentionNotice) => void;
   onArchive?: (sid: string) => void;
   onRecord?: (sid:string,ev:HarnessEvent) => void;
 }
@@ -76,6 +78,7 @@ export class SessionManager {
   private isAllowedInside?: (realCwd: string) => boolean;
   private resolveInstructions?: (rec: SessionRecord) => string | undefined;
   private idleMs: number;
+  private onAttention?: SessionManagerOptions["onAttention"];
   private onArchive?: (sid: string) => void;
   private onRecord?: SessionManagerOptions["onRecord"];
   private onStateChange?: (sid: string) => void;
@@ -93,6 +96,7 @@ export class SessionManager {
     this.isAllowedInside = o.isAllowedInside;
     this.resolveInstructions = o.resolveInstructions;
     this.idleMs = o.idleMs ?? 30 * 60_000;
+    this.onAttention = o.onAttention;
     this.onArchive = o.onArchive;
     this.onRecord = o.onRecord;
     this.onStateChange = o.onStateChange;
@@ -454,6 +458,12 @@ export class SessionManager {
     }
     if (ev.k === "turn_end" && ev.status === "failed" && this.reg.session(l.sid))
       this.reg.patchSession(l.sid, { lastFailure: (ev.error || "本轮执行失败").slice(0,240) });
+    try {
+      if (ev.k === "approval_request" && l.pending.has(ev.approvalId))
+        this.onAttention?.({kind:"approval", sid:l.sid, approvalId:ev.approvalId});
+      else if (ev.k === "turn_end" && ev.status === "failed" && (l.state === "running" || l.state === "waiting_approval"))
+        this.onAttention?.({kind:"failure", sid:l.sid});
+    } catch(e) { this.onError(e); }
     try { this.onRecord?.(l.sid,ev); } catch(e) { this.onError(e); }
     const seq = l.ring.push(ev);
     if (l.bufferingPage && ev.k !== "session_state" && ev.k !== "approval_request" && ev.k !== "approval_resolved") return;
@@ -527,7 +537,10 @@ export class SessionManager {
     if (l.session !== session) return; // closed on purpose, not a crash
     l.pending.clear();
     l.allowKeys.clear();
-    if (l.state === "running" || l.state === "waiting_approval") this.reg.patchSession(l.sid, { lastFailure: "工具进程已退出，本轮未完成" });
+    if (l.state === "running" || l.state === "waiting_approval") {
+      this.reg.patchSession(l.sid, { lastFailure: "工具进程已退出，本轮未完成" });
+      try { this.onAttention?.({kind:"failure", sid:l.sid}); } catch(e) { this.onError(e); }
+    }
     this.setState(l, "dead");
   }
 }

@@ -11,6 +11,7 @@ import { HarelayError } from "./errors";
 import { botHomeId, clashesWithHome, isAncestorOrSelf, realpathPlain } from "./paths";
 import { Registry } from "./registry";
 import { SessionManager } from "./session-manager";
+import { BrowserPush } from "./browser-push";
 import { HistorySearch } from "./history-search";
 import { handoffText } from "./handoff";
 import { MessageQueue } from "./message-queue";
@@ -25,6 +26,7 @@ export class Agent {
   readonly sessions: SessionManager;
   readonly registry: Registry;
   readonly workspace: Workspace;
+  private push: BrowserPush;
   private history: HistorySearch;
   private queue: MessageQueue;
   private crypto: PeerCrypto;
@@ -42,6 +44,7 @@ export class Agent {
     this.config = loadConfig(home);
     this.crypto = new PeerCrypto(id, "agent");
     this.registry = new Registry({ home, onError: (e) => this.log(`cannot save sessions/projects/bots: ${e instanceof Error ? e.message : String(e)}`) });
+    this.push = new BrowserPush(home, this.config.relay, id => this.currentPeers().find(p => p.id === id)?.pairedAt, this.log);
     this.history = new HistorySearch(home);
     this.workspace = new Workspace({ home, registry: this.registry });
     const realHome = realpathSync(home);
@@ -49,6 +52,7 @@ export class Agent {
       adapters, broadcast: (m) => this.broadcast(m), registry: this.registry, timeouts, forbiddenRoots: [home],
       isAllowedInside: (p) => { const id = botHomeId(realHome, p); return this.registry.bots().some((b) => b.id === id); },
       resolveInstructions: (rec) => (rec.botId ? this.registry.bots().find((b) => b.id === rec.botId)?.instructions : undefined),
+      onAttention: notice => this.push.notify(notice),
       onArchive: sid => this.queue.discardSession(sid),
       onRecord: (sid,ev) => this.history.record(sid,ev),
       onStateChange: sid => { this.indexChanged(); this.queue.schedule(sid); },
@@ -237,12 +241,18 @@ export class Agent {
     const reply = (r: AgentToPhone) => this.send(from, r);
     switch (m.t) {
       case "hello": {
-        const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, workerQueue: true, handoff: true, historySearch: true, harnesses: await this.sessions.harnesses() };
+        const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, push: this.push.settings(from), workerQueue: true, handoff: true, historySearch: true, harnesses: await this.sessions.harnesses() };
         if (!m.includeIndex) return reply({ ...info, liveSessions: this.sessionIndex() });
         const index = this.index();
         const indexTag = createHash("sha256").update(JSON.stringify(index)).digest("base64url");
         return reply({ ...info, liveSessions: [], indexTag, ...(m.knownIndex === indexTag ? {} : { index }) });
       }
+      case "set_push":
+        this.push.set(from, m.subscription);
+        return reply({ t:"ok", reqId:m.reqId });
+      case "test_push":
+        await this.push.test(from);
+        return reply({ t:"ok", reqId:m.reqId });
       case "list_projects":
         return reply({ t: "projects", reqId: m.reqId, items: await this.projects() });
       case "list_sessions":
