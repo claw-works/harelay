@@ -42,6 +42,18 @@ test("longPress: moving or lifting early cancels", () => {
   expect(lp.takeFired()).toBe(false);
 });
 
+test("native contextmenu and the long press timer open the sheet only once for a gesture", () => {
+  const f = fake();
+  let calls = 0;
+  const lp = longPress(() => calls++, { timers: f.timers });
+  lp.down(0, 0);
+  lp.trigger();
+  f.elapse();
+  lp.trigger();
+  expect(calls).toBe(1);
+  expect(lp.takeFired()).toBe(true);
+});
+
 test("longPress: a new press clears the previous one's swallow", () => {
   const f = fake();
   const lp = longPress(() => {}, { timers: f.timers });

@@ -94,12 +94,11 @@ export function menuOn(touch: boolean, title: string, items: () => MenuItem[]) {
   };
   const show = () => { sheet.value = { title, items: items() }; };
   return {
-    onContextMenu: (e: MouseEvent) => { e.preventDefault(); show(); },
+    onContextMenu: (e: MouseEvent) => { e.preventDefault(); onLong = show; press.trigger(); },
     onPointerDown: (e: PointerEvent) => { if (e.pointerType !== "mouse") { onLong = show; press.down(e.clientX, e.clientY); } },
     onPointerMove: (e: PointerEvent) => press.move(e.clientX, e.clientY),
     onPointerUp: press.cancel,
     onPointerCancel: press.cancel,
-    onClickCapture: (e: MouseEvent) => { if (press.takeFired()) { e.preventDefault(); e.stopPropagation(); } },
   };
 }
 
@@ -118,6 +117,19 @@ export function More(props: { title: string; items: () => MenuItem[]; touch: boo
 export function ActionSheet() {
   const s = sheet.value;
   const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // Android can retarget a held finger's release click to a newly opened sheet item.
+    const click = (e: MouseEvent) => {
+      if (press.takeFired() && e.detail > 0) { e.preventDefault(); e.stopPropagation(); }
+    };
+    const down = () => { press.takeFired(); };
+    document.addEventListener("pointerdown", down, true);
+    document.addEventListener("click", click, true);
+    return () => {
+      document.removeEventListener("pointerdown", down, true);
+      document.removeEventListener("click", click, true);
+    };
+  }, []);
   useEffect(() => { if (s) ref.current?.focus(); }, [s]);
   if (!s) return null;
   const close = () => { sheet.value = null; };

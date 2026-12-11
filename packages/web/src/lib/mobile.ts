@@ -12,15 +12,22 @@ export function longPress(fire: () => void, o: { ms?: number; slop?: number; tim
   const ms = o.ms ?? 500, slop = o.slop ?? 10, t = o.timers ?? realTimers;
   let timer: unknown, x = 0, y = 0, fired = false;
   const cancel = () => { if (timer !== undefined) t.clear(timer); timer = undefined; };
+  const trigger = () => {
+    cancel();
+    if (fired) return;
+    fired = true;
+    fire();
+  };
   return {
     down(px: number, py: number) {
       cancel();
       fired = false;
       [x, y] = [px, py];
-      timer = t.set(() => { timer = undefined; fired = true; fire(); }, ms);
+      timer = t.set(trigger, ms);
     },
     move(px: number, py: number) { if (timer !== undefined && Math.hypot(px - x, py - y) > slop) cancel(); },
     cancel,
+    trigger,
     takeFired() { const f = fired; fired = false; return f; },
   };
 }
