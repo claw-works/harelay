@@ -122,11 +122,22 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
     observer.observe(field);
     return () => observer.disconnect();
   }, [visible, text]);
-  if (!visible) return null;
+  if (!s || !a) return null;
   const net = getNet();
   const queue = getQueue();
   const queued = queue.queued.value[key] ?? [];
   const remote = a.live.find(l => l.sid === sid)?.queue ?? [];
+  const workerQueue = remote.length ? (
+    <div class="queue" role="group" aria-label="工作机队列">
+        <div class="sub">工作机已接收 · {remote.length} 条</div>
+        {remote.map(q => <div key={q.id} class="queue-item">
+          <span>{q.imageCount ? `[${q.imageCount} 张图片] ` : ""}{q.text}{q.state === "failed" && ` · ${q.error}`}</span>
+          {q.state === "failed" && <button class="ghost" disabled={!a.reachable || !visible} onClick={() => run(() => net.editQueue(agentId, sid, q.id, true))}>重试</button>}
+          <button class="ghost" disabled={q.state === "sending" || !a.reachable} onClick={() => run(() => net.editQueue(agentId, sid, q.id, false))}>撤回</button>
+        </div>)}
+      </div>
+  ) : null;
+  if (!visible) return workerQueue ? <div class="composer">{workerQueue}</div> : null;
   const stalled = !!queue.stalled.value[key];
   // sending to a dormant session wakes it on the computer
   const idle = s.state === "idle" || s.state === "dormant";
@@ -164,14 +175,7 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
   };
   return (
     <div class="composer">
-      {remote.length > 0 && <div class="queue" role="group" aria-label="工作机队列">
-        <div class="sub">工作机已接收 · {remote.length} 条</div>
-        {remote.map(q => <div key={q.id} class="queue-item">
-          <span>{q.imageCount ? `[${q.imageCount} 张图片] ` : ""}{q.text}{q.state === "failed" && ` · ${q.error}`}</span>
-          {q.state === "failed" && <button class="ghost" onClick={() => run(() => net.editQueue(agentId, sid, q.id, true))}>重试</button>}
-          <button class="ghost" disabled={q.state === "sending" || !a.reachable} onClick={() => run(() => net.editQueue(agentId, sid, q.id, false))}>撤回</button>
-        </div>)}
-      </div>}
+      {workerQueue}
       {queued.length > 0 && (
         <div class="queue" role="group" aria-label="排队的消息">
           <div class="sub">{stalled ? "排队的消息没有发出" : `排队 ${queued.length} 条，本回合结束后依次发送`}
