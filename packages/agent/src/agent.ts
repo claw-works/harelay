@@ -49,6 +49,7 @@ export class Agent {
       adapters, broadcast: (m) => this.broadcast(m), registry: this.registry, timeouts, forbiddenRoots: [home],
       isAllowedInside: (p) => { const id = botHomeId(realHome, p); return this.registry.bots().some((b) => b.id === id); },
       resolveInstructions: (rec) => (rec.botId ? this.registry.bots().find((b) => b.id === rec.botId)?.instructions : undefined),
+      onArchive: sid => this.queue.discardSession(sid),
       onRecord: (sid,ev) => this.history.record(sid,ev),
       onStateChange: sid => { this.indexChanged(); this.queue.schedule(sid); },
       onError: (e) => this.log(`broadcast failed: ${e instanceof Error ? e.message : String(e)}`),
@@ -151,15 +152,20 @@ export class Agent {
   private sessionIndex(): IndexSession[] {
     const out: IndexSession[] = [];
     let bytes = 0;
-    for (const s of this.sessions.index().sort((a, b) => b.updatedAt - a.updatedAt)) {
+    const pending = this.queue.pending();
+    const sessions = this.sessions.index();
+    // Reserve space for actionable sessions even when there are hundreds of newer chats.
+    const priority = (s: IndexSession) => s.approvals?.length ? 2 : s.lastFailure || pending.has(s.sid) ? 1 : 0;
+    sessions.sort((a, b) => priority(b) - priority(a) || b.updatedAt - a.updatedAt);
+    for (const s of sessions) {
       const c = s.cwd.length > 4096 ? { ...s, cwd: s.cwd.slice(0, 4096) } : s;
-      const queue = this.queue.entries(s.sid);
-      if (queue.length) c.queue = queue;
+      const queue = pending.get(s.sid);
+      if (queue) c.queue = queue;
       bytes += Buffer.byteLength(JSON.stringify(c));
       if (out.length >= 300 || bytes > 512 * 1024) break;
       out.push(c);
     }
-    return out;
+    return out.sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
   private harnessNames(): string[] { return this.adapters.map((a) => a.name); }
@@ -323,6 +329,7 @@ export class Agent {
         const images = m.images ?? [];
         if (!Array.isArray(images) || images.length > MAX_IMAGES_PER_MESSAGE || !images.every(isChatImage))
           throw new HarelayError("bad_request", "图片数量、格式或大小无效");
+        this.registry.flush(); // Persist the session before acknowledging a durable queue entry.
         this.queue.add(checkId(m.sid), from, m.id, m.text, images);
         return reply({ t: "ok", reqId: m.reqId });
       }

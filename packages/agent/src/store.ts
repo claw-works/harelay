@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, unlinkSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, fchmodSync, openSync, existsSync, linkSync, mkdirSync, readFileSync, unlinkSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { generateIdentity, identityFromJson, identityToJson, type Identity, type IdentityJson } from "@harelay/protocol";
@@ -18,6 +18,14 @@ export const defaultConfig = (relay = DEFAULT_RELAY, name = hostname()): Config 
 
 function readJson<T>(path: string): T | null {
   return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as T) : null;
+}
+
+/** SQLite inherits the file mode for its WAL and shared-memory files. */
+export function openPrivateDatabase(home: string, file: string) {
+  const path = join(home, file);
+  const fd = openSync(path, "a", 0o600);
+  try { fchmodSync(fd, 0o600); } finally { closeSync(fd); }
+  return new Database(path);
 }
 
 export function writePrivate(home: string, file: string, data: unknown) {

@@ -1,5 +1,5 @@
-import { Database } from "bun:sqlite";
-import { join } from "node:path";
+import type { Database } from "bun:sqlite";
+import { openPrivateDatabase } from "./store";
 import type { ChatImage, QueueEntry, SessionState } from "@harelay/protocol";
 import { HarelayError } from "./errors";
 
@@ -18,7 +18,7 @@ export class MessageQueue {
   private again = new Set<string>();
   private drains = new Map<string, Promise<void>>();
   constructor(home: string, private host: QueueHost) {
-    this.db = new Database(join(home, "queue.sqlite"), { create: true });
+    this.db = openPrivateDatabase(home, "queue.sqlite");
     this.db.exec(`PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS messages (
         id TEXT PRIMARY KEY, sid TEXT NOT NULL, sender TEXT NOT NULL, text TEXT NOT NULL, images TEXT NOT NULL,
@@ -28,11 +28,29 @@ export class MessageQueue {
   }
   start() {
     this.running = true;
-    for (const {sid} of this.db.query<{sid:string}, []>("SELECT DISTINCT sid FROM messages WHERE state='waiting'").all()) this.schedule(sid);
+    for (const sid of this.pending().keys()) {
+      if (this.host.state(sid)) this.schedule(sid);
+      else this.discardSession(sid);
+    }
   }
   async stop() {
     this.running = false;
     await Promise.all(this.drains.values());
+  }
+  discardSession(sid: string) {
+    this.db.run("UPDATE messages SET state='done', text='', images='[]' WHERE sid=? AND state!='done'", [sid]);
+    this.host.changed();
+  }
+  pending(): Map<string, QueueEntry[]> {
+    const bySession = new Map<string, QueueEntry[]>();
+    const rows = this.db.query<QueueEntry & { sid: string }, []>(`SELECT sid, id, substr(text,1,120) AS text, imageCount, state, error
+      FROM messages WHERE state!='done' ORDER BY rowid`).all();
+    for (const { sid, ...entry } of rows) {
+      const entries = bySession.get(sid) ?? [];
+      entries.push(entry);
+      bySession.set(sid, entries);
+    }
+    return bySession;
   }
   entries(sid: string): QueueEntry[] {
     return this.db.query<QueueEntry,[string]>(`SELECT id, substr(text,1,120) AS text, imageCount, state, error
@@ -77,16 +95,17 @@ export class MessageQueue {
       const row = this.db.query<Row,[string]>("SELECT * FROM messages WHERE sid=? AND state!='done' ORDER BY rowid LIMIT 1").get(sid);
       if (!row || row.state !== "waiting") return;
       const state = this.host.state(sid);
+      if (!state) { this.discardSession(sid); return; }
       if (state === "running" || state === "waiting_approval") return;
+      this.db.run("UPDATE messages SET state='sending' WHERE id=?", [row.id]);
       try {
         if (!this.host.paired(row.sender)) throw Error("发送设备已解除配对");
         if (state !== "idle" && state !== "dormant") throw Error("会话已关闭，请先恢复会话");
-        this.db.run("UPDATE messages SET state='sending' WHERE id=?", [row.id]);
         await this.host.send(sid,row.text,JSON.parse(row.images));
         this.db.run("UPDATE messages SET state='done', text='', images='[]' WHERE id=?", [row.id]);
       } catch (e) {
         const busy = e instanceof HarelayError && e.code === "busy";
-        this.db.run("UPDATE messages SET state=?, error=? WHERE id=?", [busy ? "waiting" : "failed", busy ? "" : String(e).slice(0,300), row.id]);
+        this.db.run("UPDATE messages SET state=?, error=? WHERE id=? AND state='sending'", [busy ? "waiting" : "failed", busy ? "" : String(e).slice(0,300), row.id]);
         this.host.changed();
         return;
       }

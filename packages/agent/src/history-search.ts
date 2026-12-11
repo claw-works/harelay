@@ -1,6 +1,6 @@
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { openPrivateDatabase } from "./store";
 import type { HarnessEvent, HistoryHit, SessionRecord } from "@harelay/protocol";
 import { HarelayError } from "./errors";
 import type { HarnessAdapter } from "./adapters/types";
@@ -13,7 +13,7 @@ export class HistorySearch {
   private partial = new Map<string,string>();
   private importing = new Map<string,Promise<void>>();
   constructor(home:string) {
-    this.db = new Database(join(home,"history.sqlite"),{create:true});
+    this.db = openPrivateDatabase(home, "history.sqlite");
     this.db.exec(`PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS bodies (
         id INTEGER PRIMARY KEY, sid TEXT NOT NULL, role TEXT NOT NULL, digest TEXT NOT NULL, body TEXT NOT NULL,

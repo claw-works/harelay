@@ -57,6 +57,7 @@ export interface SessionManagerOptions {
   idleMs?: number;
   /** Called whenever a session's state value actually changes. */
   onStateChange?: (sid: string) => void;
+  onArchive?: (sid: string) => void;
   onRecord?: (sid:string,ev:HarnessEvent) => void;
 }
 
@@ -75,6 +76,7 @@ export class SessionManager {
   private isAllowedInside?: (realCwd: string) => boolean;
   private resolveInstructions?: (rec: SessionRecord) => string | undefined;
   private idleMs: number;
+  private onArchive?: (sid: string) => void;
   private onRecord?: SessionManagerOptions["onRecord"];
   private onStateChange?: (sid: string) => void;
   private reaper: ReturnType<typeof setInterval>;
@@ -91,6 +93,7 @@ export class SessionManager {
     this.isAllowedInside = o.isAllowedInside;
     this.resolveInstructions = o.resolveInstructions;
     this.idleMs = o.idleMs ?? 30 * 60_000;
+    this.onArchive = o.onArchive;
     this.onRecord = o.onRecord;
     this.onStateChange = o.onStateChange;
     for (const r of this.reg.sessions()) if (!r.archived) this.sessions.set(r.id, this.dormant(r.id));
@@ -311,6 +314,7 @@ export class SessionManager {
     if (archived === true && !rec.archived) {
       const l = this.sessions.get(sid);
       this.sessions.delete(sid);
+      this.onArchive?.(sid);
       if (l) await this.toDormant(l).catch(() => {});
       this.reg.patchSession(sid, { archived: true });
     } else if (archived === false && rec.archived) {

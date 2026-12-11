@@ -28,3 +28,21 @@ test("accepted follow-ups survive restart, deduplicate, cancel, and drain in ord
     expect(after.entries("s")).toEqual([]);
   } finally { await after.stop(); rmSync(dir, { recursive: true }); }
 });
+
+test("archiving during dispatch discards every pending item even if the harness later fails", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "worker-queue-"));
+  let rejectSend!: (e: Error) => void;
+  const dispatch = new Promise<void>((_, reject) => { rejectSend = reject; });
+  const queue = new MessageQueue(dir, { state: () => "idle", paired: () => true, changed: () => {}, send: () => dispatch });
+  try {
+    queue.add("s", "browser", crypto.randomUUID(), "in flight", []);
+    queue.add("s", "browser", crypto.randomUUID(), "waiting", []);
+    queue.start();
+    await Bun.sleep(1);
+    expect(queue.entries("s").map(q => q.state)).toEqual(["sending", "waiting"]);
+    queue.discardSession("s");
+    rejectSend(new Error("closed"));
+    await queue.stop();
+    expect(queue.pending().size).toBe(0);
+  } finally { rmSync(dir, {recursive:true}); }
+});
