@@ -67,7 +67,10 @@ export async function unsubscribePush(agentId: string) {
 /** On reconnect, repair a provider-rotated subscription when this worker still has an opt-in. */
 export async function renewedSubscription(agentId: string, settings: PushSettings) {
   if (!settings.binding || !pushSupported() || Notification.permission !== "granted") return;
-  const sub = await localSubscription(agentId);
+  const reg = await registrationFor(agentId);
+  if (!reg) return;
+  void reg.update().catch(() => {}); // The notification scope has no navigations to trigger script updates.
+  const sub = await reg.pushManager.getSubscription();
   const keys = sub?.toJSON().keys;
   if (!sub || !keys?.auth || !keys.p256dh) return;
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sub.endpoint + "\n" + keys.p256dh));

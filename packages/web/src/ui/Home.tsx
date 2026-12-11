@@ -43,7 +43,7 @@ export function Home() {
   return (
     <>
       <Bar title="harelay">
-      <InboxLink />
+        <InboxLink />
         {shortcut.available && <button class="ghost" onClick={shortcut.add}>添加到主屏幕</button>}
       </Bar>
       <Banner />

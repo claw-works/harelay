@@ -132,7 +132,7 @@ function SessionRow(props: { a: AgentView; s: SessionView; active: boolean; inPr
 }
 
 /**
- * The session list of a work machine: 需要你 / 运行中 across projects, then projects (collapsible, each with its own
+ * The session list of a work machine: 待审批 / 运行中 across projects, then projects (collapsible, each with its own
  * new session), Bots and 其它目录. `touch`: phone rows, with ⋯ buttons and long press opening an action sheet.
  */
 export function SideList(props: { a: AgentView; activeSid?: string; touch?: boolean }) {
@@ -163,7 +163,7 @@ export function SideList(props: { a: AgentView; activeSid?: string; touch?: bool
 
   return (
     <>
-      {([["needs", "需要你"], ["running", "运行中"]] as const).map(([g, title]) => groups[g].length > 0 && (
+      {([["needs", "待审批"], ["running", "运行中"]] as const).map(([g, title]) => groups[g].length > 0 && (
         <div key={g} role="group" aria-label={title}>
           <Section title={title} count={groups[g].length} tone={g} />
           {groups[g].map((s) => row(s))}

@@ -1,6 +1,7 @@
 import { effect, signal } from "@preact/signals";
 import { deviceIdOf } from "@harelay/protocol";
 import { renewedSubscription, unsubscribePush } from "./lib/browser-push";
+import { forgetNotices } from "./lib/notification-history";
 import { createTranscriptCache } from "./lib/transcript-cache";
 import { createStore } from "./lib/store";
 import { Net, RequestError } from "./lib/net";
@@ -59,6 +60,7 @@ export function initApp() {
 
 export function rememberAgent(a: SavedAgent) { saveAgent(localStorage, a); }
 export function deleteAgent(id: string) {
+  void forgetNotices(id).catch(() => {});
   void unsubscribePush(id).catch(() => {});
   net.removeAgent(id);
   forgetAgent(localStorage, id);

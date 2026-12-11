@@ -37,7 +37,6 @@ export function Sidebar(props: { agent: AgentView; hidden?: boolean }) {
 
   return (
     <nav class="dk-side" aria-label="侧栏" hidden={props.hidden}>
-      <InboxLink />
       <label class="dk-search">
         <Icon name="search" />
         <input id="dk-search" type="search" placeholder="搜索会话、项目、Bot" aria-label="搜索"
@@ -57,6 +56,7 @@ export function Sidebar(props: { agent: AgentView; hidden?: boolean }) {
           <span class={`dot ${st.cls}`} aria-label={st.text} />
           <Icon name="chevron" size={12} />
         </button>
+        <InboxLink />
         <button class="dk-icon" aria-label="设置" title="设置" aria-haspopup="menu" onClick={(e) => settingsMenu(e.currentTarget)}><Icon name="gear" size={15} /></button>
       </div>
     </nav>

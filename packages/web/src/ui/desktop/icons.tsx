@@ -1,6 +1,7 @@
 import type { SessionState, Bot } from "@harelay/protocol";
 
 const P = {
+  bell: "M2.5 11.5c1.4-1.3 1.6-2.3 1.6-5a3.9 3.9 0 0 1 7.8 0c0 2.7.2 3.7 1.6 5zM6.3 13.2a1.9 1.9 0 0 0 3.4 0",
   plus: "M8 3v10M3 8h10",
   close: "M4.5 4.5l7 7M11.5 4.5l-7 7",
   search: "M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM10.6 10.6L14 14",

@@ -7,6 +7,24 @@ const sessionPath = (data) => {
   return "/s/" + workerId + "/" + encodeURIComponent(data.sid) + "#" + params;
 };
 
+// Keep only routing metadata so dismissed notifications can still be found in the message centre.
+async function rememberNotice(data) {
+  if (!["approval", "failure", "test"].includes(data?.kind)) return;
+  const id = crypto.randomUUID();
+  const notice = { id, agentId: workerId, kind: data.kind, at: Date.now() };
+  if (data.kind !== "test") {
+    if (sessionPath(data) === "/inbox") return;
+    notice.sid = data.sid;
+    if (data.kind === "approval") notice.approvalId = data.approvalId;
+  }
+  const cache = await caches.open("harelay-notifications-v1");
+  await cache.put(self.registration.scope + id, Response.json(notice));
+  const keys = await cache.keys();
+  await Promise.all(keys.slice(0, Math.max(0, keys.length - 50)).map((key) => cache.delete(key)));
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  for (const client of windows) client.postMessage({ t: "inbox_changed" });
+}
+
 self.addEventListener("push", (event) => {
   let data;
   try {
@@ -22,12 +40,15 @@ self.addEventListener("push", (event) => {
         : "harelay · 系统通知";
   const path = data && (data.kind === "approval" || data.kind === "failure") ? sessionPath(data) : "/inbox";
   event.waitUntil(
-    self.registration.showNotification(title, {
-      body: data?.kind === "test" ? "此浏览器已收到测试通知。" : "点按查看并处理。",
-      icon: "/icon-192.png",
-      tag: path,
-      data: { path },
-    }),
+    Promise.all([
+      rememberNotice(data).catch(() => {}),
+      self.registration.showNotification(title, {
+        body: data?.kind === "test" ? "此浏览器已收到测试通知。" : "点按查看并处理。",
+        icon: "/icon-192.png",
+        tag: path,
+        data: { path },
+      }),
+    ]),
   );
 });
 
