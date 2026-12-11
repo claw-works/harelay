@@ -167,7 +167,7 @@ export type ErrorCode =
 export type AgentToPhone =
   | { t: "transfer_template_details"; reqId: string; draft: TransferDraft }
   | { t: "transfer_cards"; reqId: string; cards: TransferCard[]; more: boolean }
-  | { t: "transfer_details"; reqId: string; transfer: Transfer }
+  | { t: "transfer_details"; reqId: string; transfer: Transfer; receipt?: TransferReceipt }
   | { t: "transfer_receipt"; reqId: string; receipt: TransferReceipt }
   | { t: "task_detail"; reqId: string; task: AutomationTask; canRename?: boolean }
   | { t: "task_output"; reqId: string; body: string; images?: InboxImage[] }

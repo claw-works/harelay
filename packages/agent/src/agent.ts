@@ -465,7 +465,7 @@ export class Agent {
       case "transfer_status":
         return reply({t:"transfer_receipt",reqId:m.reqId,receipt:this.queue.transfers.get("in",checkId(m.id)).receipt});
       case "transfer_draft":
-        return reply({t:"transfer_details",reqId:m.reqId,transfer:this.queue.transfers.get("out",checkId(m.id)).transfer});
+        return reply({t:"transfer_details",reqId:m.reqId,...this.queue.transfers.get("out",checkId(m.id))});
       case "transfer_note":
         this.queue.transfers.note(checkId(m.id),m.receipt);
         return reply({t:"ok",reqId:m.reqId});

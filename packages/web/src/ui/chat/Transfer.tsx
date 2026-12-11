@@ -1,9 +1,9 @@
-import type { Transfer, TransferDraft } from "@harelay/protocol";
+import type { Transfer, TransferDraft, TransferReceipt } from "@harelay/protocol";
 import { useEffect, useState } from "preact/hooks";
 import { getNet, store } from "../../app";
 import { RequestError } from "../../lib/net";
 import { agentReady, type SessionView } from "../../lib/store";
-import { deliverTransfer, projectChoiceKey, transferChanged } from "../../lib/transfers";
+import { deliverTransfer, projectChoiceKey, transferChanged, transferLabels } from "../../lib/transfers";
 import { Dialog, useAction } from "../desktop/dialogs/Dialog";
 
 export function TransferDialog({
@@ -108,7 +108,11 @@ export function TransferDialog({
       const r = await getNet().request(source.id, { t: "transfer_save", transfer });
       if (r.t !== "transfer_receipt") throw Error("来源工作机尚未保存转交卡");
       transferChanged.value++;
-      try { localStorage.setItem(key, transfer.project); } catch { /* Remembering a project is optional. */ }
+      try {
+        localStorage.setItem(key, transfer.project);
+      } catch {
+        /* Remembering a project is optional. */
+      }
       if (r.receipt.state === "pending") await deliverTransfer(getNet(), transfer);
       onClose();
     });
@@ -231,35 +235,78 @@ export function TransferDialog({
   );
 }
 
-function RetryTransfer({ transfer, onClose }: { transfer: Transfer; onClose: () => void }) {
+function RetryTransfer({
+  transfer,
+  receipt,
+  onClose,
+}: {
+  transfer: Transfer;
+  receipt?: TransferReceipt;
+  onClose: () => void;
+}) {
   const target = store.agents.value[transfer.targetAgent];
-  const project = target?.projects.find(p => p.id === transfer.project);
-  const dest = target?.live.find(s => s.sid === transfer.existingSid);
+  const project = target?.projects.find((p) => p.id === transfer.project);
+  const dest = target?.live.find((s) => s.sid === transfer.existingSid);
   const { busy, err, go } = useAction();
+  const accepted = !!receipt && receipt.state !== "pending";
   const send = () => {
-    if (busy || !agentReady(target)) return;
+    if (accepted || busy || !agentReady(target)) return;
     void go(async () => {
       // Receive is idempotent, including when a previous receipt was lost in transit.
       await deliverTransfer(getNet(), transfer);
       onClose();
     });
   };
-  return <Dialog title="已保存的转交任务" onClose={() => { if (!busy) onClose(); }} onSubmit={send}
-    footer={<><button type="button" class="dk-btn ghost" disabled={busy} onClick={onClose}>关闭</button>
-      <button class="dk-btn" disabled={busy || !agentReady(target)}>{busy ? "等待接收…" : "重试转交"}</button></>}>
-    <strong>{transfer.title}</strong>
-    <p class="sub wrap">{target?.name || transfer.targetAgent} · {project?.name || transfer.project} · {transfer.harness} · {dest?.title || transfer.existingSid || "新建会话"}</p>
-    {transfer.commit && <p class="sub wrap">Git commit <code>{transfer.commit}</code></p>}
-    <details><summary>任务要求与验收标准</summary><p class="transfer-result">{transfer.text}</p></details>
-    {err && <p role="alert" class="dk-err">{err}</p>}
-  </Dialog>;
+  return (
+    <Dialog
+      title="已保存的转交任务"
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+      onSubmit={send}
+      footer={
+        <>
+          <button type="button" class="dk-btn ghost" disabled={busy} onClick={onClose}>
+            关闭
+          </button>
+          {!accepted && (
+            <button class="dk-btn" disabled={busy || !agentReady(target)}>
+              {busy ? "等待接收…" : "重试转交"}
+            </button>
+          )}
+        </>
+      }
+    >
+      <strong>{transfer.title}</strong>
+      {receipt && <p role="status">{transferLabels[receipt.state]}</p>}
+      <p class="sub wrap">
+        {target?.name || transfer.targetAgent} · {project?.name || transfer.project} · {transfer.harness} ·{" "}
+        {dest?.title || transfer.existingSid || "新建会话"}
+      </p>
+      {transfer.commit && (
+        <p class="sub wrap">
+          Git commit <code>{transfer.commit}</code>
+        </p>
+      )}
+      <details>
+        <summary>任务要求与验收标准</summary>
+        <p class="transfer-result">{transfer.text}</p>
+      </details>
+      {receipt?.result && !err && <p class="transfer-result">{receipt.result}</p>}
+      {err && (
+        <p role="alert" class="dk-err">
+          {err}
+        </p>
+      )}
+    </Dialog>
+  );
 }
 
 export function PreparedTransfer({ session, id, onClose }: { session: SessionView; id: string; onClose: () => void }) {
   const agent = store.agents.value[session.agentId];
   const online = agentReady(agent);
   const [draft, setDraft] = useState<TransferDraft>();
-  const [submitted, setSubmitted] = useState<Transfer>();
+  const [submitted, setSubmitted] = useState<{ transfer: Transfer; receipt?: TransferReceipt }>();
   const [error, setError] = useState("");
   useEffect(() => {
     if (!online || !agent.transfers) return;
@@ -270,7 +317,7 @@ export function PreparedTransfer({ session, id, onClose }: { session: SessionVie
         const r = await net.request(agent.id, { t: "transfer_draft", id });
         if (r.t !== "transfer_details" || r.transfer.sourceAgent !== agent.id || r.transfer.sourceSid !== session.sid)
           throw Error("已保存的转交与来源会话不匹配");
-        if (active) setSubmitted(r.transfer);
+        if (active) setSubmitted(r);
         return;
       } catch (e) {
         if (!(e instanceof RequestError) || e.code !== "not_found") throw e;
@@ -279,12 +326,14 @@ export function PreparedTransfer({ session, id, onClose }: { session: SessionVie
       if (r.t !== "transfer_template_details") throw Error("无法读取转交草稿");
       if (active) setDraft(r.draft);
     };
-    void load().catch(e => { if (active) setError(String(e)); });
+    void load().catch((e) => {
+      if (active) setError(String(e));
+    });
     return () => {
       active = false;
     };
   }, [online, agent.transfers, agent.id, session.sid, id]);
-  if (submitted) return <RetryTransfer transfer={submitted} onClose={onClose} />;
+  if (submitted) return <RetryTransfer transfer={submitted.transfer} receipt={submitted.receipt} onClose={onClose} />;
   if (draft) return <TransferDialog session={session} preset={draft} onClose={onClose} />;
   return (
     <Dialog

@@ -62,7 +62,14 @@ export class Transfers {
     return {cards,more:rows.length > 10};
   }
   note(id: string, next: TransferReceipt) {
-    if (!next || !Object.hasOwn(rank,next.state) || next.state === "pending" || !short(next.sid)
+    if (next?.state === "pending") {
+      if (next.sid !== undefined || !short(next.result, 1000)) throw bad("无效的投递错误");
+      this.get("out", id);
+      // A late transport failure must never replace an acceptance from another client.
+      this.db.run("UPDATE transfers SET result=? WHERE id=? AND direction='out' AND state='pending'", [next.result,id]);
+      return;
+    }
+    if (!next || !Object.hasOwn(rank,next.state) || !short(next.sid)
       || (next.result !== undefined && (typeof next.result !== "string" || next.result.length > 6000))) throw bad("无效的接收回执");
     const old = this.get("out",id);
     if ((old.receipt.sid && old.receipt.sid !== next.sid) || (old.transfer.existingSid && old.transfer.existingSid !== next.sid))

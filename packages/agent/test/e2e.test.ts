@@ -859,6 +859,9 @@ test("cross-worker transfer pins a commit and returns only the delegated turn, e
     project:project.id,harness:"fake",title:"Mac compatibility",text:"Check the runtime",commit};
   const save = await p.request(source.agentId,{t:"transfer_save",transfer});
   expect(save).toMatchObject({receipt:{state:"pending"}});
+  const deliveryIssue = {state:"pending" as const,result:"目标项目尚无指定提交"};
+  expect(await p.request(source.agentId,{t:"transfer_note",id:transfer.id,receipt:deliveryIssue})).toMatchObject({t:"ok"});
+  expect(await p.request(source.agentId,{t:"transfer_draft",id:transfer.id})).toMatchObject({receipt:deliveryIssue});
   const accepted = await Promise.all([1,2].map(() => p.request(target.agentId,{t:"transfer_receive",transfer})));
   if (accepted[0].t !== "transfer_receipt" || !accepted[0].receipt.sid) throw Error("missing receiver");
   const dest = accepted[0].receipt.sid;
@@ -870,6 +873,7 @@ test("cross-worker transfer pins a commit and returns only the delegated turn, e
   expect(result.receipt.result).toContain("Check the runtime");
   expect(await p.request(source.agentId,{t:"transfer_note",id:transfer.id,receipt:result.receipt})).toMatchObject({t:"ok"});
   await p.request(source.agentId,{t:"transfer_note",id:transfer.id,receipt:{sid:dest,state:"queued"}});
+  await p.request(source.agentId,{t:"transfer_note",id:transfer.id,receipt:deliveryIssue});
   expect(await p.request(source.agentId,{t:"transfer_list",sid})).toMatchObject({cards:[{id:transfer.id,state:"completed",sid:dest}]});
   expect(await p.request(target.agentId,{t:"transfer_receive",transfer:{...transfer,text:"different"}})).toMatchObject({code:"conflict"});
   expect(target.agent.registry.session(dest)?.cwd).not.toBe(dir);
