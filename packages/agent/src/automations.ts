@@ -18,6 +18,12 @@ const imageBudget = 256 * 1024 * 1024;
 const due = "status != 'running' AND (queued = 1 OR nextAt <= ?)";
 const bad = (message: string) => new HarelayError("bad_request", message);
 
+function taskName(name: string): string {
+  if (typeof name !== "string" || !name.trim() || /[\r\n]/.test(name) || name.length > 80)
+    throw bad("任务名须为 1–80 个字符");
+  return name.trim();
+}
+
 /** The worker and its session-scoped stdio tools share the database. Only the worker claims deliveries. */
 export class Automations {
   private db;
@@ -134,8 +140,7 @@ export class Automations {
     return this.db.query<{data_version: number}, []>("PRAGMA data_version").get()!.data_version;
   }
   define(sid: string, spec: TaskDefinition, now = Date.now(), context?: Context) {
-    if (typeof spec.name !== "string" || !spec.name.trim() || /[\r\n]/.test(spec.name) || spec.name.length > 80)
-      throw bad("任务名须为 1–80 个字符");
+    const name = taskName(spec.name);
     if (typeof spec.prompt !== "string" || !spec.prompt.trim() || Buffer.byteLength(spec.prompt) > 8000)
       throw bad("任务提示不能为空且最多 8000 字节");
     const every = spec.everyMinutes ?? null;
@@ -150,7 +155,6 @@ export class Automations {
     ) {
       throw bad("at 须为带时区的 ISO 日期时间");
     }
-    const name = spec.name.trim();
     this.db
       .transaction(() => {
         const old = this.db
@@ -168,6 +172,18 @@ export class Automations {
         );
       })
       .immediate();
+  }
+  rename(id: string, newName: string) {
+    const name = taskName(newName);
+    return this.db.transaction(() => {
+      const task = this.get(id);
+      if (task.name !== name) {
+        if (this.db.query("SELECT 1 FROM tasks WHERE sid=? AND name=?").get(task.sid, name))
+          throw new HarelayError("conflict", "这个会话已有同名任务");
+        this.db.run("UPDATE tasks SET name=? WHERE runSid=?", [name, id]);
+      }
+      return name;
+    }).immediate();
   }
   action(sid: string, name: string, action: "run" | "delete", runSid: string | null = null) {
     if (typeof name !== "string") throw bad("任务名无效");
@@ -204,15 +220,15 @@ export class Automations {
       )
       .get(now, now, now, sid, name, runSid ?? null, now);
   }
-  finish({ sid, name }: TaskKey, state: "completed" | "interrupted" | "failed", detail: string) {
+  finish({ runSid }: { runSid: string }, state: "completed" | "interrupted" | "failed", detail: string) {
     return this.db.transaction(() => {
-      const row = this.db.query<{runSid: string}, [string,string,string,string]>(
-        "UPDATE tasks SET status=?,detail=? WHERE sid=? AND name=? AND status='running' RETURNING runSid"
-      ).get(state, detail.slice(0,500), sid, name);
+      const row = this.db.query<{name: string}, [string,string,string]>(
+        "UPDATE tasks SET status=?,detail=? WHERE runSid=? AND status='running' RETURNING name"
+      ).get(state, detail.slice(0,500), runSid);
       if (!row) return false;
       const result = this.db.run("INSERT INTO results(taskId,name,at,status,body) VALUES(?,?,?,?,?)",
-        [row.runSid, name, Date.now(), state, detail]);
-      this.db.run("UPDATE inbox_images SET resultId=? WHERE sid=? AND resultId IS NULL", [result.lastInsertRowid, row.runSid]);
+        [runSid, row.name, Date.now(), state, detail]);
+      this.db.run("UPDATE inbox_images SET resultId=? WHERE sid=? AND resultId IS NULL", [result.lastInsertRowid, runSid]);
       return true;
     }).immediate();
   }

@@ -313,6 +313,9 @@ export class Net {
   actOnTask(agentId: DeviceId, id: string, action: "run" | "delete") {
     return this.indexRequest(agentId, { t: "task_action", id, action });
   }
+  renameTask(agentId: DeviceId, id: string, name: string) {
+    return this.indexRequest(agentId, { t: "task_rename", id, name });
+  }
   addProject(agentId: DeviceId, path: string, name?: string, color?: string, create?: boolean) { return this.indexRequest(agentId, { t: "project_add", path, name, color, create }); }
   updateProject(agentId: DeviceId, id: string, p: { name?: string; color?: string }) { return this.indexRequest(agentId, { t: "project_update", id, ...p }); }
   removeProject(agentId: DeviceId, id: string) { return this.indexRequest(agentId, { t: "project_remove", id }); }

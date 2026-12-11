@@ -1,4 +1,4 @@
-import type { AutomationTask, TaskSummary } from "@harelay/protocol";
+import type { AgentToPhone, TaskSummary } from "@harelay/protocol";
 import { createPortal } from "preact/compat";
 import { useEffect, useState } from "preact/hooks";
 import { getNet } from "../app";
@@ -74,9 +74,11 @@ export function Automations({ agents, query }: { agents: AgentView[]; query: str
 }
 
 function TaskDetail({ agent, task, onClose }: { agent: AgentView; task: TaskSummary; onClose: () => void }) {
-  const [detail, setDetail] = useState<AutomationTask | null>(null);
+  const [response, setResponse] = useState<Extract<AgentToPhone, { t: "task_detail" }> | null>(null);
+  const detail = response?.task;
+  const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const { go, busy, err } = useAction();
+  const { go, busy, err, setErr } = useAction();
   const online = agentReady(agent);
   useEffect(() => {
     let current = true;
@@ -86,7 +88,7 @@ function TaskDetail({ agent, task, onClose }: { agent: AgentView; task: TaskSumm
         .then((r) => {
           if (r.t !== "task_detail") throw Error("无法读取任务");
           if (current) {
-            setDetail(r.task);
+            setResponse(r);
             setError("");
           }
         })
@@ -103,6 +105,31 @@ function TaskDetail({ agent, task, onClose }: { agent: AgentView; task: TaskSumm
       if (action === "delete") onClose();
     });
   const disabled = !online || busy || task.status === "running";
+  if (draft !== null) {
+    const cancel = () => { if (!busy) { setErr(""); setDraft(null); } };
+    const save = () => {
+      if (!online || busy || !draft.trim()) return;
+      void go(async () => {
+        await getNet().renameTask(agent.id, task.id, draft.trim());
+        setDraft(null);
+      });
+    };
+    return (
+      <Dialog key="rename" title="重命名任务" onClose={cancel} dismissOnBackdrop={false} onSubmit={save} footer={
+        <>
+          <button type="button" class="dk-btn ghost" onClick={cancel} disabled={busy}>取消</button>
+          <button class="dk-btn" disabled={!online || busy || !draft.trim()}>保存</button>
+        </>
+      }>
+        <label class="dk-field">
+          <span>任务名称</span>
+          <input required maxLength={80} value={draft} onInput={(e) => setDraft(e.currentTarget.value)} />
+        </label>
+        {!online && <p>工作机离线</p>}
+        {err && <div class="dk-err" role="alert">{err}</div>}
+      </Dialog>
+    );
+  }
   return (
     <Dialog
       title={task.name}
@@ -131,6 +158,12 @@ function TaskDetail({ agent, task, onClose }: { agent: AgentView; task: TaskSumm
       <div class="sub">
         {agent.name} · {task.queued ? "已排队" : taskStatus[task.status]}
       </div>
+      {online && response && (response.canRename ? (
+        <button type="button" class="dk-btn ghost" disabled={busy} onClick={() => {
+          setErr("");
+          setDraft(task.name);
+        }}>重命名</button>
+      ) : <p class="sub">更新工作机后可重命名任务。</p>)}
       {detail ? (
         <>
           <p class="task-body">{detail.prompt}</p>

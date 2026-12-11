@@ -90,6 +90,23 @@ async function bootAgent(home: string) {
 const isEvent = (sid: string, pred: (ev: any) => boolean) => (m: { msg: any }) =>
   m.msg.t === "event" && m.msg.sid === sid && pred(m.msg.ev);
 
+test("renaming a web task updates its session and a retried create keeps that same task", async () => {
+  const p = await phone();
+  const { agentId, agent } = await pairedAgent(p, "task-rename");
+  const project = agent.registry.addProject({ path: PROJ });
+  const create = { t: "task_create" as const, creationId: crypto.randomUUID(), projectId: project.id,
+    harness: "fake", name: "original", prompt: "report" };
+  const created = await p.request(agentId, create);
+  if (created.t !== "index" || !created.index.tasks?.length) throw Error("missing created task");
+  const id = created.index.tasks[0].id;
+  agent.sessions.prepare(id, create.name, "", { cwd: PROJ, harness: "fake" });
+  expect(await p.request(agentId, { t: "task_get", id })).toMatchObject({ t: "task_detail", canRename: true });
+  await p.request(agentId, { t: "task_rename", id, name: "renamed" });
+  expect(await p.request(agentId, create)).toMatchObject({ t: "index", index: {
+    tasks: [{ id, name: "renamed" }], sessions: [{ sid: id, title: "renamed" }],
+  } });
+});
+
 test("hello returns agent_info with available harnesses", async () => {
   const p = await phone();
   const { agentId } = await pairedAgent(p, "box-hello");

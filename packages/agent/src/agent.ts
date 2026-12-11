@@ -336,7 +336,9 @@ export class Agent {
       case "task_create": {
         const project = this.project(m.projectId);
         this.sessions.adapter(m.harness);
-        this.tasks.define("web-" + checkId(m.creationId), m, Date.now(), {
+        const source = "web-" + checkId(m.creationId);
+        // A retried create still refers to the same task after a rename.
+        if (!this.tasks.list(source).length) this.tasks.define(source, m, Date.now(), {
           cwd: project.path, projectId: project.id, harness: m.harness,
         });
         this.indexChanged();
@@ -345,7 +347,14 @@ export class Agent {
       case "task_get": {
         const row = this.tasks.get(checkId(m.id));
         const {sid, runSid, context, ...task} = row;
-        return reply({t:"task_detail", reqId:m.reqId, task});
+        return reply({t:"task_detail", reqId:m.reqId, task, canRename:true});
+      }
+      case "task_rename": {
+        const id = checkId(m.id);
+        const name = this.tasks.rename(id, m.name);
+        if (this.registry.session(id)?.automation) await this.sessions.update(id, { title: name });
+        this.indexChanged();
+        return reply({t:"index", reqId:m.reqId, index:this.index()});
       }
       case "task_action": {
         const task = this.tasks.get(checkId(m.id));

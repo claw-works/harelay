@@ -26,9 +26,10 @@ test("per-session task names, idempotent definitions, aligned repeats and manual
     db.define("beta", { ...spec, prompt: "Other" }, 0);
     expect(db.claim(key, 123)).toBeNull();
     db.action(key.sid, key.name, "run");
-    expect(db.claim(key, 1000)?.prompt).toBe("Summarize");
+    const [firstRun] = db.pending(1000);
+    expect(db.claim(firstRun, 1000)?.prompt).toBe("Summarize");
     expect(db.list(key.sid)[0].nextAt).toBe(600_000);
-    db.finish(key, "completed", "");
+    db.finish(firstRun, "completed", "");
     db.define(key.sid, spec, 123_000);
     expect(db.list(key.sid)[0].lastAt).toBe(1000);
     expect(db.claim(key, 1_900_000)?.prompt).toBe("Summarize");
@@ -41,6 +42,30 @@ test("per-session task names, idempotent definitions, aligned repeats and manual
   } finally {
     db.close();
   }
+});
+
+test("rename keeps the schedule, queue and session, even while delivering a run", () => {
+  const db = fixture();
+  try {
+    db.define("s", { name: "before", prompt: "report", everyMinutes: 5 }, 0);
+    db.define("s", { name: "taken", prompt: "other" });
+    db.define("other source", { name: "after", prompt: "independent" });
+    db.action("s", "before", "run");
+    const [queued] = db.pending(1);
+    const original = db.get(queued.runSid);
+    expect(() => db.rename(queued.runSid, "taken")).toThrow("同名");
+    expect(() => db.rename(queued.runSid, " ")).toThrow();
+    expect(db.rename(queued.runSid, " after ")).toBe("after");
+    expect(db.get(queued.runSid)).toEqual({ ...original, name: "after" });
+    const [run] = db.pending(1);
+    expect(db.claim(run, 1)?.prompt).toBe("report");
+    db.rename(run.runSid, "final");
+    expect(db.finish(run, "completed", "result")).toBe(true);
+    expect(db.receipts()[0]).toMatchObject({ taskId: run.runSid, name: "final", preview: "result" });
+    db.rename(run.runSid, "another");
+    expect(db.receipts()[0].name).toBe("final");
+    expect(db.get(run.runSid)).toMatchObject({ status: "completed", nextAt: 300000 });
+  } finally { db.close(); }
 });
 
 test("one-shot task waits through approvals, consumes only once and keeps the real turn outcome", async () => {
