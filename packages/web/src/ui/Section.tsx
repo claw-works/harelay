@@ -1,3 +1,5 @@
+import type { ComponentChildren } from "preact";
+import { useEffect, useState } from "preact/hooks";
 import { Icon } from "./desktop/icons";
 
 export function Section(props: { title: string; count?: number; tone?: string; onAdd?: () => void; addLabel?: string; collapsed?: boolean; onToggle?: () => void }) {
@@ -13,5 +15,36 @@ export function Section(props: { title: string; count?: number; tone?: string; o
       )}
       {props.onAdd && <button class="dk-icon sm" aria-label={props.addLabel} title={props.addLabel} onClick={props.onAdd}><Icon name="plus" size={13} /></button>}
     </div>
+  );
+}
+
+const titles = { sessions: "会话", bots: "Bots", automations: "自动化" };
+
+export function WorkspaceSection(props: {
+  name: keyof typeof titles;
+  query: string;
+  count: number;
+  addLabel?: string;
+  onAdd?: () => void;
+  children: ComponentChildren;
+}) {
+  const key = `harelay.section.${props.name}.collapsed`;
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem(key) === "1"; } catch { return false; }
+  });
+  const [searchCollapsed, setSearchCollapsed] = useState(false);
+  useEffect(() => { setSearchCollapsed(false); }, [props.query]);
+  const toggle = () => {
+    if (props.query) { setSearchCollapsed(!searchCollapsed); return; }
+    setCollapsed(!collapsed);
+    try { localStorage.setItem(key, collapsed ? "0" : "1"); } catch { /* Storage can be unavailable. */ }
+  };
+  const closed = props.query ? searchCollapsed : collapsed;
+  const title = titles[props.name];
+  return (
+    <section class="workspace-section" aria-label={title}>
+      <Section title={title} count={props.count} onToggle={toggle} collapsed={closed} addLabel={props.addLabel} onAdd={props.onAdd} />
+      {!closed && props.children}
+    </section>
   );
 }

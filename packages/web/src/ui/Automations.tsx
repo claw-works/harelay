@@ -5,7 +5,7 @@ import { getNet } from "../app";
 import { agentReady, type AgentView } from "../lib/store";
 import { Dialog, useAction } from "./desktop/dialogs/Dialog";
 import { openSession } from "./desktop/state";
-import { Section } from "./Section";
+import { WorkspaceSection } from "./Section";
 
 export const taskStatus = {
   ready: "就绪",
@@ -29,42 +29,39 @@ export function Automations({ agents, query }: { agents: AgentView[]; query: str
   const task = owner?.tasks?.find((t) => t.id === selected?.id);
   const online = capable.filter(agentReady);
   return (
-    <section aria-label="自动化">
-      <Section
-        title="自动化"
-        count={rows.length}
-        onAdd={online.length ? () => create(true) : undefined}
-        addLabel="新建自动化"
-      />
-      {rows.slice(0, limit).map(({ agent, task }) => (
-        <button
-          class="dk-row"
-          key={agent.id + task.id}
-          onClick={() => select({ agentId: agent.id, id: task.id })}
-        >
-          <span class="name">
-            {task.name}
-            {agents.length > 1 && <small class="meta source">{agent.name}</small>}
-          </span>
-          <small class="meta">{task.queued ? "已排队" : taskStatus[task.status]}</small>
-        </button>
-      ))}
-      {rows.length > limit && (
-        <button class="dk-row show-more" onClick={() => setLimit(limit + 12)}>
-          显示更多任务
-        </button>
-      )}
-      {!rows.length && (
-        <div class="dk-hint">
-          {query
-            ? "没有匹配的任务"
-            : capable.length
-              ? "暂无自动化任务"
-              : agents.some((a) => a.confirmed && agentReady(a))
-                ? "更新工作机后可管理自动化"
-                : "等待工作机连接"}
-        </div>
-      )}
+    <>
+      <WorkspaceSection name="automations" query={query} count={rows.length}
+        onAdd={online.length ? () => create(true) : undefined} addLabel="新建自动化">
+        {rows.slice(0, limit).map(({ agent, task }) => (
+          <button
+            class="dk-row"
+            key={agent.id + task.id}
+            onClick={() => select({ agentId: agent.id, id: task.id })}
+          >
+            <span class="name">
+              {task.name}
+              {agents.length > 1 && <small class="meta source">{agent.name}</small>}
+            </span>
+            <small class="meta">{task.queued ? "已排队" : taskStatus[task.status]}</small>
+          </button>
+        ))}
+        {rows.length > limit && (
+          <button class="dk-row show-more" onClick={() => setLimit(limit + 12)}>
+            显示更多任务
+          </button>
+        )}
+        {!rows.length && (
+          <div class="dk-hint">
+            {query
+              ? "没有匹配的任务"
+              : capable.length
+                ? "暂无自动化任务"
+                : agents.some((a) => a.confirmed && agentReady(a))
+                  ? "更新工作机后可管理自动化"
+                  : "等待工作机连接"}
+          </div>
+        )}
+      </WorkspaceSection>
       {creating && createPortal(<NewTask agents={capable} onClose={() => create(false)} />, document.body)}
       {owner &&
         task &&
@@ -72,7 +69,7 @@ export function Automations({ agents, query }: { agents: AgentView[]; query: str
           <TaskDetail key={owner.id + task.id} agent={owner} task={task} onClose={() => select(null)} />,
           document.body,
         )}
-    </section>
+    </>
   );
 }
 

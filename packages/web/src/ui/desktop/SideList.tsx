@@ -1,4 +1,4 @@
-import { Section } from "../Section";
+import { Section, WorkspaceSection } from "../Section";
 import { useEffect, useState } from "preact/hooks";
 import type { Bot, Project } from "@harelay/protocol";
 import { getNet, run, store } from "../../app";
@@ -150,10 +150,7 @@ export function useRelativeTimes() {
   useEffect(() => { const t = setInterval(() => tick(n => n + 1), 60_000); return () => clearInterval(t); }, []);
 }
 
-/**
- * The session list of a work machine: 待审批 / 运行中 across projects, then projects (collapsible, each with its own
- * new session), Bots and 其它目录. `touch`: phone rows, with ⋯ buttons and long press opening an action sheet.
- */
+/** A single machine keeps its project and activity groups inside the sessions section. */
 export function SideList(props: { a: AgentView; activeSid?: string; touch?: boolean }) {
   const { a, activeSid } = props;
   const touch = !!props.touch;
@@ -165,6 +162,8 @@ export function SideList(props: { a: AgentView; activeSid?: string; touch?: bool
   const searching = !!query;
   const shown = filterSessions(all, { search: store.search.value, projects: a.projects, bots: a.bots });
   const groups = sideGroups(shown, a.projects, a.bots);
+  const sessionCount = [groups.needs, groups.running, groups.other, ...Object.values(groups.byProject)]
+    .reduce((total, rows) => total + rows.length, 0);
   const projects = searching ? a.projects.filter(p => p.name.toLowerCase().includes(query) || groups.byProject[p.id]?.length) : a.projects;
   const bots = searching ? a.bots.filter(b => b.name.toLowerCase().includes(query) || shown.some(s => s.sid === b.mainSessionId)) : a.bots;
   const isShut = (id: string) => !searching && shut.has(id); // a search shows every match
@@ -179,54 +178,57 @@ export function SideList(props: { a: AgentView; activeSid?: string; touch?: bool
 
   return (
     <>
-      {([["needs", "待审批"], ["running", "运行中"]] as const).map(([g, title]) => groups[g].length > 0 && (
-        <div key={g} role="group" aria-label={title}>
-          <Section title={title} count={groups[g].length} tone={g} />
-          {groups[g].map((s) => row(s))}
-        </div>
-      ))}
-
-      {(!searching || projects.length > 0) && <Section title="项目" onAdd={() => { dialog.value = { kind: "project" }; }} addLabel="添加项目" />}
-      {!searching && a.projects.length === 0 && <div class="dk-hint">添加项目后，它的会话会列在它下面</div>}
-      {projects.map((p) => {
-        const list = groups.byProject[p.id] ?? [];
-        const closed = isShut(p.id);
-        const alert = all.some((s) => s.projectId === p.id && s.state === "waiting_approval");
-        const items = () => projectMenu(a, p);
-        return (
-          <div key={p.id} role="group" aria-label={p.name}>
-            <div class="dk-prow">
-              <button class="dk-row" aria-expanded={!closed} onClick={() => toggle(p.id)} {...menuOn(touch, p.name, items)} title={p.path}>
-                <span class={`dk-caret lead ${closed ? "shut" : ""}`}><Icon name="chevron" size={12} /></span>
-                <span class="dk-pdot" style={{ background: p.color }} />
-                <span class="name">{p.name}</span>
-                {alert && <span class="dot bad" aria-label="有待审批" />}
-                {closed && list.length > 0 && <span class="meta">{list.length}</span>}
-                {p.branch && <span class="meta mono">{p.branch}</span>}
-              </button>
-              <More title={p.name} items={items} touch={touch} />
-            </div>
-            {!closed && list.map((s) => row(s, true))}
+      <WorkspaceSection name="sessions" query={query} count={sessionCount}>
+        {([["needs", "待审批"], ["running", "运行中"]] as const).map(([g, title]) => groups[g].length > 0 && (
+          <div key={g} role="group" aria-label={title}>
+            <Section title={title} count={groups[g].length} tone={g} />
+            {groups[g].map((s) => row(s))}
           </div>
-        );
-      })}
+        ))}
 
-      {(!searching || bots.length > 0) && <Section title="Bots" onAdd={() => { dialog.value = { kind: "bot" }; }} addLabel="新建 Bot" />}
-      {!searching && a.bots.length === 0 && <div class="dk-hint">Bot 是带人设的常驻助手</div>}
-      {bots.map((b) => {
-        const alert = all.some((s) => s.botId === b.id && s.state === "waiting_approval");
-        const main = activeSid !== undefined && activeSid === b.mainSessionId;
-        return <BotRow key={b.id} a={a} bot={b} alert={alert} active={main} touch={touch} />;
-      })}
+        {(!searching || projects.length > 0) && <Section title="项目" onAdd={() => { dialog.value = { kind: "project" }; }} addLabel="添加项目" />}
+        {!searching && a.projects.length === 0 && <div class="dk-hint">添加项目后，它的会话会列在它下面</div>}
+        {projects.map((p) => {
+          const list = groups.byProject[p.id] ?? [];
+          const closed = isShut(p.id);
+          const alert = all.some((s) => s.projectId === p.id && s.state === "waiting_approval");
+          const items = () => projectMenu(a, p);
+          return (
+            <div key={p.id} role="group" aria-label={p.name}>
+              <div class="dk-prow">
+                <button class="dk-row" aria-expanded={!closed} onClick={() => toggle(p.id)} {...menuOn(touch, p.name, items)} title={p.path}>
+                  <span class={`dk-caret lead ${closed ? "shut" : ""}`}><Icon name="chevron" size={12} /></span>
+                  <span class="dk-pdot" style={{ background: p.color }} />
+                  <span class="name">{p.name}</span>
+                  {alert && <span class="dot bad" aria-label="有待审批" />}
+                  {closed && list.length > 0 && <span class="meta">{list.length}</span>}
+                  {p.branch && <span class="meta mono">{p.branch}</span>}
+                </button>
+                <More title={p.name} items={items} touch={touch} />
+              </div>
+              {!closed && list.map((s) => row(s, true))}
+            </div>
+          );
+        })}
+        {groups.other.length > 0 && (
+          <div role="group" aria-label="其它目录">
+            <Section title="其它目录" count={groups.other.length} collapsed={isShut(OTHER)} onToggle={() => toggle(OTHER)} />
+            {!isShut(OTHER) && groups.other.map((s) => row(s))}
+          </div>
+        )}
+        {searching && !sessionCount && !projects.length && <div class="dk-hint">没有匹配的会话或项目</div>}
+      </WorkspaceSection>
+
+      <WorkspaceSection name="bots" query={query} count={bots.length} addLabel="新建 Bot" onAdd={() => { dialog.value = { kind: "bot" }; }}>
+        {!bots.length && <div class="dk-hint">{searching ? "没有匹配的 Bot" : "Bot 是带人设的常驻助手"}</div>}
+        {bots.map((b) => {
+          const alert = all.some((s) => s.botId === b.id && s.state === "waiting_approval");
+          const main = activeSid !== undefined && activeSid === b.mainSessionId;
+          return <BotRow key={b.id} a={a} bot={b} alert={alert} active={main} touch={touch} />;
+        })}
+      </WorkspaceSection>
 
       <Automations agents={[a]} query={query} />
-      {groups.other.length > 0 && (
-        <div role="group" aria-label="其它目录">
-          <Section title="其它目录" count={groups.other.length} collapsed={isShut(OTHER)} onToggle={() => toggle(OTHER)} />
-          {!isShut(OTHER) && groups.other.map((s) => row(s))}
-        </div>
-      )}
-      {searching && !shown.length && !projects.length && !bots.length && !a.tasks?.some(t => t.name.toLowerCase().includes(query)) && <div class="dk-hint">没有匹配的会话、项目或 Bot</div>}
     </>
   );
 }

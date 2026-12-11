@@ -3,7 +3,7 @@ import { store } from "../app";
 import { sessionKey, sessionTitle, type AgentView } from "../lib/store";
 import { Automations } from "./Automations";
 import { WorkspaceSearch } from "./HistorySearch";
-import { Section } from "./Section";
+import { WorkspaceSection } from "./Section";
 import { BotRow, SessionRow, useRelativeTimes } from "./desktop/SideList";
 import { dialog, workspaceSessions } from "./desktop/state";
 
@@ -35,25 +35,23 @@ export function AllWorkspaces({ agent, touch = false }: { agent: AgentView; touc
   const waiting = agents.some(a => !a.confirmed && (a.relayStatus === "connecting" || a.reachable));
   return (
     <WorkspaceSearch agent={agent} agents={agents} touch={touch} placeholder="搜索会话、Bot 或正文">
-      <section aria-label="Bots">
-        <Section title="Bots" count={shownBots.length} addLabel="新建 Bot" onAdd={() => { dialog.value = { kind: "bot" }; }} />
-        {shownBots.slice(0, botLimit).map(({ agent: a, bot }) => (
-          <BotRow key={sessionKey(a.id, bot.id)} a={a} bot={bot} active={!!bot.mainSessionId && active === sessionKey(a.id, bot.mainSessionId)}
-            alert={approvals.has(sessionKey(a.id, bot.id))} touch={touch} showAgent />
-        ))}
-        {!shownBots.length && <div class="dk-hint">{query ? "没有匹配的 Bot" : waiting ? "正在加载 Bot…" : "暂无 Bot"}</div>}
-        {botLimit < shownBots.length && <button class="dk-row show-more" onClick={() => setBotLimit(botLimit + 12)}>显示更多 Bot</button>}
-      </section>
-      <Automations agents={agents} query={query} />
-      <section aria-label="会话">
-        <Section title="会话" count={shownSessions.length} />
+      <WorkspaceSection name="sessions" query={query} count={shownSessions.length}>
         {shownSessions.slice(0, sessionLimit).map(s => {
           const key = sessionKey(s.agentId, s.sid);
           return <SessionRow key={key} a={byId[s.agentId]} s={s} active={active === key} touch={touch} showAgent />;
         })}
         {!shownSessions.length && <div class="dk-hint">{query ? "没有匹配的会话" : waiting ? "正在加载会话…" : "暂无会话"}</div>}
         {sessionLimit < shownSessions.length && <button class="dk-row show-more" onClick={() => setSessionLimit(sessionLimit + 30)}>显示更多会话</button>}
-      </section>
+      </WorkspaceSection>
+      <WorkspaceSection name="bots" query={query} count={shownBots.length} addLabel="新建 Bot" onAdd={() => { dialog.value = { kind: "bot" }; }}>
+        {shownBots.slice(0, botLimit).map(({ agent: a, bot }) => (
+          <BotRow key={sessionKey(a.id, bot.id)} a={a} bot={bot} active={!!bot.mainSessionId && active === sessionKey(a.id, bot.mainSessionId)}
+            alert={approvals.has(sessionKey(a.id, bot.id))} touch={touch} showAgent />
+        ))}
+        {!shownBots.length && <div class="dk-hint">{query ? "没有匹配的 Bot" : waiting ? "正在加载 Bot…" : "暂无 Bot"}</div>}
+        {botLimit < shownBots.length && <button class="dk-row show-more" onClick={() => setBotLimit(botLimit + 12)}>显示更多 Bot</button>}
+      </WorkspaceSection>
+      <Automations agents={agents} query={query} />
     </WorkspaceSearch>
   );
 }
