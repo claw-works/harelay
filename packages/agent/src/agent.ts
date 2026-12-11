@@ -17,7 +17,7 @@ import { getTransferDraft } from "./transfer-draft";
 import { checkTransfer } from "./transfers";
 import { handoffText } from "./handoff";
 import { MessageQueue } from "./message-queue";
-import { commitAt, Workspace } from "./workspace";
+import { Workspace } from "./workspace";
 import { loadConfig, loadIdentity, loadPeers, peersStamp, type Config, type Peer } from "./store";
 
 import { Automations, AutomationScheduler } from "./automations";
@@ -270,7 +270,7 @@ export class Agent {
     });
   }
 
-  private async transferDestination(t: Transfer): Promise<string> {
+  private async transferDestination(t: Transfer): Promise<{ sid: string; worktree?: string }> {
     const project = this.project(t.project);
     if (t.commit && !await this.workspace.hasCommit({project:project.id}, t.commit))
       throw new HarelayError("conflict","目标项目尚无指定提交。请推送来源提交，在目标项目 git fetch 后重试。");
@@ -279,21 +279,21 @@ export class Agent {
       if (!rec || rec.archived || rec.automation || rec.harness !== t.harness ||
         !(rec.projectId === project.id || (!rec.projectId && rec.cwd === project.path)))
         throw new HarelayError("conflict","接手会话与所选项目或 harness 不匹配");
-      if (t.commit && await commitAt(rec.cwd) !== t.commit)
-        throw new HarelayError("conflict","已有会话检出的提交与任务不同。请切换到目标提交，或选新建会话。");
-      return rec.id;
+      // An existing harness keeps its cwd and may still be busy when the task is queued.
+      const worktree = t.commit ? await this.workspace.transferWorktree(project.id, t.id, t.commit) : undefined;
+      return { sid: rec.id, worktree };
     }
     const key = "transfer/" + t.sourceAgent + "/" + t.id;
     const known = this.registry.sessions().find(s => s.handoffId === key);
     if (known) {
       if (known.projectId !== t.project || known.harness !== t.harness) throw new HarelayError("conflict","转交编号已使用");
-      return known.id;
+      return { sid: known.id };
     }
     const cwd = t.commit ? await this.workspace.transferWorktree(project.id,t.id,t.commit) : project.path;
     const {sid} = await this.sessions.start(t.harness,cwd,{projectId:project.id,handoffId:key});
     await this.sessions.update(sid,{title:t.title});
     this.registry.flush();
-    return sid;
+    return { sid };
   }
 
   private async handle(from: DeviceId, m: PhoneToAgent): Promise<void> {
@@ -451,11 +451,11 @@ export class Agent {
         let pending = this.receiving.get(t.id);
         if (pending && pending.spec !== spec) throw new HarelayError("conflict","转交编号已使用");
         if (!pending) {
-          const promise = this.transferDestination(t).then(sid => {
+          const promise = this.transferDestination(t).then(({ sid, worktree }) => {
             const rec = this.registry.session(sid);
             if (!rec || rec.archived) throw new HarelayError("no_session","接手会话已归档");
             this.registry.flush();
-            return this.queue.acceptTransfer(t,sid,from);
+            return this.queue.acceptTransfer(t,sid,from,worktree);
           }).finally(() => this.receiving.delete(t.id));
           pending = {spec,promise};
           this.receiving.set(t.id,pending);

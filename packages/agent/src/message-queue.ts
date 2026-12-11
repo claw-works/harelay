@@ -52,13 +52,17 @@ export class MessageQueue {
     this.running = false;
     await Promise.all(this.drains.values());
   }
-  acceptTransfer(t: Transfer, sid: string, sender: string) {
+  acceptTransfer(t: Transfer, sid: string, sender: string, worktree?: string) {
     return this.db.transaction(() => {
       const existing = this.transfers.existing("in", t);
       if (existing) return existing;
       if (this.db.query("SELECT 1 FROM messages WHERE id=?").get(t.id)) throw new HarelayError("conflict","转交编号已使用");
       const receipt = this.transfers.save("in", t, sid);
       const header = ["[跨工作机转交] " + t.title, t.commit && "目标 Git commit: " + t.commit].filter(Boolean);
+      if (worktree) {
+        header.push("本次任务的工作目录（独立 Git worktree）: " + JSON.stringify(worktree),
+          "请在此目录核对 git rev-parse HEAD 与目标提交一致，再在此目录执行本次任务的命令、读写和测试。若无法访问该目录或版本不符，请停止并回报原因。");
+      }
       this.add(sid,sender,t.id,header.join("\n") + "\n\n" + t.text,[]);
       return receipt;
     }).immediate();
