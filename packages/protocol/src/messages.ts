@@ -2,14 +2,22 @@ import type { ChatImage, ImagePreview } from "./image";
 import type { DeviceId } from "./identity";
 
 // ---- relay framing (visible to relay) ----
+export interface RelayAdmission {
+  code?: string;
+  peers?: DeviceId[];
+  pairWindow?: { route: string; exp: number };
+  pairWith?: { worker: DeviceId; route: string };
+}
+
 export type ClientToRelay =
-  | { t: "auth"; deviceId: DeviceId; sig: string }
+  | { t: "auth"; deviceId: DeviceId; sig: string; admission?: RelayAdmission }
   | { t: "env"; to: DeviceId; box: string }
   | { t: "ping" };
 
 export type RelayToClient =
-  | { t: "challenge"; nonce: string }
-  | { t: "auth_ok" }
+  | { t: "challenge"; nonce: string; private?: true }
+  | { t: "auth_ok"; private?: true }
+  | { t: "auth_denied" }
   | { t: "env"; from: DeviceId; box: string }
   | { t: "peer_offline"; to: DeviceId }
   | { t: "pong" }

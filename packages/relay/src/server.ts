@@ -3,7 +3,11 @@ import type { ServerWebSocket } from "bun";
 import { b64, sodium, verifyChallenge, type ClientToRelay, type RelayToClient } from "@harelay/protocol";
 import { TokenBucket, WindowCounter } from "./ratelimit";
 
+import type { Admission } from "./admission";
+import { PrivateRouting, type Scope } from "./private-routing";
+
 export interface RelayOptions {
+  admission?: Admission;
   hostname?: string;
   port?: number;
   staticDir?: string;
@@ -17,6 +21,8 @@ export interface RelayOptions {
 }
 
 interface WsData {
+  scope?: Scope;
+  challengedAt: number;
   ip: string;
   nonce: string;
   deviceId: string | null;
@@ -25,12 +31,13 @@ interface WsData {
 }
 type Ws = ServerWebSocket<WsData>;
 
-/** Stateless relay: authenticates sockets by Ed25519 challenge and forwards opaque boxes. Requires `await ready` first. */
+/** Relay: authenticates sockets by Ed25519 challenge and forwards opaque boxes. Requires `await ready` first. */
 export function createRelay(opts: RelayOptions = {}) {
   const o = {
     hostname: "127.0.0.1", port: 15478, msgsPerSec: 200, msgBurst: 400, authPerMinPerIp: 30,
     authTimeoutMs: 10_000, maxPayloadBytes: 1024 * 1024, trustProxy: false, maxSocketsPerDevice: 4, ...opts,
   };
+  const privateRouting = opts.admission && new PrivateRouting(opts.admission);
   const devices = new Map<string, Set<Ws>>();
   const authByIp = new Map<string, WindowCounter>();
   const pruner = setInterval(() => {
@@ -52,7 +59,7 @@ export function createRelay(opts: RelayOptions = {}) {
       if (!c) authByIp.set(ip, (c = new WindowCounter(60_000)));
       if (!c.hit(o.authPerMinPerIp)) return new Response("rate limited", { status: 429 });
       const data: WsData = {
-        ip, nonce: b64(sodium.randombytes_buf(32)), deviceId: null, authTimer: null, rate: new TokenBucket(o.msgsPerSec, o.msgBurst),
+        ip, challengedAt: privateRouting?.snapshot() ?? 0, nonce: b64(sodium.randombytes_buf(32)), deviceId: null, authTimer: null, rate: new TokenBucket(o.msgsPerSec, o.msgBurst),
       };
       return srv.upgrade(req, { data }) ? undefined : new Response("websocket upgrade required", { status: 400 });
     },
@@ -64,7 +71,7 @@ export function createRelay(opts: RelayOptions = {}) {
       idleTimeout: 60, // Bun pings before this; dead peers are dropped
       open(ws) {
         ws.data.authTimer = setTimeout(() => ws.close(1008, "auth timeout"), o.authTimeoutMs);
-        send(ws, { t: "challenge", nonce: ws.data.nonce });
+        send(ws, { t: "challenge", nonce: ws.data.nonce, private: privateRouting ? true : undefined });
       },
       message(ws, raw) {
         if (!ws.data.rate.take()) return ws.close(1008, "rate limit");
@@ -76,14 +83,27 @@ export function createRelay(opts: RelayOptions = {}) {
           if (m.t !== "auth" || typeof m.deviceId !== "string" || typeof m.sig !== "string"
             || !verifyChallenge(m.deviceId, ws.data.nonce, m.sig)) return ws.close(1008, "auth failed");
           clearTimeout(ws.data.authTimer!);
+          if (privateRouting) {
+            const access = privateRouting.authorize(m.deviceId, m.admission, ws.data.challengedAt);
+            if (access === "retry") return ws.close(1013, "retry peer update");
+            if (!access) {
+              send(ws, { t: "auth_denied" });
+              return ws.close(1008, "access denied");
+            }
+            if (access !== true) {
+              ws.data.scope = access;
+              ws.data.authTimer = setTimeout(() => ws.close(1008, "pairing expired"), Math.max(1, access.window.exp - Date.now()));
+            }
+          }
           ws.data.deviceId = m.deviceId;
           let set = devices.get(m.deviceId);
           if (!set) devices.set(m.deviceId, (set = new Set()));
           if (set.size >= o.maxSocketsPerDevice) set.values().next().value!.close(1008, "replaced");
           set.add(ws);
-          return send(ws, { t: "auth_ok" });
+          return send(ws, { t: "auth_ok", private: privateRouting ? true : undefined });
         }
 
+        if (privateRouting && !privateRouting.active(ws.data.deviceId, ws.data.scope)) return ws.close(1008, "access denied");
         if (m.t === "ping") return send(ws, { t: "pong" });
         if (m.t !== "env" || typeof m.to !== "string" || typeof m.box !== "string") {
           return send(ws, { t: "error", message: "bad frame" });
@@ -91,9 +111,16 @@ export function createRelay(opts: RelayOptions = {}) {
         const targets = devices.get(m.to);
         if (!targets?.size) return send(ws, { t: "peer_offline", to: m.to });
         const out = JSON.stringify({ t: "env", from: ws.data.deviceId, box: m.box } satisfies RelayToClient);
-        for (const t of targets) t.send(out);
+        let delivered = false;
+        for (const target of targets) {
+          if (privateRouting && !privateRouting.canRoute(ws.data.deviceId, m.to, ws.data.scope, target.data.scope)) continue;
+          target.send(out);
+          delivered = true;
+        }
+        if (!delivered) send(ws, { t: "peer_offline", to: m.to });
       },
       close(ws) {
+        privateRouting?.close(ws.data.scope);
         if (ws.data.authTimer) clearTimeout(ws.data.authTimer);
         const id = ws.data.deviceId;
         if (!id) return;

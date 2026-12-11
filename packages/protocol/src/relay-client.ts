@@ -1,10 +1,12 @@
 import { deviceIdOf, signChallenge, type DeviceId, type Identity } from "./identity";
-import type { ClientToRelay, RelayToClient } from "./messages";
+import type { ClientToRelay, RelayAdmission } from "./messages";
 
 export type RelayStatus = "connecting" | "online" | "offline";
 
 export interface RelayClientOptions {
   url: string;
+  admission?: () => RelayAdmission;
+  requirePrivate?: boolean;
   identity: Identity;
   onEnvelope: (from: DeviceId, box: string) => void;
   onPeerOffline?: (to: DeviceId) => void;
@@ -18,13 +20,15 @@ export interface RelayClientOptions {
 
 /** Authenticated relay connection with exponential-backoff reconnect (1s -> maxBackoffMs). */
 export class RelayClient {
+  privateMode = false;
+  private authError?: Error;
   readonly deviceId: DeviceId;
   status: RelayStatus = "offline";
   private ws: WebSocket | null = null;
   private stopped = true;
   private attempt = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private onlineWaiters: (() => void)[] = [];
+  private onlineWaiters: { resolve: () => void; reject: (e: Error) => void }[] = [];
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private pongTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -34,6 +38,7 @@ export class RelayClient {
 
   start(): void {
     if (!this.stopped) return;
+    this.authError = undefined;
     this.stopped = false;
     this.connect();
   }
@@ -46,13 +51,15 @@ export class RelayClient {
     const ws = this.ws;
     this.ws = null;
     ws?.close();
+    for (const w of this.onlineWaiters.splice(0)) w.reject(this.authError ?? new Error("relay connection stopped"));
     this.setStatus("offline");
   }
 
   /** Resolves the next time (or now, if already) the client is authenticated. */
   online(): Promise<void> {
     if (this.status === "online") return Promise.resolve();
-    return new Promise((r) => this.onlineWaiters.push(r));
+    if (this.authError) return Promise.reject(this.authError);
+    return new Promise((resolve, reject) => this.onlineWaiters.push({ resolve, reject }));
   }
 
   /** Returns false when not online; the message is dropped, callers resync on reconnect. */
@@ -66,7 +73,7 @@ export class RelayClient {
     if (this.status === s) return;
     this.status = s;
     this.o.onStatus?.(s);
-    if (s === "online") for (const w of this.onlineWaiters.splice(0)) w();
+    if (s === "online") for (const w of this.onlineWaiters.splice(0)) w.resolve();
   }
 
   private startHeartbeat(ws: WebSocket) {
@@ -101,6 +108,11 @@ export class RelayClient {
     this.timer = setTimeout(() => this.connect(), delay);
   }
 
+  private deny(message: string) {
+    this.authError = new Error(message);
+    this.stop();
+  }
+
   private connect() {
     if (this.stopped) return;
     this.setStatus("connecting");
@@ -121,9 +133,18 @@ export class RelayClient {
       if (!m || typeof m !== "object") return;
       try {
         if (m.t === "challenge" && typeof m.nonce === "string") {
+          this.privateMode = m.private === true;
+          if (!this.privateMode && this.o.requirePrivate) return this.deny("relay does not support private admission");
           const auth: ClientToRelay = { t: "auth", deviceId: this.deviceId, sig: signChallenge(this.o.identity, m.nonce) };
+          if (this.privateMode) {
+            try { auth.admission = this.o.admission?.(); }
+            catch (e) { return this.deny(e instanceof Error ? e.message : "could not prepare relay authentication"); }
+          }
           ws.send(JSON.stringify(auth));
+        } else if (m.t === "auth_denied") {
+          return this.deny("Relay 拒绝接入，请检查接入码、工作机授权或配对链接。");
         } else if (m.t === "auth_ok") {
+          if (this.o.requirePrivate && m.private !== true) return this.deny("relay did not confirm private admission");
           this.attempt = 0;
           this.setStatus("online");
           this.startHeartbeat(ws);
