@@ -3,7 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 import { getNet, store } from "../../app";
 import { RequestError } from "../../lib/net";
 import { agentReady, type SessionView } from "../../lib/store";
-import { deliverTransfer, projectChoiceKey, transferChanged, transferLabels } from "../../lib/transfers";
+import { deliverTransfer, projectChoiceKey, retryTransfer, transferChanged, transferLabels } from "../../lib/transfers";
 import { Dialog, useAction } from "../desktop/dialogs/Dialog";
 
 export function TransferDialog({
@@ -34,6 +34,7 @@ export function TransferDialog({
   const [existing, setExisting] = useState("");
   const [chosenHarness, setHarness] = useState("");
   const [saved, setSaved] = useState<Transfer>();
+  const [failedReceipt, setFailedReceipt] = useState<TransferReceipt>();
   const { busy, err, setErr, go } = useAction();
   const ownerProject = source.projects.find((p) => p.id === session.projectId || p.path === session.cwd);
   const key = projectChoiceKey(source.id, ownerProject?.id || session.cwd, targetId);
@@ -113,10 +114,18 @@ export function TransferDialog({
       } catch {
         /* Remembering a project is optional. */
       }
-      if (r.receipt.state === "pending") await deliverTransfer(getNet(), transfer);
+      if (r.receipt.state === "pending") {
+        try {
+          await deliverTransfer(getNet(), transfer);
+        } catch (e) {
+          setFailedReceipt({ state: "pending", result: e instanceof Error ? e.message : String(e) });
+          return;
+        }
+      }
       onClose();
     });
   };
+  if (saved && failedReceipt) return <RetryTransfer transfer={saved} receipt={failedReceipt} onClose={onClose} />;
   return (
     <Dialog
       title="转交到其他工作机"
@@ -236,24 +245,25 @@ export function TransferDialog({
 }
 
 function RetryTransfer({
-  transfer,
-  receipt,
+  transfer: initial,
+  receipt: initialReceipt,
   onClose,
 }: {
   transfer: Transfer;
   receipt?: TransferReceipt;
   onClose: () => void;
 }) {
+  const [{transfer, receipt}, setSaved] = useState<{transfer: Transfer; receipt?: TransferReceipt}>({ transfer: initial, receipt: initialReceipt });
   const target = store.agents.value[transfer.targetAgent];
   const project = target?.projects.find((p) => p.id === transfer.project);
-  const dest = target?.live.find((s) => s.sid === transfer.existingSid);
+  const destSid = receipt?.sid || transfer.existingSid;
+  const dest = target?.live.find((s) => s.sid === destSid);
   const { busy, err, go } = useAction();
   const accepted = !!receipt && receipt.state !== "pending";
-  const send = () => {
+  const send = (newSession = false) => {
     if (accepted || busy || !agentReady(target)) return;
     void go(async () => {
-      // Receive is idempotent, including when a previous receipt was lost in transit.
-      await deliverTransfer(getNet(), transfer);
+      await retryTransfer(getNet(), transfer.sourceAgent, transfer.id, newSession, setSaved);
       onClose();
     });
   };
@@ -281,7 +291,7 @@ function RetryTransfer({
       {receipt && <p role="status">{transferLabels[receipt.state]}</p>}
       <p class="sub wrap">
         {target?.name || transfer.targetAgent} · {project?.name || transfer.project} · {transfer.harness} ·{" "}
-        {dest?.title || transfer.existingSid || "新建会话"}
+        {dest?.title || destSid || "新建会话"}
       </p>
       {transfer.commit && (
         <p class="sub wrap">
@@ -292,7 +302,12 @@ function RetryTransfer({
         <summary>任务要求与验收标准</summary>
         <p class="transfer-result">{transfer.text}</p>
       </details>
-      {receipt?.result && !err && <p class="transfer-result">{receipt.result}</p>}
+      {receipt?.result && !err && <p role={accepted ? "status" : "alert"} class="transfer-result">{receipt.result}</p>}
+      {!accepted && transfer.existingSid && transfer.commit && store.agents.value[transfer.sourceAgent]?.transferNewSession && (
+        <button type="button" class="dk-btn ghost" disabled={busy || !agentReady(target)} onClick={() => send(true)}>
+          在独立新会话接手
+        </button>
+      )}
       {err && (
         <p role="alert" class="dk-err">
           {err}

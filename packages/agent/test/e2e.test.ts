@@ -905,6 +905,27 @@ test("cross-worker transfer pins a commit and returns only the delegated turn, e
   expect(readFileSync(join(dir,"local.txt"),"utf8")).toBe("work in progress");
   expect(await p.request(target.agentId,{t:"transfer_receive",transfer:another})).toMatchObject({receipt:{state:"completed",sid:existing}});
   expect(target.fake.started).toHaveLength(2);
+  // An older receiver can already start pinned new sessions. Switching a pending handoff
+  // retains the original specification and ID except for the selected session.
+  const retry = {...another,id:crypto.randomUUID()};
+  await p.request(source.agentId,{t:"transfer_save",transfer:retry});
+  await p.request(source.agentId,{t:"transfer_note",id:retry.id,receipt:deliveryIssue});
+  const switched = await p.request(source.agentId,{t:"transfer_new_session",id:retry.id});
+  if (switched.t !== "transfer_details") throw Error("missing retargeted transfer");
+  const {existingSid, ...expected} = retry;
+  expect(switched.transfer).toEqual(expected);
+  expect(switched.receipt).toEqual({state:"pending"});
+  expect(await p.request(source.agentId,{t:"transfer_new_session",id:retry.id})).toMatchObject({transfer:expected});
+  const fresh = await p.request(target.agentId,{t:"transfer_receive",transfer:switched.transfer});
+  if (fresh.t !== "transfer_receipt" || !fresh.receipt.sid) throw Error("missing new receiver");
+  expect(fresh.receipt.sid).not.toBe(existingSid);
+  await p.request(source.agentId,{t:"transfer_note",id:retry.id,receipt:fresh.receipt});
+  expect(await p.request(source.agentId,{t:"transfer_new_session",id:retry.id})).toMatchObject({receipt:fresh.receipt});
+  expect(await p.request(target.agentId,{t:"transfer_receive",transfer:retry})).toMatchObject({code:"conflict"});
+  // Once an existing session has accepted, a stale browser cannot redirect it.
+  await p.request(source.agentId,{t:"transfer_save",transfer:another});
+  await p.request(source.agentId,{t:"transfer_note",id:another.id,receipt:next.receipt});
+  expect(await p.request(source.agentId,{t:"transfer_new_session",id:another.id})).toMatchObject({transfer:{existingSid:existing},receipt:{state:"completed",sid:existing}});
   expect(await p.request(target.agentId,{t:"transfer_receive",transfer:{...transfer,id:crypto.randomUUID(),commit:"a".repeat(40)}})).toMatchObject({code:"conflict"});
   await target.agent.stop();
   const reconnected = await bootAgent(target.home);

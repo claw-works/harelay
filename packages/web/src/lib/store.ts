@@ -17,6 +17,7 @@ export interface AgentView extends SavedAgent {
   historySearch?: boolean;
   handoff?: boolean;
   transfers?: boolean;
+  transferNewSession?: boolean;
   harnesses: string[];
   live: LiveSession[];
   /** Registered projects and bots from the agent's index. */
@@ -308,7 +309,7 @@ export function createStore() {
       if (current) patchAgent(id, {push:{publicKey:current.publicKey, enabled}});
     },
     applyAgentInfo(id: DeviceId, info: AgentInfo, withSessions = true): string[] {
-      patchAgent(id, { name: info.agentName, push: info.push, harnesses: info.harnesses, automations: info.automations === true, workerQueue: info.workerQueue === true, historySearch: info.historySearch === true, handoff: info.handoff === true, transfers: info.transfers === true, reachable: true, ...(withSessions ? { live: info.liveSessions } : {}) });
+      patchAgent(id, { name: info.agentName, push: info.push, harnesses: info.harnesses, automations: info.automations === true, workerQueue: info.workerQueue === true, historySearch: info.historySearch === true, handoff: info.handoff === true, transfers: info.transfers === true, transferNewSession: info.transferNewSession === true, reachable: true, ...(withSessions ? { live: info.liveSessions } : {}) });
       return withSessions ? applySessions(id, info.liveSessions) : [];
     },
 

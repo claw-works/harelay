@@ -2,7 +2,7 @@ import type { TransferCard } from "@harelay/protocol";
 import { useEffect, useState } from "preact/hooks";
 import { getNet, run, store } from "../../app";
 import { agentReady } from "../../lib/store";
-import { deliverTransfer, finished, transferChanged, transferLabels } from "../../lib/transfers";
+import { finished, retryTransfer, transferChanged, transferLabels } from "../../lib/transfers";
 import { openSession } from "../desktop/state";
 
 /** The paired client copies receipts back to their source. Reading a card never dispatches a task. */
@@ -54,13 +54,11 @@ export function TransferCards({ agentId, sid }: { agentId: string; sid: string }
       clearTimeout(timer);
     };
   }, [agentId, sid, supported, changed, page]);
-  const retry = (card: TransferCard) =>
+  const retry = (card: TransferCard, newSession = false) =>
     void run(async () => {
       setSending(card.id);
       try {
-        const r = await getNet().request(agentId, { t: "transfer_draft", id: card.id });
-        if (r.t !== "transfer_details") throw Error("无法读取原转交卡");
-        await deliverTransfer(getNet(), r.transfer);
+        await retryTransfer(getNet(), agentId, card.id, newSession);
       } finally {
         setSending("");
       }
@@ -94,6 +92,11 @@ export function TransferCards({ agentId, sid }: { agentId: string; sid: string }
           {c.state === "pending" && (
             <button class="ghost" disabled={!!sending || !agentReady(agents[c.targetAgent])} onClick={() => retry(c)}>
               重试转交
+            </button>
+          )}
+          {c.state === "pending" && c.existingSid && c.commit && source.transferNewSession && (
+            <button class="ghost" disabled={!!sending || !agentReady(agents[c.targetAgent])} onClick={() => retry(c, true)}>
+              在独立新会话接手
             </button>
           )}
         </details>

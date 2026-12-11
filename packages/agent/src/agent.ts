@@ -300,7 +300,7 @@ export class Agent {
     const reply = (r: AgentToPhone) => this.send(from, r);
     switch (m.t) {
       case "hello": {
-        const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, push: this.push.settings(from), automations: true, workerQueue: true, handoff: true, transfers: true, historySearch: true, harnesses: await this.sessions.harnesses() };
+        const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, push: this.push.settings(from), automations: true, workerQueue: true, handoff: true, transfers: true, transferNewSession: true, historySearch: true, harnesses: await this.sessions.harnesses() };
         if (!m.includeIndex) return reply({ ...info, liveSessions: this.sessionIndex() });
         const index = this.index();
         const indexTag = createHash("sha256").update(JSON.stringify(index)).digest("base64url");
@@ -464,6 +464,8 @@ export class Agent {
       }
       case "transfer_status":
         return reply({t:"transfer_receipt",reqId:m.reqId,receipt:this.queue.transfers.get("in",checkId(m.id)).receipt});
+      case "transfer_new_session":
+        return reply({t:"transfer_details",reqId:m.reqId,...this.queue.transfers.useNewSession(checkId(m.id))});
       case "transfer_draft":
         return reply({t:"transfer_details",reqId:m.reqId,...this.queue.transfers.get("out",checkId(m.id))});
       case "transfer_note":

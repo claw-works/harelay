@@ -109,7 +109,7 @@ export type TransferCard = Omit<Transfer, "text"> & TransferReceipt;
 export type PhoneToAgent =
   | { t: "transfer_template"; reqId: string; sid: string; id: string }
   | { t: "transfer_save" | "transfer_receive"; reqId: string; transfer: Transfer }
-  | { t: "transfer_status" | "transfer_draft"; reqId: string; id: string }
+  | { t: "transfer_status" | "transfer_draft" | "transfer_new_session"; reqId: string; id: string }
   | { t: "transfer_note"; reqId: string; id: string; receipt: TransferReceipt }
   | { t: "transfer_list"; reqId: string; sid: string; offset?: number }
   | { t: "task_create"; reqId: string; creationId: string; projectId: string; harness: string; name: string; prompt: string; at?: string; everyMinutes?: number }
@@ -179,7 +179,7 @@ export type AgentToPhone =
   | { t: "history_opened"; reqId: string; session: IndexSession }
   | { t: "message_text"; reqId: string; text: string; truncated: boolean }
   | { t: "handoff_text"; reqId: string; text: string; commit?: string; dirty?: boolean }
-  | { t: "agent_info"; reqId: string; agentName: string; push?: PushSettings; automations?: boolean; workerQueue?: boolean; historySearch?: boolean; handoff?: boolean; transfers?: boolean; harnesses: string[]; liveSessions: LiveSession[]; indexTag?: string; index?: Index }
+  | { t: "agent_info"; reqId: string; agentName: string; push?: PushSettings; automations?: boolean; workerQueue?: boolean; historySearch?: boolean; handoff?: boolean; transfers?: boolean; transferNewSession?: boolean; harnesses: string[]; liveSessions: LiveSession[]; indexTag?: string; index?: Index }
   | { t: "projects"; reqId: string; items: { path: string; lastUsed?: number }[] }
   | { t: "sessions"; reqId: string; harness: string; items: SessionInfo[] }
   | { t: "session_started"; reqId: string; sid: string; harness: string; cwd: string; resumeId?: string }

@@ -38,6 +38,16 @@ export class Transfers {
     if (!row) throw new HarelayError("not_found","找不到转交记录");
     return { transfer:JSON.parse(row.spec) as Transfer, receipt:receipt(row) };
   }
+  useNewSession(id: string) {
+    return this.db.transaction(() => {
+      const saved = this.get("out", id);
+      if (saved.receipt.state !== "pending" || !saved.transfer.existingSid) return saved;
+      if (!saved.transfer.commit) throw bad("转交缺少目标 Git 提交");
+      const transfer = { ...saved.transfer, existingSid: undefined };
+      this.db.run("UPDATE transfers SET spec=?, result='' WHERE direction='out' AND id=?", [JSON.stringify(transfer), id]);
+      return { transfer, receipt: { state: "pending" as const } };
+    }).immediate();
+  }
   existing(dir: Direction, t: Transfer) {
     const row = this.row(dir,t.id);
     if (!row) return;
