@@ -1,12 +1,13 @@
 import { signal } from "@preact/signals";
 import { useEffect, useState } from "preact/hooks";
-import type { IndexSession, TaskReceipt } from "@harelay/protocol";
+import type { InboxImage, IndexSession, TaskReceipt } from "@harelay/protocol";
 import { getNet, store } from "../app";
 import { receivedNotices, type ReceivedNotice } from "../lib/notification-history";
 import { agentReady, baseName, type AgentView } from "../lib/store";
 import { navigate } from "../router";
 import { Icon } from "./desktop/icons";
 import { openSession, wide } from "./desktop/state";
+import { InboxImages } from "./InboxImages";
 import { PushSettings } from "./PushSettings";
 import { taskStatus } from "./Automations";
 import { Dialog, useAction } from "./desktop/dialogs/Dialog";
@@ -87,9 +88,10 @@ function notifications(
         key: `${agent.id}/result/${result.id}`,
         agent,
         at: result.at,
-        title: `${result.name} · ${taskStatus[result.status]}`,
+        title: result.kind === "images" ? result.name : `${result.name} · ${taskStatus[result.status]}`,
         detail: result.preview,
         result,
+        session: result.kind === "images" ? agent.live.find(s => s.sid === result.taskId) : undefined,
       });
     for (const session of agent.live) {
       const key = agent.id + "/" + session.sid;
@@ -125,6 +127,7 @@ function MessageRow({ message: m }: { message: Message }) {
         </time>
       </span>
       {m.detail && <span>{m.detail}</span>}
+      {!!m.result?.imageCount && <small>{m.result.imageCount} 张图片</small>}
       <small>{[m.agent.name, project, s?.title].filter(Boolean).join(" · ")}</small>
     </>
   );
@@ -162,6 +165,7 @@ function ResultDialog({
   result: TaskReceipt;
   onClose: () => void;
 }) {
+  const [images, setImages] = useState<InboxImage[]>([]);
   const [body, setBody] = useState<string>(),
     [error, setError] = useState("");
   const online = agentReady(agent);
@@ -174,6 +178,7 @@ function ResultDialog({
           if (r.t !== "task_output") throw Error("工作机没有返回执行结果");
           if (current) {
             setBody(r.body);
+            setImages(r.images ?? []);
             setError("");
           }
         })
@@ -196,7 +201,7 @@ function ResultDialog({
       }
     >
       <small class="sub">
-        {agent.name} · {taskStatus[result.status]} · {new Date(result.at).toLocaleString()}
+        {agent.name} · {result.kind !== "images" && `${taskStatus[result.status]} · `}{new Date(result.at).toLocaleString()}
       </small>
       {body === undefined && !error && (
         <small role="status">{online ? "正在读取执行结果…" : "工作机离线，显示缓存摘要"}</small>
@@ -206,7 +211,8 @@ function ResultDialog({
           {error}
         </div>
       )}
-      <Markdown text={body ?? result.preview} />
+      {(body || result.preview) && <Markdown text={body ?? result.preview} />}
+      {images.length > 0 && <InboxImages agentId={agent.id} resultId={result.id} images={images} online={online} />}
     </Dialog>
   );
 }

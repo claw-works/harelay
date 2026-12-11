@@ -453,3 +453,15 @@ header.bar .mb-title h1 { flex: 0 1 auto; }
 .session-actions-panel select { width: 100%; min-width: 0; }
 .session-toolbar .dk-icon, .inbox-link.compact { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; min-height: 40px; flex: none; }
 .task-body { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+
+.inbox-images { min-width: 0; }
+.inbox-images figure { margin: 0; }
+.inbox-images nav, .inbox-images figcaption, .inbox-image-status { display: flex; gap: 12px; align-items: center; }
+.inbox-images nav { justify-content: center; margin-bottom: 10px; }
+.inbox-images figcaption { justify-content: space-between; margin-top: 6px; color: var(--dim); font-size: 13px; }
+.inbox-images figcaption span, .inbox-images p { overflow-wrap: anywhere; }
+.inbox-images figcaption a { flex: none; }
+.inbox-picture { display: block; width: 100%; min-height: 0; padding: 0; overflow: auto; border: 0; border-radius: 6px; background: var(--bg); cursor: zoom-in; }
+.inbox-picture img { display: block; max-width: 100%; max-height: 60vh; margin: auto; object-fit: contain; }
+.inbox-picture.zoom { max-height: 65vh; cursor: zoom-out; }
+.inbox-picture.zoom img { max-width: none; max-height: none; }
