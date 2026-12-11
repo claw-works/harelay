@@ -1,12 +1,19 @@
 import { RelayClient, safeAdmissionUrl, type Identity } from "@harelay/protocol";
 import { loadPeers } from "./store";
 
-/** Completes only after the private relay commits this identity and its current peer list. */
-export async function syncAdmission(home: string, url: string, identity: Identity, code?: string) {
-  if (!safeAdmissionUrl(url)) throw new Error("private admission requires wss:// (ws:// is allowed on loopback)");
+/** Private relays acknowledge enrollment and the current peer list before init saves its config. */
+export async function syncAdmission(home: string, url: string, identity: Identity, code?: string, requirePrivate = true) {
+  const secure = safeAdmissionUrl(url);
+  const requireSecure = () => {
+    if (!secure) throw new Error("private admission requires wss:// (ws:// is allowed on loopback)");
+  };
+  if (requirePrivate || code !== undefined) requireSecure();
   const relay = new RelayClient({
-    url, identity, requirePrivate: true, onEnvelope: () => {},
-    admission: () => ({ code, peers: loadPeers(home).map(p => p.id) }),
+    url, identity, requirePrivate, onEnvelope: () => {},
+    admission: () => {
+      requireSecure();
+      return { code, peers: loadPeers(home).map(p => p.id) };
+    },
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -17,6 +24,7 @@ export async function syncAdmission(home: string, url: string, identity: Identit
         timer = setTimeout(() => reject(new Error("relay connection timed out")), 15_000);
       }),
     ]);
+    return relay.privateMode;
   } finally {
     clearTimeout(timer);
     relay.stop();

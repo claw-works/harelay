@@ -48,9 +48,10 @@ switch (cmd) {
     const cfg = { ...prev, relay: relayFlag ?? prev.relay, name: flag("name") ?? prev.name };
     if (cfg.relay !== prev.relay) delete cfg.privateRelay;
     const code = flag("code");
-    if (code !== undefined || cfg.privateRelay) {
-      await syncAdmission(home, cfg.relay, identity, code).catch(e => die(e.message, 1));
-      cfg.privateRelay = true;
+    if (relayFlag || code !== undefined || cfg.privateRelay) {
+      const privateMode = await syncAdmission(home, cfg.relay, identity, code, code !== undefined || !!cfg.privateRelay)
+        .catch(e => die(e.message, 1));
+      if (privateMode) cfg.privateRelay = true;
     }
     saveConfig(home, cfg);
     console.log(`initialized ${home}\n  device: ${deviceIdOf(identity)}\n  relay:  ${cfg.relay}\n  name:   ${cfg.name}`);

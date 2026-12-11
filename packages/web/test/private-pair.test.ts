@@ -32,6 +32,8 @@ test("private relay: CLI enrollment, browser approval, independent routes, unpai
   try {
     unknown.start();
     await expect(unknown.online()).rejects.toThrow();
+    expect((await cli(["init", "--relay", relay.url])).exit).toBe(1);
+    expect(() => loadConfig(home)).toThrow();
     const init = ["init", "--relay", relay.url, "--code", db.createCode().code, "--name", "worker01"];
     const other = join(root, "other");
     const results = await Promise.all([cli(init), cli(init, other)]);
