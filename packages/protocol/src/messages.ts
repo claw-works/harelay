@@ -51,7 +51,8 @@ export interface Bot { id: string; name: string; avatar: string; color: string; 
 export interface SessionRecord { id: string; harness: string; cwd: string; projectId?: string; botId?: string; title: string; titleLocked?: boolean; resumeId?: string; createdAt: number; updatedAt: number; archived?: boolean; model?: string; approval?: ApprovalLevel }
 /** On the wire a session is always identified by `sid`. */
 /** `epoch` names the agent's event ring for the session: fixed for the agent process, new after an agent restart (seqs restart too). */
-export type IndexSession = Omit<SessionRecord, "id"> & { sid: string; state: SessionState; lastSeq: number; epoch: string };
+export interface QueueEntry { id: string; text: string; imageCount: number; state: "waiting" | "sending" | "failed"; error: string }
+export type IndexSession = Omit<SessionRecord, "id"> & { sid: string; queue?: QueueEntry[]; state: SessionState; lastSeq: number; epoch: string };
 export interface Index { projects: (Project & { branch?: string })[]; bots: Bot[]; sessions: IndexSession[] }
 
 export interface SessionInfo { id: string; title: string; cwd: string; updatedAt: number }
@@ -79,6 +80,8 @@ export type PhoneToAgent =
   | { t: "bot_open"; reqId: string; id: string }
   | { t: "session_update"; reqId: string; sid: string; title?: string; archived?: boolean; model?: string; approval?: ApprovalLevel } // model "" = harness default
   | { t: "list_models"; reqId: string; harness: string }
+  | { t: "enqueue"; reqId: string; sid: string; id: string; text: string; images?: ChatImage[] }
+  | { t: "queue_edit"; reqId: string; sid: string; id: string; retry: boolean }
   | { t: "send"; reqId: string; sid: string; text: string }
   | { t: "send_images"; reqId: string; sid: string; text: string; images: ChatImage[] }
   | { t: "send_image"; reqId: string; sid: string; text: string; image: ChatImage }
@@ -99,7 +102,7 @@ export type ErrorCode =
 
 export type AgentToPhone =
   | { t: "pair_ok"; agentName: string }
-  | { t: "agent_info"; reqId: string; agentName: string; harnesses: string[]; liveSessions: LiveSession[]; indexTag?: string; index?: Index }
+  | { t: "agent_info"; reqId: string; agentName: string; workerQueue?: boolean; harnesses: string[]; liveSessions: LiveSession[]; indexTag?: string; index?: Index }
   | { t: "projects"; reqId: string; items: { path: string; lastUsed?: number }[] }
   | { t: "sessions"; reqId: string; harness: string; items: SessionInfo[] }
   | { t: "session_started"; reqId: string; sid: string; harness: string; cwd: string; resumeId?: string }

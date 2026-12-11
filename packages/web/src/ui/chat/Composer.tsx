@@ -9,7 +9,7 @@ import { Icon } from "../desktop/icons";
 
 interface Draft {
   text: Signal<string>; images: Signal<ChatImage[]>; sending: Signal<boolean>;
-  preparing: Signal<number>; pending: Promise<void>; imageNote: Signal<string>; revision: number;
+  submission?: string; preparing: Signal<number>; pending: Promise<void>; imageNote: Signal<string>; revision: number;
 }
 const drafts = new Map<string, Draft>();
 function getDraft(key: string): Draft {
@@ -25,6 +25,7 @@ function getDraft(key: string): Draft {
   } catch { /* Ignore a missing or damaged attachment. */ }
   const draft: Draft = { text: signal(text), images: signal(images), sending: signal(false),
     preparing: signal(0), pending: Promise.resolve(), imageNote: signal(""), revision: 0 };
+  try { draft.submission = sessionStorage.getItem(key + ".submission") ?? undefined; } catch {}
   drafts.set(key, draft);
   return draft;
 }
@@ -39,7 +40,12 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
   const draft = useMemo(() => getDraft(draftKey), [draftKey]);
   const text = draft.text.value;
   const images = draft.images.value;
+  const resetSubmission = () => {
+    draft.submission = undefined;
+    try { sessionStorage.removeItem(draftKey + ".submission"); } catch {}
+  };
   const setText = (value: string) => {
+    resetSubmission();
     draft.revision++;
     draft.text.value = value;
     try {
@@ -50,6 +56,7 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const setImages = (value: ChatImage[]) => {
+    resetSubmission();
     draft.images.value = value;
     draft.imageNote.value = "";
     try {
@@ -119,16 +126,17 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
   const net = getNet();
   const queue = getQueue();
   const queued = queue.queued.value[key] ?? [];
+  const remote = a.live.find(l => l.sid === sid)?.queue ?? [];
   const stalled = !!queue.stalled.value[key];
   // sending to a dormant session wakes it on the computer
   const idle = s.state === "idle" || s.state === "dormant";
   // while a turn runs, or others wait before it, a message joins the queue
-  const queueing = !idle || queued.length > 0;
-  const canSend = !draft.preparing.value && !draft.sending.value && (!!text.trim() || images.length > 0) && (queueing || a.reachable);
+  const queueing = !idle || queued.length > 0 || remote.length > 0;
+  const canSend = !draft.preparing.value && !draft.sending.value && (!!text.trim() || images.length > 0) && (a.reachable || (!a.workerQueue && queueing));
   const send = async () => {
     const t = text.trim();
     if (!canSend || draft.sending.peek() || draft.preparing.peek()) return;
-    if (queueing) {
+    if (queueing && !a.workerQueue) {
       queue.add(key, t, images);
       setText("");
       setImages([]);
@@ -136,7 +144,15 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
     }
     const revision = draft.revision;
     draft.sending.value = true;
-    draft.pending = run(() => net.send(agentId, sid, t, images).then(() => true)).then(ok => {
+    const submit = async () => {
+      if (a.workerQueue) {
+        draft.submission ??= Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+        try { sessionStorage.setItem(draftKey + ".submission", draft.submission); } catch {}
+        await net.enqueue(agentId, sid, draft.submission, t, images);
+      } else await net.send(agentId, sid, t, images);
+      return true;
+    };
+    draft.pending = run(submit).then(ok => {
       // A paste arriving before the acknowledgement appends to the next draft.
       if (ok && draft.revision === revision) setText("");
       if (ok) setImages([]);
@@ -148,6 +164,14 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
   };
   return (
     <div class="composer">
+      {remote.length > 0 && <div class="queue" role="group" aria-label="工作机队列">
+        <div class="sub">工作机已接收 · {remote.length} 条</div>
+        {remote.map(q => <div key={q.id} class="queue-item">
+          <span>{q.imageCount ? `[${q.imageCount} 张图片] ` : ""}{q.text}{q.state === "failed" && ` · ${q.error}`}</span>
+          {q.state === "failed" && <button class="ghost" onClick={() => run(() => net.editQueue(agentId, sid, q.id, true))}>重试</button>}
+          <button class="ghost" disabled={q.state === "sending" || !a.reachable} onClick={() => run(() => net.editQueue(agentId, sid, q.id, false))}>撤回</button>
+        </div>)}
+      </div>}
       {queued.length > 0 && (
         <div class="queue" role="group" aria-label="排队的消息">
           <div class="sub">{stalled ? "排队的消息没有发出" : `排队 ${queued.length} 条，本回合结束后依次发送`}

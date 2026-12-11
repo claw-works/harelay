@@ -56,7 +56,7 @@ export interface SessionManagerOptions {
   /** An idle session's harness is closed (back to dormant) after this long. */
   idleMs?: number;
   /** Called whenever a session's state value actually changes. */
-  onStateChange?: () => void;
+  onStateChange?: (sid: string) => void;
 }
 
 export interface StartOptions { resumeId?: string; projectId?: string; botId?: string; instructions?: string; sid?: string; model?: string; approval?: ApprovalLevel }
@@ -74,7 +74,7 @@ export class SessionManager {
   private isAllowedInside?: (realCwd: string) => boolean;
   private resolveInstructions?: (rec: SessionRecord) => string | undefined;
   private idleMs: number;
-  private onStateChange?: () => void;
+  private onStateChange?: (sid: string) => void;
   private reaper: ReturnType<typeof setInterval>;
 
   constructor(o: SessionManagerOptions) {
@@ -144,6 +144,8 @@ export class SessionManager {
       return [{ ...rest, sid: id, state: l.state, lastSeq: l.ring.lastSeq, epoch: l.epoch }];
     });
   }
+
+  state(sid: string) { return this.sessions.get(sid)?.state; }
 
   live(): IndexSession[] { return this.index(); }
 
@@ -447,7 +449,7 @@ export class SessionManager {
     l.state = state;
     if (state === "idle") l.idleSince = Date.now();
     this.emit(l, { k: "session_state", state });
-    try { this.onStateChange?.(); } catch (e) { this.onError(e); }
+    try { this.onStateChange?.(l.sid); } catch (e) { this.onError(e); }
   }
 
   /** Why the agent may answer this request itself, or undefined to ask the phone. */

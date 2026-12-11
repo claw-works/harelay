@@ -410,6 +410,17 @@ export class Net {
       throw e;
     } finally { this.store.clearWaking(agentId, sid); } // the agent answers once the harness is up
   }
+  async enqueue(agentId: DeviceId, sid: string, id: string, text: string, images: ChatImage[]) {
+    const msg: Req = { t: "enqueue", sid, id, text, images };
+    if (new TextEncoder().encode(JSON.stringify(msg)).length > 750 * 1024)
+      throw new RequestError("too_large", "消息超出大小限制");
+    await this.request(agentId, msg);
+    this.onIndexChanged(agentId);
+  }
+  async editQueue(agentId: DeviceId, sid: string, id: string, retry: boolean) {
+    await this.request(agentId, { t: "queue_edit", sid, id, retry });
+    this.onIndexChanged(agentId);
+  }
   async interrupt(agentId: DeviceId, sid: string) { await this.request(agentId, { t: "interrupt", sid }); }
   /** scope "session" (allow only): also allow this request's kind of action for the rest of the session. */
   async approve(agentId: DeviceId, sid: string, approvalId: string, decision: Decision, scope?: "session") {

@@ -11,6 +11,7 @@ import { HarelayError } from "./errors";
 import { botHomeId, clashesWithHome, isAncestorOrSelf, realpathPlain } from "./paths";
 import { Registry } from "./registry";
 import { SessionManager } from "./session-manager";
+import { MessageQueue } from "./message-queue";
 import { Workspace } from "./workspace";
 import { loadConfig, loadIdentity, loadPeers, peersStamp, type Config, type Peer } from "./store";
 
@@ -22,6 +23,7 @@ export class Agent {
   readonly sessions: SessionManager;
   readonly registry: Registry;
   readonly workspace: Workspace;
+  private queue: MessageQueue;
   private crypto: PeerCrypto;
   private relay: RelayClient;
   private peers: Peer[] = [];
@@ -43,8 +45,12 @@ export class Agent {
       adapters, broadcast: (m) => this.broadcast(m), registry: this.registry, timeouts, forbiddenRoots: [home],
       isAllowedInside: (p) => { const id = botHomeId(realHome, p); return this.registry.bots().some((b) => b.id === id); },
       resolveInstructions: (rec) => (rec.botId ? this.registry.bots().find((b) => b.id === rec.botId)?.instructions : undefined),
-      onStateChange: () => this.indexChanged(),
+      onStateChange: sid => { this.indexChanged(); this.queue.schedule(sid); },
       onError: (e) => this.log(`broadcast failed: ${e instanceof Error ? e.message : String(e)}`),
+    });
+    this.queue = new MessageQueue(home, {
+      state: sid => this.sessions.state(sid), paired: id => this.isPeer(id),
+      send: (sid,text,images) => this.sessions.send(sid,text,images), changed: () => this.indexChanged(),
     });
     this.registry.onChange(() => this.indexChanged());
     this.relay = new RelayClient({
@@ -66,6 +72,7 @@ export class Agent {
 
   /** Resolves once authenticated with the relay; keeps reconnecting afterwards. */
   start(): Promise<void> {
+    this.queue.start();
     this.relay.start();
     return this.relay.online();
   }
@@ -74,6 +81,7 @@ export class Agent {
     clearTimeout(this.indexTimer);
     this.indexTimer = undefined;
     this.relay.stop();
+    await this.queue.stop();
     this.registry.flush();
     await this.sessions.closeAll();
     clearTimeout(this.indexTimer); // closeAll's state changes must not send a notice after the relay is gone
@@ -140,6 +148,8 @@ export class Agent {
     let bytes = 0;
     for (const s of this.sessions.index().sort((a, b) => b.updatedAt - a.updatedAt)) {
       const c = s.cwd.length > 4096 ? { ...s, cwd: s.cwd.slice(0, 4096) } : s;
+      const queue = this.queue.entries(s.sid);
+      if (queue.length) c.queue = queue;
       bytes += Buffer.byteLength(JSON.stringify(c));
       if (out.length >= 300 || bytes > 512 * 1024) break;
       out.push(c);
@@ -216,7 +226,7 @@ export class Agent {
     const reply = (r: AgentToPhone) => this.send(from, r);
     switch (m.t) {
       case "hello": {
-        const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, harnesses: await this.sessions.harnesses() };
+        const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, workerQueue: true, harnesses: await this.sessions.harnesses() };
         if (!m.includeIndex) return reply({ ...info, liveSessions: this.sessionIndex() });
         const index = this.index();
         const indexTag = createHash("sha256").update(JSON.stringify(index)).digest("base64url");
@@ -272,6 +282,17 @@ export class Agent {
       case "session_update":
         await this.sessions.update(m.sid, { title: m.title, archived: m.archived, model: m.model, approval: m.approval });
         return reply({ t: "index", reqId: m.reqId, index: this.index() });
+      case "enqueue": {
+        const images = m.images ?? [];
+        if (!Array.isArray(images) || images.length > MAX_IMAGES_PER_MESSAGE || !images.every(isChatImage))
+          throw new HarelayError("bad_request", "图片数量、格式或大小无效");
+        this.queue.add(checkId(m.sid), from, m.id, m.text, images);
+        return reply({ t: "ok", reqId: m.reqId });
+      }
+      case "queue_edit":
+        if (typeof m.retry !== "boolean") throw new HarelayError("bad_request", "无效的队列操作");
+        this.queue.edit(checkId(m.sid), checkId(m.id), m.retry);
+        return reply({ t: "ok", reqId: m.reqId });
       case "send":
         await this.sessions.send(m.sid, m.text);
         return reply({ t: "ok", reqId: m.reqId });
