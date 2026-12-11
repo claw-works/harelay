@@ -133,7 +133,8 @@ test("oversized frame closes the socket", async () => {
   a.ws.send(JSON.stringify({ t: "env", to: "x", box: "y".repeat(700) })); // ~730 bytes, under the limit
   expect((await a.next()).t).toBe("peer_offline");
   a.ws.send(JSON.stringify({ t: "env", to: "x", box: "y".repeat(2000) }));
-  expect(await a.closed).toBe(1006); // Bun drops the TCP connection; client sees 1006, not 1009
+  // Bun versions either send the message-too-big close frame or drop the oversized connection.
+  expect([1009, 1006]).toContain(await a.closed);
   await authed(r.url); // relay survived
 });
 
