@@ -16,7 +16,7 @@ export const taskStatus = {
 };
 
 export function Automations({ agents, query }: { agents: AgentView[]; query: string }) {
-  const [selected, select] = useState<{ agentId: string; id: string } | null>(null);
+  const [selected, select] = useState<{ agentId: string; id: string; rename?: boolean } | null>(null);
   const [creating, create] = useState(false);
   const [limit, setLimit] = useState(8);
   const capable = agents.filter((a) => a.tasks !== undefined);
@@ -33,17 +33,18 @@ export function Automations({ agents, query }: { agents: AgentView[]; query: str
       <WorkspaceSection name="automations" query={query} count={rows.length}
         onAdd={online.length ? () => create(true) : undefined} addLabel="新建自动化">
         {rows.slice(0, limit).map(({ agent, task }) => (
-          <button
-            class="dk-row"
-            key={agent.id + task.id}
-            onClick={() => select({ agentId: agent.id, id: task.id })}
-          >
-            <span class="name">
-              {task.name}
-              {agents.length > 1 && <small class="meta source">{agent.name}</small>}
-            </span>
-            <small class="meta">{task.queued ? "已排队" : taskStatus[task.status]}</small>
-          </button>
+          <div class="dk-prow" key={agent.id + task.id}>
+            <button class={agents.length > 1 ? "dk-row with-source" : "dk-row"}
+              onClick={() => select({ agentId: agent.id, id: task.id })}>
+              <span class="name">
+                {task.name}
+                {agents.length > 1 && <small class="meta source">{agent.name}</small>}
+              </span>
+              <small class="meta">{task.queued ? "已排队" : taskStatus[task.status]}</small>
+            </button>
+            <button type="button" class="dk-icon task-rename" aria-label={`重命名「${task.name}」`}
+              onClick={() => select({ agentId: agent.id, id: task.id, rename: true })}>重命名</button>
+          </div>
         ))}
         {rows.length > limit && (
           <button class="dk-row show-more" onClick={() => setLimit(limit + 12)}>
@@ -66,22 +67,26 @@ export function Automations({ agents, query }: { agents: AgentView[]; query: str
       {owner &&
         task &&
         createPortal(
-          <TaskDetail key={owner.id + task.id} agent={owner} task={task} onClose={() => select(null)} />,
+          <TaskDetail key={owner.id + task.id} agent={owner} task={task} startRenaming={selected?.rename} onClose={() => select(null)} />,
           document.body,
         )}
     </>
   );
 }
 
-function TaskDetail({ agent, task, onClose }: { agent: AgentView; task: TaskSummary; onClose: () => void }) {
+function TaskDetail({ agent, task, startRenaming, onClose }: {
+  agent: AgentView; task: TaskSummary; startRenaming?: boolean; onClose: () => void;
+}) {
   const [response, setResponse] = useState<Extract<AgentToPhone, { t: "task_detail" }> | null>(null);
   const detail = response?.task;
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string | null>(startRenaming ? task.name : null);
   const [error, setError] = useState("");
   const { go, busy, err, setErr } = useAction();
   const online = agentReady(agent);
   useEffect(() => {
     let current = true;
+    if (!online) setResponse(null);
+    setError("");
     if (online)
       void getNet()
         .request(agent.id, { t: "task_get", id: task.id })
@@ -106,27 +111,34 @@ function TaskDetail({ agent, task, onClose }: { agent: AgentView; task: TaskSumm
     });
   const disabled = !online || busy || task.status === "running";
   if (draft !== null) {
-    const cancel = () => { if (!busy) { setErr(""); setDraft(null); } };
+    const leaveEditor = () => {
+      if (startRenaming) onClose();
+      else { setErr(""); setDraft(null); }
+    };
+    const cancel = () => { if (!busy) leaveEditor(); };
+    const canSave = online && response?.canRename && !busy && !!draft.trim();
     const save = () => {
-      if (!online || busy || !draft.trim()) return;
+      if (!canSave) return;
       void go(async () => {
         await getNet().renameTask(agent.id, task.id, draft.trim());
-        setDraft(null);
+        leaveEditor();
       });
     };
     return (
       <Dialog key="rename" title="重命名任务" onClose={cancel} dismissOnBackdrop={false} onSubmit={save} footer={
         <>
           <button type="button" class="dk-btn ghost" onClick={cancel} disabled={busy}>取消</button>
-          <button class="dk-btn" disabled={!online || busy || !draft.trim()}>保存</button>
+          <button class="dk-btn" disabled={!canSave}>保存</button>
         </>
       }>
         <label class="dk-field">
           <span>任务名称</span>
           <input required maxLength={80} value={draft} onInput={(e) => setDraft(e.currentTarget.value)} />
         </label>
-        {!online && <p>工作机离线</p>}
-        {err && <div class="dk-err" role="alert">{err}</div>}
+        {!online ? <p role="status">工作机离线，重新连接后可保存。</p>
+          : response && !response.canRename ? <p role="status">更新并重启这台工作机上的 harelay 后可重命名。</p>
+          : !response && !error && <p role="status">正在读取任务…</p>}
+        {(err || error) && <div class="dk-err" role="alert">{err || error}</div>}
       </Dialog>
     );
   }
@@ -158,12 +170,10 @@ function TaskDetail({ agent, task, onClose }: { agent: AgentView; task: TaskSumm
       <div class="sub">
         {agent.name} · {task.queued ? "已排队" : taskStatus[task.status]}
       </div>
-      {online && response && (response.canRename ? (
-        <button type="button" class="dk-btn ghost" disabled={busy} onClick={() => {
-          setErr("");
-          setDraft(task.name);
-        }}>重命名</button>
-      ) : <p class="sub">更新工作机后可重命名任务。</p>)}
+      <button type="button" class="dk-btn ghost" disabled={busy} onClick={() => {
+        setErr("");
+        setDraft(task.name);
+      }}>重命名</button>
       {detail ? (
         <>
           <p class="task-body">{detail.prompt}</p>
