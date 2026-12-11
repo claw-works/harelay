@@ -1,0 +1,229 @@
+import type { Transfer } from "@harelay/protocol";
+import { useEffect, useState } from "preact/hooks";
+import { getNet, store } from "../../app";
+import { agentReady, type SessionView } from "../../lib/store";
+import { deliverTransfer, projectChoiceKey, transferChanged, type TransferPreset } from "../../lib/transfers";
+import { Dialog, useAction } from "../desktop/dialogs/Dialog";
+
+export function TransferDialog({
+  session,
+  preset,
+  onClose,
+}: {
+  session: SessionView;
+  preset?: TransferPreset;
+  onClose: () => void;
+}) {
+  const agents = store.agents.value;
+  const source = agents[session.agentId];
+  const others = Object.values(agents).filter((a) => a.id !== source.id);
+  const [targetId, setTarget] = useState(preset?.target || others.find(agentReady)?.id || others[0]?.id || "");
+  const target = agents[targetId];
+  useEffect(() => {
+    if (!targetId && others.length) setTarget(others[0].id);
+  }, [targetId, others.length]);
+  const [id] = useState(() => preset?.id || crypto.randomUUID());
+  const [title, setTitle] = useState(preset?.title || "");
+  const [text, setText] = useState(preset?.text || "");
+  const [commit, setCommit] = useState(preset?.commit);
+  const [dirty, setDirty] = useState(false);
+  const [loading, setLoading] = useState(!preset);
+  const [chosenProject, setProject] = useState("");
+  const [existing, setExisting] = useState("");
+  const [chosenHarness, setHarness] = useState("");
+  const [saved, setSaved] = useState<Transfer>();
+  const { busy, err, setErr, go } = useAction();
+  const ownerProject = source.projects.find((p) => p.id === session.projectId || p.path === session.cwd);
+  const key = projectChoiceKey(source.id, ownerProject?.id || session.cwd, targetId);
+  const projects = target?.projects || [];
+  const project =
+    projects.find((p) => p.id === chosenProject) ||
+    (preset
+      ? projects.find((p) => p.name === preset.project)
+      : projects.find((p) => p.id === localStorage.getItem(key)) ||
+        projects.find((p) => p.name === ownerProject?.name) ||
+        projects[0]);
+  const sessions = (target?.live || []).filter(
+    (s) =>
+      !s.automation && s.state !== "dead" && (s.projectId === project?.id || (!s.projectId && s.cwd === project?.path)),
+  );
+  const dest = sessions.find((s) => s.sid === existing);
+  const harnesses = target?.harnesses || [];
+  const harness =
+    dest?.harness ||
+    (harnesses.includes(chosenHarness)
+      ? chosenHarness
+      : harnesses.includes(session.harness)
+        ? session.harness
+        : harnesses[0]);
+  const canSend =
+    source.transfers &&
+    target?.transfers &&
+    agentReady(target) &&
+    project &&
+    harness &&
+    title.trim() &&
+    text.trim() &&
+    !loading;
+  useEffect(() => {
+    if (preset) return;
+    let live = true;
+    void getNet()
+      .request(source.id, { t: "handoff_preview", sid: session.sid })
+      .then((r) => {
+        if (!live || r.t !== "handoff_text") return;
+        setText(r.text);
+        setCommit(r.commit);
+        setDirty(!!r.dirty);
+      })
+      .catch((e) => {
+        if (live) setErr(String(e));
+      })
+      .finally(() => {
+        if (live) setLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [source.id, session.sid]);
+  const send = () => {
+    if (!canSend || busy) return;
+    void go(async () => {
+      const transfer: Transfer = saved || {
+        id,
+        sourceAgent: source.id,
+        sourceSid: session.sid,
+        targetAgent: targetId,
+        project: project!.id,
+        existingSid: dest?.sid,
+        harness: harness!,
+        title: title.trim(),
+        text: text.trim(),
+        commit,
+      };
+      // Persist the original destination before delivery so a lost response can be reconciled after reload.
+      setSaved(transfer);
+      const r = await getNet().request(source.id, { t: "transfer_save", transfer });
+      if (r.t !== "transfer_receipt") throw Error("来源工作机尚未保存转交卡");
+      transferChanged.value++;
+      localStorage.setItem(key, transfer.project);
+      await deliverTransfer(getNet(), transfer);
+      onClose();
+    });
+  };
+  return (
+    <Dialog
+      title="转交到其他工作机"
+      wide
+      dismissOnBackdrop={false}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+      onSubmit={send}
+      footer={
+        <>
+          <button type="button" class="dk-btn ghost" disabled={busy} onClick={onClose}>
+            关闭
+          </button>
+          <button class="dk-btn" disabled={!canSend || busy}>
+            {busy ? "等待接收…" : saved ? "重试转交" : "转交任务"}
+          </button>
+        </>
+      }
+    >
+      <fieldset class="transfer-fields" disabled={busy || !!saved}>
+        <label class="dk-field">
+          <span>目标工作机</span>
+          <select
+            value={targetId}
+            onChange={(e) => {
+              setTarget(e.currentTarget.value);
+              setProject("");
+              setExisting("");
+              setHarness("");
+            }}
+          >
+            {others.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+                {!agentReady(a) ? "（离线）" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label class="dk-field">
+          <span>目标项目</span>
+          <select
+            value={project?.id || ""}
+            onChange={(e) => {
+              setProject(e.currentTarget.value);
+              setExisting("");
+            }}
+          >
+            {!project && <option value="">选择目标项目</option>}
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} · {p.path}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label class="dk-field">
+          <span>接手会话</span>
+          <select value={dest?.sid || ""} onChange={(e) => setExisting(e.currentTarget.value)}>
+            <option value="">新建会话</option>
+            {sessions.map((s) => (
+              <option key={s.sid} value={s.sid}>
+                {s.title} · {s.harness}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label class="dk-field">
+          <span>Harness</span>
+          <select disabled={!!dest} value={harness || ""} onChange={(e) => setHarness(e.currentTarget.value)}>
+            {Array.from(new Set([...harnesses, ...(dest ? [dest.harness] : [])])).map((h) => (
+              <option key={h}>{h}</option>
+            ))}
+          </select>
+        </label>
+        <label class="dk-field">
+          <span>任务名称</span>
+          <input required maxLength={80} value={title} onInput={(e) => setTitle(e.currentTarget.value)} />
+        </label>
+        <label class="dk-field">
+          <span>任务要求与验收标准</span>
+          <textarea
+            required
+            rows={8}
+            maxLength={48000}
+            value={text}
+            disabled={loading}
+            onInput={(e) => setText(e.currentTarget.value)}
+          />
+        </label>
+      </fieldset>
+      {loading && <p role="status">正在读取交接摘要…</p>}
+      {commit && (
+        <p class="sub wrap">
+          Git commit <code>{commit}</code>
+        </p>
+      )}
+      {dirty && <p role="status">来源工作区有未提交改动。转交使用已提交版本。</p>}
+      {!others.length ? (
+        <p>请先配对第二台工作机。</p>
+      ) : !source.transfers || (agentReady(target) && !target?.transfers) ? (
+        <p>请更新并重启参与转交的工作机 agent。</p>
+      ) : !agentReady(target) ? (
+        <p>等待目标工作机上线。</p>
+      ) : (
+        !projects.length && <p>请先在目标工作机添加项目。</p>
+      )}
+      {err && (
+        <div class="dk-err" role="alert">
+          {err}
+        </div>
+      )}
+    </Dialog>
+  );
+}

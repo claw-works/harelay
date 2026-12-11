@@ -1,6 +1,8 @@
 import { createPortal } from "preact/compat";
 import { Review } from "./Review";
 import { Icon } from "../desktop/icons";
+import { preparedTransfer } from "../../lib/transfers";
+import { TransferDialog } from "./Transfer";
 import { Handoff } from "./Handoff";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { APPROVAL_LEVELS, type ApprovalLevel, type ModelInfo } from "@harelay/protocol";
@@ -57,6 +59,9 @@ export function SessionControls(props: { agentId: string; sid: string }) {
   const s = store.sessions.peek()[sessionKey(agentId, sid)];
   // the change in flight is shown until it lands in the store; on failure the stored value comes back
   const [sending, setSending] = useState<{ model?: string; approval?: ApprovalLevel } | null>(null);
+  const prepared = preparedTransfer.value;
+  const preset = prepared?.agentId === agentId && prepared.sid === sid ? prepared.preset : undefined;
+  const [transfer,setTransfer] = useState(false);
   const [handoff,setHandoff] = useState(false);
   const [open, setOpen] = useState(false);
   const [review, setReview] = useState(false);
@@ -97,9 +102,11 @@ export function SessionControls(props: { agentId: string; sid: string }) {
           <LevelSelect value={sending?.approval ?? s.approval ?? "normal"} disabled={off} onChange={(approval) => void update({ approval })} />
         </label>
         {root && <button class="ghost" disabled={off} onClick={() => { setOpen(false); setReview(true); }}>改动</button>}
+        {a?.handoff && <button class="ghost" disabled={off} onClick={() => { setOpen(false); setTransfer(true); }}>跨工作机转交</button>}
         {a?.handoff && <button class="ghost" disabled={off} onClick={() => { setOpen(false); setHandoff(true); }}>交接</button>}
       </div>}
       {review && root && createPortal(<Review session={s} root={root} onClose={() => setReview(false)} />, document.body)}
+      {(transfer || preset) && createPortal(<TransferDialog session={s} preset={preset} onClose={() => { preparedTransfer.value = null; setTransfer(false); }} />, document.body)}
       {handoff && createPortal(<Handoff session={s} onClose={() => setHandoff(false)} />, document.body)}
     </div>
   );

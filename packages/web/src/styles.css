@@ -470,3 +470,9 @@ header.bar .mb-title h1 { flex: 0 1 auto; }
 .inbox-picture img { display: block; max-width: 100%; max-height: 60vh; margin: auto; object-fit: contain; }
 .inbox-picture.zoom { max-height: 65vh; cursor: zoom-out; }
 .inbox-picture.zoom img { max-width: none; max-height: none; }
+
+.transfer-fields { display: grid; gap: 10px; min-width: 0; border: 0; padding: 0; margin: 0; }
+.transfer-fields select, .transfer-fields textarea { max-width: 100%; min-width: 0; }
+.transfer-card { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
+.transfer-card summary { cursor: pointer; }
+.transfer-result { white-space: pre-wrap; }
