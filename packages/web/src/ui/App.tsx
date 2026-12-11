@@ -1,6 +1,7 @@
 import { match, path } from "../router";
 import { DesktopApp } from "./desktop/DesktopApp";
 import { wide } from "./desktop/state";
+import { Inbox } from "./Inbox";
 import { Home } from "./Home";
 import { Machine } from "./Machine";
 import { Pair } from "./Pair";
@@ -8,6 +9,7 @@ import { Session } from "./Session";
 
 export function App() {
   const p = path.value;
+  if (p === "/inbox") return <Inbox />;
   if (p === "/pair") return <Pair />;
   if (wide.value) return <DesktopApp />;
   let m = match("/m/:agentId", p);

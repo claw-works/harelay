@@ -6,7 +6,7 @@ export function ApprovalCard(props: { item: Extract<Item, { kind: "approval" }>;
   const it = props.item;
   const done = !props.live;
   return (
-    <div class={`approval ${done ? "done" : ""}`}>
+    <div data-approval-id={it.approvalId} tabIndex={-1} class={`approval ${done ? "done" : ""}`}>
       <div><b>需要审批：</b><span class="mono">{it.tool}</span></div>
       {it.reason && <div class="sub" style={{ whiteSpace: "normal" }}>{it.reason}</div>}
       {isTruncatedInput(it.input) && <div class="truncated">内容过长，下面只显示了开头部分，完整内容请在工作机上查看后再决定。</div>}

@@ -48,11 +48,11 @@ export type HarnessEvent =
 
 export interface Project { id: string; name: string; path: string; color: string; createdAt: number }
 export interface Bot { id: string; name: string; avatar: string; color: string; harness: string; instructions: string; mainSessionId?: string; createdAt: number; model?: string; approval?: ApprovalLevel }
-export interface SessionRecord { id: string; harness: string; cwd: string; projectId?: string; botId?: string; title: string; titleLocked?: boolean; resumeId?: string; createdAt: number; updatedAt: number; archived?: boolean; model?: string; approval?: ApprovalLevel }
+export interface SessionRecord { id: string; harness: string; cwd: string; projectId?: string; botId?: string; title: string; titleLocked?: boolean; lastFailure?: string; resumeId?: string; createdAt: number; updatedAt: number; archived?: boolean; model?: string; approval?: ApprovalLevel }
 /** On the wire a session is always identified by `sid`. */
 /** `epoch` names the agent's event ring for the session: fixed for the agent process, new after an agent restart (seqs restart too). */
 export interface QueueEntry { id: string; text: string; imageCount: number; state: "waiting" | "sending" | "failed"; error: string }
-export type IndexSession = Omit<SessionRecord, "id"> & { sid: string; queue?: QueueEntry[]; state: SessionState; lastSeq: number; epoch: string };
+export type IndexSession = Omit<SessionRecord, "id"> & { sid: string; queue?: QueueEntry[]; approvals?: { id: string; tool: string; summary: string }[]; state: SessionState; lastSeq: number; epoch: string };
 export interface Index { projects: (Project & { branch?: string })[]; bots: Bot[]; sessions: IndexSession[] }
 
 export interface SessionInfo { id: string; title: string; cwd: string; updatedAt: number }

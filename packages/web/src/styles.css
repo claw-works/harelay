@@ -395,3 +395,9 @@ header.bar .mb-title h1 { flex: 0 1 auto; }
 .qr-frame { position: relative; width: min(70vw, 320px); aspect-ratio: 1; border: 2px solid var(--accent); border-radius: 16px; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .45); }
 .qr-text { position: relative; margin-top: 20px; padding: 0 24px; color: #fff; text-align: center; font-size: 14px; }
 .qr-close { position: absolute; bottom: calc(24px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); min-width: 120px; }
+
+.inbox-link { display:inline-flex; align-items:center; gap:.4rem; padding:.35rem .65rem; color:var(--text); white-space:nowrap; }
+.inbox-link b { color:var(--accent); }
+.work-list { max-width:54rem; margin:auto; padding:1rem; }
+.work-result { display:flex; flex-direction:column; gap:.25rem; width:100%; text-align:left; overflow-wrap:anywhere; margin:.45rem 0; }
+.work-result small { opacity:.72; }

@@ -1,3 +1,4 @@
+import { InboxLink } from "./Inbox";
 import { batch } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 import { deleteAgent, getNet, run, store } from "../app";
@@ -80,6 +81,7 @@ export function Machine(props: { agentId: string }) {
           <Icon name="chevron" size={14} />
         </button>
         <span class={`dot ${st.cls}`} role="img" aria-label={st.text} title={st.text} />
+      <InboxLink />
         <button class="dk-icon" aria-label="更多" aria-haspopup="menu" onClick={more}>⋯</button>
       </header>
       <Banner />

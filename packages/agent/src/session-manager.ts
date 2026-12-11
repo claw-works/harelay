@@ -141,7 +141,10 @@ export class SessionManager {
       const r = this.reg.session(l.sid);
       if (!r) return [];
       const { id, ...rest } = r;
-      return [{ ...rest, sid: id, state: l.state, lastSeq: l.ring.lastSeq, epoch: l.epoch }];
+      const approvals = [...l.pending.values()].slice(0, 20).map(p => ({
+        id: p.approvalId, tool: p.tool.slice(0,80), summary: (p.reason || JSON.stringify(p.input) || "").slice(0,180),
+      }));
+      return [{ ...rest, ...(approvals.length ? { approvals } : {}), sid: id, state: l.state, lastSeq: l.ring.lastSeq, epoch: l.epoch }];
     });
   }
 
@@ -340,6 +343,7 @@ export class SessionManager {
     const l = this.alive(sid);
     if (l.state !== "idle") throw new HarelayError("busy", "a turn is already running; wait or interrupt");
     if (images.length && !l.session!.supportsImages) throw new HarelayError("bad_request", "当前 harness 不支持图片输入");
+    if (this.reg.session(sid)?.lastFailure) this.reg.patchSession(sid, {lastFailure: undefined});
     this.emit(l, { k: "user_text", text, ...imagePreviews(images.map(({ preview }) => ({ preview }))) });
     this.setState(l, "running");
     try {
@@ -435,6 +439,8 @@ export class SessionManager {
       const title = [...ev.text.replace(/\s+/g, " ").trim()].slice(0, 40).join("") || (ev.image || ev.images?.length ? "图片" : "");
       if (r && !r.titleLocked && r.title === DEFAULT_TITLE && title) this.reg.patchSession(l.sid, { title });
     }
+    if (ev.k === "turn_end" && ev.status === "failed" && this.reg.session(l.sid))
+      this.reg.patchSession(l.sid, { lastFailure: (ev.error || "本轮执行失败").slice(0,240) });
     const seq = l.ring.push(ev);
     if (l.bufferingPage && ev.k !== "session_state" && ev.k !== "approval_request" && ev.k !== "approval_resolved") return;
     try {
@@ -507,6 +513,7 @@ export class SessionManager {
     if (l.session !== session) return; // closed on purpose, not a crash
     l.pending.clear();
     l.allowKeys.clear();
+    if (l.state === "running" || l.state === "waiting_approval") this.reg.patchSession(l.sid, { lastFailure: "工具进程已退出，本轮未完成" });
     this.setState(l, "dead");
   }
 }

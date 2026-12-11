@@ -1,3 +1,4 @@
+import { approvalFocus } from "../Inbox";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { Decision, SeqEvent } from "@harelay/protocol";
 import { getNet, run, store, visibleTranscript } from "../../app";
@@ -96,6 +97,12 @@ export function Transcript(props: { agentId: string; sid: string }) {
     toBottom(scroller());
   }, [items.length, s?.lastSeq, waking, page]);
 
+  const focus = approvalFocus.value;
+  useEffect(() => {
+    if (!focus || focus.agentId !== agentId || focus.sid !== sid) return;
+    const card = root.current?.querySelector<HTMLElement>(`[data-approval-id="${CSS.escape(focus.id)}"]`);
+    if (card) { card.scrollIntoView({block:"center"}); card.focus({preventScroll:true}); approvalFocus.value = null; }
+  }, [focus, s?.pending, items]);
   if (!s) return null;
   const before = events?.[0]?.seq ?? 0;
   const earlier = async () => {

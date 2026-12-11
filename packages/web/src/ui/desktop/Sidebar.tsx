@@ -1,3 +1,4 @@
+import { InboxLink } from "../Inbox";
 import { deleteAgent, store } from "../../app";
 import type { AgentView } from "../../lib/store";
 import { agentStatus } from "../parts";
@@ -36,6 +37,7 @@ export function Sidebar(props: { agent: AgentView; hidden?: boolean }) {
 
   return (
     <nav class="dk-side" aria-label="侧栏" hidden={props.hidden}>
+      <InboxLink />
       <label class="dk-search">
         <Icon name="search" />
         <input id="dk-search" type="search" placeholder="搜索会话、项目、Bot" aria-label="搜索"
