@@ -92,7 +92,22 @@ export type TaskSummary = Pick<AutomationTask, "name" | "status" | "nextAt" | "q
 export type TaskAction = "run" | "delete" | "pause" | "resume";
 export type TaskReceipt = { id: number; taskId: string; name: string; at: number; status: "completed" | "interrupted" | "failed"; preview: string; imageCount?: number; kind?: "task" | "images" };
 
+export interface Transfer {
+  id: string; sourceAgent: DeviceId; sourceSid: string;
+  targetAgent: DeviceId; project: string; harness: string; existingSid?: string;
+  title: string; text: string; commit?: string;
+}
+export interface TransferReceipt {
+  state: "pending" | "queued" | "running" | "completed" | "failed" | "interrupted";
+  sid?: string; result?: string;
+}
+export type TransferCard = Omit<Transfer, "text"> & TransferReceipt;
+
 export type PhoneToAgent =
+  | { t: "transfer_save" | "transfer_receive"; reqId: string; transfer: Transfer }
+  | { t: "transfer_status" | "transfer_draft"; reqId: string; id: string }
+  | { t: "transfer_note"; reqId: string; id: string; receipt: TransferReceipt }
+  | { t: "transfer_list"; reqId: string; sid: string; offset?: number }
   | { t: "task_create"; reqId: string; creationId: string; projectId: string; harness: string; name: string; prompt: string; at?: string; everyMinutes?: number }
   | { t: "task_get"; reqId: string; id: string }
   | { t: "task_open"; reqId: string; id: string }
@@ -146,6 +161,9 @@ export type ErrorCode =
   | "forbidden" | "conflict" | "too_large" | "not_git";
 
 export type AgentToPhone =
+  | { t: "transfer_cards"; reqId: string; cards: TransferCard[]; more: boolean }
+  | { t: "transfer_details"; reqId: string; transfer: Transfer }
+  | { t: "transfer_receipt"; reqId: string; receipt: TransferReceipt }
   | { t: "task_detail"; reqId: string; task: AutomationTask; canRename?: boolean }
   | { t: "task_output"; reqId: string; body: string; images?: InboxImage[] }
   | { t: "inbox_image_chunk"; reqId: string; data: string }
@@ -155,8 +173,8 @@ export type AgentToPhone =
   | { t: "search_hits"; reqId: string; hits: HistoryHit[]; unavailable: number; next?: number; before?: number }
   | { t: "history_opened"; reqId: string; session: IndexSession }
   | { t: "message_text"; reqId: string; text: string; truncated: boolean }
-  | { t: "handoff_text"; reqId: string; text: string }
-  | { t: "agent_info"; reqId: string; agentName: string; push?: PushSettings; automations?: boolean; workerQueue?: boolean; historySearch?: boolean; handoff?: boolean; harnesses: string[]; liveSessions: LiveSession[]; indexTag?: string; index?: Index }
+  | { t: "handoff_text"; reqId: string; text: string; commit?: string; dirty?: boolean }
+  | { t: "agent_info"; reqId: string; agentName: string; push?: PushSettings; automations?: boolean; workerQueue?: boolean; historySearch?: boolean; handoff?: boolean; transfers?: boolean; harnesses: string[]; liveSessions: LiveSession[]; indexTag?: string; index?: Index }
   | { t: "projects"; reqId: string; items: { path: string; lastUsed?: number }[] }
   | { t: "sessions"; reqId: string; harness: string; items: SessionInfo[] }
   | { t: "session_started"; reqId: string; sid: string; harness: string; cwd: string; resumeId?: string }

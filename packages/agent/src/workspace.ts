@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, writeFileSync, type BigIntStats } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, writeFileSync, type BigIntStats } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { FILE_PREVIEW_CHUNK_BYTES, MAX_FILE_EDIT_BYTES, MAX_FILE_PREVIEW_BYTES, type ErrorCode, type FsEntry, type GitEntry, type PreviewRange, type WsRoot } from "@harelay/protocol";
 import { HarelayError } from "./errors";
@@ -190,6 +190,31 @@ export class Workspace {
       if (path.startsWith(prefix)) entries.push({ path: path.slice(prefix.length), status });
     }
     return { branch, entries: entries.slice(0, MAX_ENTRIES), truncated: capped || entries.length > MAX_ENTRIES };
+  }
+
+  async commitAt(dir: string) {
+    const result = await git(dir, ["rev-parse", "--verify", "HEAD^{commit}"], {cap:256}).catch(() => null);
+    return result?.out.trim() || undefined;
+  }
+  async hasCommit(root: WsRoot, commit: string) {
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) return false;
+    return git(this.root(root), ["cat-file", "-e", commit + "^{commit}"], {cap:256}).then(() => true, () => false);
+  }
+
+  async transferWorktree(projectId: string, id: string, commit: string) {
+    const dir = this.root({project:projectId});
+    const prefix = await this.repoPrefix(dir);
+    const base = join(dirname(this.realHome), ".harelay-worktrees", sha(this.realHome).slice(0,16));
+    mkdirSync(base,{recursive:true,mode:0o700});
+    const dest = join(base,id);
+    if (lexists(dest)) {
+      const common = (cwd: string) => git(cwd,["rev-parse","--path-format=absolute","--git-common-dir"]).then(r => r.out.trim());
+      if (await this.commitAt(dest) !== commit || await common(dest) !== await common(dir))
+        throw err("conflict","已有转交工作目录与目标版本不匹配");
+    } else {
+      await git(dir,["worktree","add","--detach",dest,commit]);
+    }
+    return join(dest,prefix);
   }
 
   async handoffGit(root: WsRoot) {

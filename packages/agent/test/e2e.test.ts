@@ -826,3 +826,48 @@ test("session MCP sends snapshots to the paired inbox and the relay delivers lar
     expect(await fetchChunk(receipt.id,1)).toMatchObject({t:"error", code:"bad_request"});
   } finally { await mcp.close(); }
 });
+
+test("cross-worker transfer pins a commit and returns only the delegated turn, even after a lost acknowledgement", async () => {
+  const p = await phone();
+  const source = await pairedAgent(p,"transfer-source"), target = await pairedAgent(p,"transfer-target");
+  const dir = realpathSync(mkdtempSync(join(tmpdir(),"harelay-transfer-project-")));
+  const git = (...args: string[]) => {
+    const r = Bun.spawnSync(["git","-C",dir,...args]);
+    expect(r.exitCode).toBe(0);
+    return r.stdout.toString().trim();
+  };
+  git("init","-q");
+  git("-c","user.name=test","-c","user.email=test@example.com","commit","--allow-empty","-qm","baseline");
+  const commit = git("rev-parse","HEAD");
+  const project = target.agent.registry.addProject({path:dir});
+  const {sid} = await source.agent.sessions.start("fake",dir);
+  const transfer = {id:crypto.randomUUID(),sourceAgent:source.agentId,sourceSid:sid,targetAgent:target.agentId,
+    project:project.id,harness:"fake",title:"Mac compatibility",text:"Check the runtime",commit};
+  const save = await p.request(source.agentId,{t:"transfer_save",transfer});
+  expect(save).toMatchObject({receipt:{state:"pending"}});
+  const accepted = await Promise.all([1,2].map(() => p.request(target.agentId,{t:"transfer_receive",transfer})));
+  if (accepted[0].t !== "transfer_receipt" || !accepted[0].receipt.sid) throw Error("missing receiver");
+  const dest = accepted[0].receipt.sid;
+  expect(accepted[1]).toMatchObject({receipt:{sid:dest}});
+  await p.waitFor(isEvent(dest, e => e.k === "turn_end"));
+  const result = await p.request(target.agentId,{t:"transfer_status",id:transfer.id});
+  if (result.t !== "transfer_receipt") throw Error("missing receipt");
+  expect(result.receipt).toMatchObject({state:"completed",sid:dest});
+  expect(result.receipt.result).toContain("Check the runtime");
+  expect(await p.request(source.agentId,{t:"transfer_note",id:transfer.id,receipt:result.receipt})).toMatchObject({t:"ok"});
+  await p.request(source.agentId,{t:"transfer_note",id:transfer.id,receipt:{sid:dest,state:"queued"}});
+  expect(await p.request(source.agentId,{t:"transfer_list",sid})).toMatchObject({cards:[{id:transfer.id,state:"completed",sid:dest}]});
+  expect(await p.request(target.agentId,{t:"transfer_receive",transfer:{...transfer,text:"different"}})).toMatchObject({code:"conflict"});
+  expect(target.agent.registry.session(dest)?.cwd).not.toBe(dir);
+  expect(target.fake.started).toHaveLength(1);
+  const another = {...transfer,existingSid:dest,id:crypto.randomUUID(),text:"Second check"};
+  await target.agent.sessions.send(dest,"approve earlier-turn");
+  await p.waitFor(isEvent(dest, e => e.k === "approval_request"));
+  expect(await p.request(target.agentId,{t:"transfer_receive",transfer:another})).toMatchObject({receipt:{state:"queued",sid:dest}});
+  expect(await p.request(target.agentId,{t:"transfer_status",id:another.id})).toMatchObject({receipt:{state:"queued"}});
+  await p.request(target.agentId,{t:"approval_response",sid:dest,approvalId:"ap-1",decision:"allow"});
+  await p.waitFor(isEvent(dest,e=>e.k==="text" && e.text.includes("Second check")));
+  const next = await p.request(target.agentId,{t:"transfer_status",id:another.id});
+  expect(next).toMatchObject({receipt:{state:"completed",result:expect.stringContaining("Second check")}});
+  expect(await p.request(target.agentId,{t:"transfer_receive",transfer:{...transfer,id:crypto.randomUUID(),commit:"a".repeat(40)}})).toMatchObject({code:"conflict"});
+});

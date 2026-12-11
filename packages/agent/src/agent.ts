@@ -4,7 +4,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   PeerCrypto, RelayClient,
-  type AgentToPhone, type Bot, type DeviceId, type Identity, type Index, type IndexSession, type PhoneToAgent, type Project,
+  type AgentToPhone, type Bot, type DeviceId, type Identity, type Index, type IndexSession, type PhoneToAgent, type Project, type Transfer, type TransferReceipt,
 } from "@harelay/protocol";
 import type { HarnessAdapter } from "./adapters/types";
 import { HarelayError } from "./errors";
@@ -13,6 +13,7 @@ import { Registry } from "./registry";
 import { SessionManager } from "./session-manager";
 import { BrowserPush } from "./browser-push";
 import { HistorySearch } from "./history-search";
+import { checkTransfer } from "./transfers";
 import { handoffText } from "./handoff";
 import { MessageQueue } from "./message-queue";
 import { Workspace } from "./workspace";
@@ -40,6 +41,7 @@ export class Agent {
   private stamp: string | null = null;
   private subscribers = new Set<DeviceId>();
   private indexTimer?: ReturnType<typeof setTimeout>;
+  private receiving = new Map<string,{spec: string; promise: Promise<TransferReceipt>}>();
   private opening = new Map<string, Promise<string>>();
 
   constructor(private home: string, private adapters: HarnessAdapter[], private log: (msg: string) => void = console.error, timeouts?: { startMs: number; listMs: number }) {
@@ -64,7 +66,7 @@ export class Agent {
         if (notice.kind !== "failure" || !this.registry.session(notice.sid)?.automation) this.push.notify(notice);
       },
       onArchive: sid => { this.queue.discardSession(sid); this.scheduler.archive(sid); },
-      onRecord: (sid,ev) => { this.scheduler.record(sid,ev); this.history.record(sid,ev); },
+      onRecord: (sid,ev) => { this.queue.transfers.record(sid,ev); this.scheduler.record(sid,ev); this.history.record(sid,ev); },
       onStateChange: sid => { this.indexChanged(); this.queue.schedule(sid); },
       onError: (e) => this.log(`broadcast failed: ${e instanceof Error ? e.message : String(e)}`),
     });
@@ -72,7 +74,7 @@ export class Agent {
       () => this.tasksChanged(), sid => { this.indexChanged(); this.push.notify({kind:"automation", sid}); });
     this.queue = new MessageQueue(home, {
       state: sid => this.sessions.state(sid), paired: id => this.isPeer(id),
-      send: (sid,text,images) => this.sessions.send(sid,text,images), changed: () => this.indexChanged(),
+      send: (sid,text,images,onDispatch) => this.sessions.send(sid,text,images,onDispatch), changed: () => this.indexChanged(),
     });
     this.registry.onChange(() => this.indexChanged());
     this.relay = new RelayClient({
@@ -267,11 +269,41 @@ export class Agent {
     });
   }
 
+  private async transferDestination(t: Transfer): Promise<string> {
+    const project = this.project(t.project);
+    if (t.commit && !await this.workspace.hasCommit({project:project.id}, t.commit))
+      throw new HarelayError("conflict","目标项目尚无指定提交。请推送来源提交，在目标项目 git fetch 后重试。");
+    if (t.existingSid) {
+      const rec = this.registry.session(t.existingSid);
+      if (!rec || rec.archived || rec.automation || rec.harness !== t.harness ||
+        !(rec.projectId === project.id || (!rec.projectId && rec.cwd === project.path)))
+        throw new HarelayError("conflict","接手会话与所选项目或 harness 不匹配");
+      if (t.commit && await this.workspace.commitAt(rec.cwd) !== t.commit)
+        throw new HarelayError("conflict","已有会话检出的提交与任务不同。请切换到目标提交，或选新建会话。");
+      return rec.id;
+    }
+    const key = "transfer/" + t.sourceAgent + "/" + t.id;
+    const known = this.registry.sessions().find(s => s.handoffId === key);
+    if (known) {
+      if (known.projectId !== t.project || known.harness !== t.harness) throw new HarelayError("conflict","转交编号已使用");
+      return known.id;
+    }
+    let pending = this.opening.get(key);
+    if (!pending) {
+      pending = (t.commit ? this.workspace.transferWorktree(project.id,t.id,t.commit) : Promise.resolve(project.path))
+        .then(cwd => this.sessions.start(t.harness,cwd,{projectId:project.id,handoffId:key}))
+        .then(async ({sid}) => { await this.sessions.update(sid,{title:t.title}); this.registry.flush(); return sid; })
+        .finally(() => this.opening.delete(key));
+      this.opening.set(key,pending);
+    }
+    return pending;
+  }
+
   private async handle(from: DeviceId, m: PhoneToAgent): Promise<void> {
     const reply = (r: AgentToPhone) => this.send(from, r);
     switch (m.t) {
       case "hello": {
-        const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, push: this.push.settings(from), automations: true, workerQueue: true, handoff: true, historySearch: true, harnesses: await this.sessions.harnesses() };
+        const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, push: this.push.settings(from), automations: true, workerQueue: true, handoff: true, transfers: true, historySearch: true, harnesses: await this.sessions.harnesses() };
         if (!m.includeIndex) return reply({ ...info, liveSessions: this.sessionIndex() });
         const index = this.index();
         const indexTag = createHash("sha256").update(JSON.stringify(index)).digest("base64url");
@@ -404,13 +436,53 @@ export class Agent {
         if (!session || session.archived) throw new HarelayError("no_session", "会话不存在");
         return reply({ t: "message_text", reqId: m.reqId, ...this.history.message(m.sid, m.id, m.query) });
       }
+      case "transfer_save": {
+        const t = checkTransfer(m.transfer);
+        if (t.sourceAgent !== this.deviceId || !this.registry.session(t.sourceSid) || this.registry.session(t.sourceSid)?.archived)
+          throw new HarelayError("no_session","找不到来源会话");
+        const receipt = this.queue.transfers.save("out", t);
+        return reply({t:"transfer_receipt",reqId:m.reqId,receipt});
+      }
+      case "transfer_receive": {
+        const t = checkTransfer(m.transfer);
+        if (t.targetAgent !== this.deviceId) throw new HarelayError("bad_request","目标工作机不匹配");
+        const previous = this.queue.transfers.existing("in",t);
+        if (previous) return reply({t:"transfer_receipt",reqId:m.reqId,receipt:previous});
+        const spec = JSON.stringify(t);
+        let pending = this.receiving.get(t.id);
+        if (pending && pending.spec !== spec) throw new HarelayError("conflict","转交编号已使用");
+        if (!pending) {
+          const promise = this.transferDestination(t).then(sid => {
+            const rec = this.registry.session(sid);
+            if (!rec || rec.archived) throw new HarelayError("no_session","接手会话已归档");
+            this.registry.flush();
+            return this.queue.acceptTransfer(t,sid,from);
+          }).finally(() => this.receiving.delete(t.id));
+          pending = {spec,promise};
+          this.receiving.set(t.id,pending);
+        }
+        return reply({t:"transfer_receipt",reqId:m.reqId,receipt:await pending.promise});
+      }
+      case "transfer_status":
+        return reply({t:"transfer_receipt",reqId:m.reqId,receipt:this.queue.transfers.get("in",checkId(m.id)).receipt});
+      case "transfer_draft":
+        return reply({t:"transfer_details",reqId:m.reqId,transfer:this.queue.transfers.get("out",checkId(m.id)).transfer});
+      case "transfer_note":
+        this.queue.transfers.note(checkId(m.id),m.receipt);
+        return reply({t:"ok",reqId:m.reqId});
+      case "transfer_list":
+        return reply({t:"transfer_cards",reqId:m.reqId,...this.queue.transfers.list(checkId(m.sid),m.offset ?? 0)});
       case "handoff_preview": {
         const source = this.registry.session(checkId(m.sid));
         if (!source || source.archived) throw new HarelayError("no_session", "会话不存在");
         const projectId = source.projectId ?? this.registry.projects().find(p => p.path === source.cwd)?.id;
         const root = projectId ? {project:projectId} : source.botId ? {bot:source.botId} : null;
-        const git = root ? await this.workspace.handoffGit(root).catch(() => "此工作区没有可读取的 Git 信息") : "";
-        return reply({t:"handoff_text", reqId:m.reqId, text:handoffText(source, await this.sessions.handoffEvents(m.sid), git)});
+        const [git, commit, dirty] = await Promise.all([
+          root ? this.workspace.handoffGit(root).catch(() => "此工作区没有可读取的 Git 信息") : "",
+          this.workspace.commitAt(source.cwd),
+          root ? this.workspace.gitStatus(root).then(status => status.entries.length > 0).catch(() => false) : false,
+        ]);
+        return reply({t:"handoff_text", reqId:m.reqId, commit, dirty, text:handoffText(source, await this.sessions.handoffEvents(m.sid), git)});
       }
       case "handoff_start": {
         const source = this.registry.session(checkId(m.sid));

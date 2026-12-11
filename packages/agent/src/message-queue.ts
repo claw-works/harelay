@@ -1,7 +1,9 @@
 import type { Database } from "bun:sqlite";
 import { openPrivateDatabase } from "./store";
-import type { ChatImage, QueueEntry, SessionState } from "@harelay/protocol";
+import type { ChatImage, QueueEntry, SessionState, Transfer } from "@harelay/protocol";
 import { HarelayError } from "./errors";
+
+import { Transfers } from "./transfers";
 
 interface Row {
   id: string;
@@ -15,13 +17,14 @@ interface Row {
 interface QueueHost {
   state(sid: string): SessionState | undefined;
   paired(id: string): boolean;
-  send(sid: string, text: string, images: ChatImage[]): Promise<void>;
+  send(sid: string, text: string, images: ChatImage[], onDispatch?: () => void): Promise<void>;
   changed(): void;
 }
 
 /** The durable sending marker makes an ambiguous delivery visible after a crash. Never automatically replay it. */
 export class MessageQueue {
   private db: Database;
+  readonly transfers: Transfers;
   private running = false;
   private again = new Set<string>();
   private drains = new Map<string, Promise<void>>();
@@ -36,6 +39,7 @@ export class MessageQueue {
         imageCount INTEGER NOT NULL, state TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS by_session ON messages(sid, state);
       UPDATE messages SET state='failed', error='工作机重启，无法确认是否已发送。请核对会话记录后重试。' WHERE state='sending';`);
+    this.transfers = new Transfers(this.db);
   }
   start() {
     this.running = true;
@@ -48,7 +52,19 @@ export class MessageQueue {
     this.running = false;
     await Promise.all(this.drains.values());
   }
+  acceptTransfer(t: Transfer, sid: string, sender: string) {
+    return this.db.transaction(() => {
+      const existing = this.transfers.existing("in", t);
+      if (existing) return existing;
+      if (this.db.query("SELECT 1 FROM messages WHERE id=?").get(t.id)) throw new HarelayError("conflict","转交编号已使用");
+      const receipt = this.transfers.save("in", t, sid);
+      const header = ["[跨工作机转交] " + t.title, t.commit && "目标 Git commit: " + t.commit].filter(Boolean);
+      this.add(sid,sender,t.id,header.join("\n") + "\n\n" + t.text,[]);
+      return receipt;
+    }).immediate();
+  }
   discardSession(sid: string) {
+    this.transfers.archive(sid);
     this.db.run("UPDATE messages SET state='done', text='', images='[]' WHERE sid=? AND state!='done'", [sid]);
     this.host.changed();
   }
@@ -103,6 +119,8 @@ export class MessageQueue {
     this.schedule(sid);
   }
   edit(sid: string, id: string, retry: boolean) {
+    if (retry && this.db.query("SELECT 1 FROM transfers WHERE direction='in' AND sid=? AND id=?").get(sid,id))
+      throw new HarelayError("conflict","请核对这次转交的记录，重新执行时从来源会话发起新转交。");
     const result = retry
       ? this.db.run("UPDATE messages SET state='waiting', error='' WHERE sid=? AND id=? AND state='failed'", [
           sid,
@@ -114,6 +132,7 @@ export class MessageQueue {
         );
     if (!result.changes) throw new HarelayError("conflict", "消息状态已变化，请刷新队列");
     this.host.changed();
+    if (!retry) this.transfers.queueFailed(id,"转交已从队列撤回。");
     this.schedule(sid);
   }
   schedule(sid: string) {
@@ -146,7 +165,7 @@ export class MessageQueue {
       try {
         if (!this.host.paired(row.sender)) throw Error("发送设备已解除配对");
         if (state !== "idle" && state !== "dormant") throw Error("会话已关闭，请先恢复会话");
-        await this.host.send(sid, row.text, JSON.parse(row.images));
+        await this.host.send(sid, row.text, JSON.parse(row.images), () => this.transfers.begin(sid,row.id));
         this.db.run("UPDATE messages SET state='done', text='', images='[]' WHERE id=?", [row.id]);
       } catch (e) {
         const busy = e instanceof HarelayError && e.code === "busy";
@@ -155,6 +174,7 @@ export class MessageQueue {
           busy ? "" : String(e).slice(0, 300),
           row.id,
         ]);
+        if (!busy) this.transfers.queueFailed(row.id,String(e));
         this.host.changed();
         return;
       }

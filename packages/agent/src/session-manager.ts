@@ -367,7 +367,7 @@ export class SessionManager {
     if (!lowered) this.reg.patchSession(sid, patch);
   }
 
-  async send(sid: string, text: string, images: ChatImage[] = []): Promise<void> {
+  async send(sid: string, text: string, images: ChatImage[] = [], onDispatch?: () => void): Promise<void> {
     if (typeof text !== "string") throw new HarelayError("bad_request", "text must be a string");
     const waking = this.waking.get(sid);
     if (waking) await waking;
@@ -376,6 +376,7 @@ export class SessionManager {
     if (l.state !== "idle") throw new HarelayError("busy", "a turn is already running; wait or interrupt");
     if (images.length && !l.session!.supportsImages) throw new HarelayError("bad_request", "当前 harness 不支持图片输入");
     if (this.reg.session(sid)?.lastFailure) this.reg.patchSession(sid, {lastFailure: undefined});
+    onDispatch?.();
     this.emit(l, { k: "user_text", text, ...imagePreviews(images.map(({ preview }) => ({ preview }))) });
     this.setState(l, "running");
     try {
