@@ -401,3 +401,11 @@ header.bar .mb-title h1 { flex: 0 1 auto; }
 .work-list { max-width:54rem; margin:auto; padding:1rem; }
 .work-result { display:flex; flex-direction:column; gap:.25rem; width:100%; text-align:left; overflow-wrap:anywhere; margin:.45rem 0; }
 .work-result small { opacity:.72; }
+
+.review-diff { max-height:40dvh; overflow:auto; border:1px solid var(--line); border-radius:6px; }
+.review-diff pre,.review-diff button { font:12px/1.45 monospace; white-space:pre-wrap; overflow-wrap:anywhere; margin:0; }
+.review-diff button { display:flex; gap:.6rem; padding:.4rem; width:100%; text-align:left; border:0; border-radius:0; background:transparent; color:inherit; }
+.review-diff small { min-width:3ch; opacity:.65; }
+.review-diff .added { color:#8eddb3; }
+.review-diff .removed { color:#f3a3a6; }
+.review-diff button[aria-pressed=true] { background:#29374a; outline:1px solid #7794ab; outline-offset:-1px; }

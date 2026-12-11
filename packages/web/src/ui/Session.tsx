@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { navigate } from "../router";
 import { getNet, run, store } from "../app";
 import { sessionKey, sessionTitle } from "../lib/store";
+import { Review } from "./chat/Review";
 import { Composer } from "./chat/Composer";
 import { SessionControls } from "./chat/SessionControls";
 import { SessionPlaceholder, Transcript, useSessionSync } from "./chat/Transcript";
@@ -14,6 +15,7 @@ export function Session(props: { agentId: string; sid: string }) {
   useSessionSync(agentId, sid);
 
   const frame = useRef<HTMLDivElement>(null);
+  const [review,setReview] = useState(false);
   const loaded = !!s && !!a;
   useLayoutEffect(() => {
     const el = frame.current, viewport = window.visualViewport;
@@ -36,6 +38,8 @@ export function Session(props: { agentId: string; sid: string }) {
     return (<><Bar title="会话" back="/" /><Banner /><main><SessionPlaceholder agentId={agentId} /></main></>);
   }
 
+  const projectId = s.projectId ?? a.projects.find(p => p.path === s.cwd)?.id;
+  const root = projectId ? {project:projectId} : s.botId ? {bot:s.botId} : undefined;
   const resume = async () => {
     if (!s.resumeId) return;
     // the agent knows this resumeId and wakes the same session; it answers with the same sid
@@ -47,10 +51,12 @@ export function Session(props: { agentId: string; sid: string }) {
     <div class="phone-session" ref={frame}>
       <div class="session-toolbar">
         <Bar title={sessionTitle(s)} back={`/m/${encodeURIComponent(agentId)}`}>
+          {root && <button class="ghost" disabled={!a.reachable} onClick={()=>setReview(true)}>改动</button>}
           <StateBadge state={s.state} />
         </Bar>
         <SessionControls agentId={agentId} sid={sid} />
       </div>
+      {review && root && <Review session={s} root={root} onClose={()=>setReview(false)}/>}
       <Banner />
       <main class="session">
         <div class="sub wrap">{a.name} · {s.harness} · {s.cwd}</div>
