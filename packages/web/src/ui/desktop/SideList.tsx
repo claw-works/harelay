@@ -144,9 +144,12 @@ export function SideList(props: { a: AgentView; activeSid?: string; touch?: bool
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 60_000); return () => clearInterval(t); }, []); // relative times
 
   const all = agentSessions(a);
-  const searching = store.search.value.trim() !== "";
+  const query = store.search.value.trim().toLowerCase();
+  const searching = !!query;
   const shown = filterSessions(all, { search: store.search.value, projects: a.projects, bots: a.bots });
   const groups = sideGroups(shown, a.projects, a.bots);
+  const projects = searching ? a.projects.filter(p => p.name.toLowerCase().includes(query) || groups.byProject[p.id]?.length) : a.projects;
+  const bots = searching ? a.bots.filter(b => b.name.toLowerCase().includes(query) || shown.some(s => s.sid === b.mainSessionId)) : a.bots;
   const isShut = (id: string) => !searching && shut.has(id); // a search shows every match
 
   const toggle = (id: string) => {
@@ -170,9 +173,9 @@ export function SideList(props: { a: AgentView; activeSid?: string; touch?: bool
         </div>
       ))}
 
-      <Section title="项目" onAdd={() => { dialog.value = { kind: "project" }; }} addLabel="添加项目" />
-      {a.projects.length === 0 && <div class="dk-hint">添加项目后，它的会话会列在它下面</div>}
-      {a.projects.map((p) => {
+      {(!searching || projects.length > 0) && <Section title="项目" onAdd={() => { dialog.value = { kind: "project" }; }} addLabel="添加项目" />}
+      {!searching && a.projects.length === 0 && <div class="dk-hint">添加项目后，它的会话会列在它下面</div>}
+      {projects.map((p) => {
         const list = groups.byProject[p.id] ?? [];
         const closed = isShut(p.id);
         const alert = all.some((s) => s.projectId === p.id && s.state === "waiting_approval");
@@ -195,9 +198,9 @@ export function SideList(props: { a: AgentView; activeSid?: string; touch?: bool
         );
       })}
 
-      <Section title="Bots" onAdd={() => { dialog.value = { kind: "bot" }; }} addLabel="新建 Bot" />
-      {a.bots.length === 0 && <div class="dk-hint">Bot 是带人设的常驻助手</div>}
-      {a.bots.map((b) => {
+      {(!searching || bots.length > 0) && <Section title="Bots" onAdd={() => { dialog.value = { kind: "bot" }; }} addLabel="新建 Bot" />}
+      {!searching && a.bots.length === 0 && <div class="dk-hint">Bot 是带人设的常驻助手</div>}
+      {bots.map((b) => {
         const alert = all.some((s) => s.botId === b.id && s.state === "waiting_approval");
         const main = activeSid !== undefined && activeSid === b.mainSessionId;
         const items = () => botMenu(a, b);
@@ -218,7 +221,7 @@ export function SideList(props: { a: AgentView; activeSid?: string; touch?: bool
           {!isShut(OTHER) && groups.other.map((s) => row(s))}
         </div>
       )}
-      {searching && shown.length === 0 && <div class="dk-hint">没有匹配的会话</div>}
+      {searching && !shown.length && !projects.length && !bots.length && <div class="dk-hint">没有匹配的会话、项目或 Bot</div>}
     </>
   );
 }

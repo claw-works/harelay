@@ -1,3 +1,4 @@
+import { WorkspaceSearch } from "../HistorySearch";
 import { InboxLink } from "../Inbox";
 import { deleteAgent, store } from "../../app";
 import type { AgentView } from "../../lib/store";
@@ -5,7 +6,7 @@ import { agentStatus } from "../parts";
 import { openMenuAt } from "./ContextMenu";
 import { Icon } from "./icons";
 import { SideList } from "./SideList";
-import { dialog, kbd, openPairLink } from "./state";
+import { dialog, openPairLink } from "./state";
 
 export function Sidebar(props: { agent: AgentView; hidden?: boolean }) {
   const a = props.agent;
@@ -37,17 +38,9 @@ export function Sidebar(props: { agent: AgentView; hidden?: boolean }) {
 
   return (
     <nav class="dk-side" aria-label="侧栏" hidden={props.hidden}>
-      <label class="dk-search">
-        <Icon name="search" />
-        <input id="dk-search" type="search" placeholder="搜索会话、项目、Bot" aria-label="搜索"
-          value={store.search.value} onInput={(e) => { store.search.value = e.currentTarget.value; }}
-          onKeyDown={(e) => { if (e.key === "Escape") { store.search.value = ""; e.currentTarget.blur(); } }} />
-        <kbd>{kbd("K")}</kbd>
-      </label>
-
-      <div class="dk-side-scroll">
+      <WorkspaceSearch agent={a} key={a.id}>
         <SideList a={a} activeSid={activeSid} />
-      </div>
+      </WorkspaceSearch>
 
       <div class="dk-foot">
         <button class="dk-row dk-machine" aria-haspopup="menu" onClick={(e) => machineMenu(e.currentTarget)} title={st.text}>

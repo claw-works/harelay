@@ -1,3 +1,4 @@
+import { WorkspaceSearch } from "./HistorySearch";
 import { InboxLink } from "./Inbox";
 import { batch } from "@preact/signals";
 import { useEffect } from "preact/hooks";
@@ -88,12 +89,9 @@ export function Machine(props: { agentId: string }) {
       {shortcut.help}
       <main class="mb-main">
         {st.cls !== "on" && <div class="sub">{st.text}</div>}
-        <label class="dk-search">
-          <Icon name="search" />
-          <input type="search" placeholder="搜索会话、项目、Bot" aria-label="搜索"
-            value={store.search.value} onInput={(e) => { store.search.value = e.currentTarget.value; }} />
-        </label>
-        <SideList a={a} touch />
+        <WorkspaceSearch agent={a} key={a.id} touch>
+          <SideList a={a} touch />
+        </WorkspaceSearch>
       </main>
       <button class="mb-fab" onClick={() => { dialog.value = { kind: "new" }; }}><Icon name="plus" size={16} />新建会话</button>
       <Overlays a={a} key={a.id} />

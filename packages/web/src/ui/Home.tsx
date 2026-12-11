@@ -1,8 +1,9 @@
+import { WorkspaceSearch } from "./HistorySearch";
 import { InboxLink } from "./Inbox";
 import { useLayoutEffect, useState } from "preact/hooks";
 import { banner, store } from "../app";
 import { navigate } from "../router";
-import { sessionTitle } from "../lib/store";
+import { sessionKey, sessionTitle } from "../lib/store";
 import { soleAgent } from "../lib/mobile";
 import { pairPath, scanned } from "../lib/pairlink";
 import { useHomeShortcut } from "./HomeShortcut";
@@ -20,8 +21,13 @@ export function Home() {
     entered = true;
     if (id) navigate(`/m/${encodeURIComponent(id)}`, true);
   }, []);
+  const query = agents.length ? store.search.value.trim().toLowerCase() : "";
+  const visibleAgents = agents.filter(a => a.name.toLowerCase().includes(query));
+  const current = store.agents.value[store.activeAgentId.value ?? ""];
+  const indexed = query ? new Set(agents.flatMap(a => a.live.map(s => sessionKey(a.id,s.sid)))) : null;
   const sessions = Object.values(store.sessions.value)
-    .filter((s) => s.state !== "dead" && s.state !== "dormant" && store.agents.value[s.agentId]?.reachable)
+    .filter(s => indexed ? indexed.has(sessionKey(s.agentId,s.sid)) && sessionTitle(s).toLowerCase().includes(query)
+      : s.state !== "dead" && s.state !== "dormant" && store.agents.value[s.agentId]?.reachable)
     .sort((a, b) => Number(b.state === "waiting_approval") - Number(a.state === "waiting_approval"));
   const [link, setLink] = useState("");
   const [scan, setScan] = useState(false);
@@ -48,16 +54,17 @@ export function Home() {
       </Bar>
       <Banner />
       {shortcut.help}
-      <main>
-        <div class="section-title">工作机</div>
+      <main class="home-list">
+        {current && <WorkspaceSearch agent={current} agents={agents} touch />}
+        {(!query || visibleAgents.length > 0) && <div class="section-title">工作机</div>}
         {agents.length === 0 ? (
           <div class="empty">
             还没有添加工作机。<br />
             工作机就是运行 Claude Code / Codex 的那台机器：<br />在它上面运行 <span class="mono">harelay pair</span>，然后扫码或粘贴链接。
           </div>
-        ) : (
+        ) : visibleAgents.length > 0 && (
           <div class="list">
-            {agents.map((a) => {
+            {visibleAgents.map((a) => {
               const st = agentStatus(a);
               const live = Object.values(store.sessions.value).filter((s) => s.agentId === a.id && s.state !== "dead").length;
               return (
@@ -76,7 +83,7 @@ export function Home() {
 
         {sessions.length > 0 && (
           <>
-            <div class="section-title">活跃会话</div>
+            <div class="section-title">{query ? "会话" : "活跃会话"}</div>
             <div class="list">
               {sessions.map((s) => (
                 <Link
@@ -95,6 +102,7 @@ export function Home() {
           </>
         )}
 
+        {query && !visibleAgents.length && !sessions.length && <p class="sub">没有匹配的工作机或会话</p>}
         <div class="section-title">添加工作机</div>
         <button onClick={() => setScan(true)}>扫码添加工作机</button>
         <div class="sub" style={{ whiteSpace: "normal" }}>在工作机上运行 <span class="mono">harelay pair</span>，扫它显示的二维码；也可以粘贴它给出的链接：</div>
