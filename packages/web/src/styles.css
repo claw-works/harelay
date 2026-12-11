@@ -444,3 +444,7 @@ header.bar .mb-title h1 { flex: 0 1 auto; }
 .push-worker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .push-worker > span { flex: 1; min-width: 6rem; overflow-wrap: anywhere; }
 .push-worker [role=status] { flex-basis: 100%; }
+
+.automation-task { display: grid; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line); white-space: normal; overflow-wrap: anywhere; }
+.automation-task p { margin: 0; white-space: pre-wrap; }
+.automation-task small { color: var(--dim); }

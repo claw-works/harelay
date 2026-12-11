@@ -11,6 +11,7 @@ export interface AgentView extends SavedAgent {
   reachable: boolean;
   push?: Extract<AgentToPhone, {t:"agent_info"}>["push"];
   workerQueue?: boolean;
+  automations?: boolean;
   historySearch?: boolean;
   handoff?: boolean;
   harnesses: string[];
@@ -303,7 +304,7 @@ export function createStore() {
       if (current) patchAgent(id, {push:{publicKey:current.publicKey, enabled}});
     },
     applyAgentInfo(id: DeviceId, info: AgentInfo, withSessions = true): string[] {
-      patchAgent(id, { name: info.agentName, push: info.push, harnesses: info.harnesses, workerQueue: info.workerQueue === true, historySearch: info.historySearch === true, handoff: info.handoff === true, reachable: true, ...(withSessions ? { live: info.liveSessions } : {}) });
+      patchAgent(id, { name: info.agentName, push: info.push, harnesses: info.harnesses, automations: info.automations === true, workerQueue: info.workerQueue === true, historySearch: info.historySearch === true, handoff: info.handoff === true, reachable: true, ...(withSessions ? { live: info.liveSessions } : {}) });
       return withSessions ? applySessions(id, info.liveSessions) : [];
     },
 

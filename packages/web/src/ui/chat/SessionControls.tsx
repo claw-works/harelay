@@ -1,3 +1,4 @@
+import { AutomationsDialog } from "./AutomationsDialog";
 import { Handoff } from "./Handoff";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { APPROVAL_LEVELS, type ApprovalLevel, type ModelInfo } from "@harelay/protocol";
@@ -55,6 +56,7 @@ export function SessionControls(props: { agentId: string; sid: string }) {
   // the change in flight is shown until it lands in the store; on failure the stored value comes back
   const [sending, setSending] = useState<{ model?: string; approval?: ApprovalLevel } | null>(null);
   const [handoff,setHandoff] = useState(false);
+  const [tasks, showTasks] = useState(false);
   if (!s) return null;
   const off = !!sending || !agentReady(store.agents.value[agentId]);
   const update = async (p: { model?: string; approval?: ApprovalLevel }) => {
@@ -66,6 +68,8 @@ export function SessionControls(props: { agentId: string; sid: string }) {
       <ModelSelect agentId={agentId} harness={s.harness} value={sending?.model ?? s.model ?? ""} disabled={off} onChange={(model) => void update({ model })} />
       <LevelSelect value={sending?.approval ?? s.approval ?? "normal"} disabled={off} onChange={(approval) => void update({ approval })} />
       {store.agents.value[agentId]?.handoff && <button class="ghost" disabled={off} onClick={()=>setHandoff(true)}>交接</button>}
+      {store.agents.value[agentId]?.automations && <button class="ghost" disabled={off} title="自动化任务" onClick={() => showTasks(true)}>自动化</button>}
+      {tasks && <AutomationsDialog agentId={agentId} sid={sid} onClose={() => showTasks(false)} />}
       {handoff && <Handoff session={s} onClose={()=>setHandoff(false)} />}
     </div>
   );
