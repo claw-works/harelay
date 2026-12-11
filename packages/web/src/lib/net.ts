@@ -49,7 +49,7 @@ export class Net {
   private relays = new Map<string, RelayClient>();
   private agentRelay = new Map<DeviceId, string>();
   private pending = new Map<string, Pending>();
-  private pairWaiters = new Map<DeviceId, { relay: string; resolve: (agentName: string) => void; reject: (e: Error) => void }>();
+  private pairWaiters = new Map<DeviceId, { relay: RelayClient; resolve: (agentName: string) => void; reject: (e: Error) => void }>();
   private syncing = new Set<string>();
   private transcripts = new Set<string>();
   private restoring = new Map<string, Promise<void>>();
@@ -105,15 +105,11 @@ export class Net {
       this.pending.delete(id);
       p.reject(new RequestError("offline", message));
     }
-    for (const [id, w] of this.pairWaiters) {
-      if (relayUrl !== null && w.relay !== relayUrl) continue;
-      this.pairWaiters.delete(id);
+    for (const w of this.pairWaiters.values()) {
+      if (relayUrl !== null && w.relay !== this.relays.get(relayUrl)) continue;
       w.reject(new RequestError("offline", message));
     }
   }
-
-  /** Current status of the relay connection for a URL (not reactive; used while pairing). */
-  relayStatus(url: string) { return this.relays.get(url)?.status; }
 
   addAgent(a: SavedAgent) {
     this.store.addAgent(a);
@@ -482,43 +478,42 @@ export class Net {
 
   // ---- pairing ----
 
-  /** Sends pair_request and waits without a timeout (a human confirms on the computer). */
-  async pair(p: PairPayload, phoneName: string, signal?: AbortSignal): Promise<SavedAgent> {
+  /** Wait for terminal confirmation on the same connection that sent the pairing request. */
+  async pair(p: PairPayload, phoneName: string, signal?: AbortSignal, onRequestSent?: () => void): Promise<SavedAgent> {
     if (Date.now() > p.exp) throw new RequestError("bad_request", "配对链接已过期，请在工作机上重新运行 harelay pair");
     let schemeOk = false;
     try { schemeOk = ["ws:", "wss:"].includes(new URL(p.relay).protocol); } catch { /* invalid URL */ }
     if (!schemeOk || publicKeyOf(p.agentId) === null) throw new RequestError("bad_request", "配对链接无效");
     if (signal?.aborted) throw new RequestError("bad_request", "已取消");
     if (this.pairWaiters.has(p.agentId)) throw new RequestError("bad_request", "正在配对这台工作机");
-    const pairingRelay = p.route ? new RelayClient({
+    let sent = false;
+    const pairingRelay: RelayClient | undefined = p.route ? new RelayClient({
       url: p.relay, identity: this.identity, requirePrivate: true,
       admission: () => ({ pairWith: { worker: p.agentId, route: p.route! } }),
-      onEnvelope: (from, box) => this.onEnvelope(from, box),
-      onPeerOffline: (to) => this.onPeerOffline(to),
+      onEnvelope: (from, box) => this.onEnvelope(from, box, relay),
+      onPeerOffline: (to) => this.pairOffline(to, relay),
+      onStatus: (status) => {
+        if (status === "offline" && sent) this.pairOffline(p.agentId, relay);
+      },
     }) : undefined;
-    const relay = pairingRelay ?? this.relayFor(p.relay);
-    pairingRelay?.start();
+    const relay: RelayClient = pairingRelay ?? this.relayFor(p.relay);
     let deadline: ReturnType<typeof setTimeout> | undefined;
-    const aborted = new Promise<never>((_, reject) => {
-      signal?.addEventListener("abort", () => reject(new RequestError("bad_request", "已取消")), { once: true });
-      // the computer gives up at exp; never wait much longer than that
-      deadline = setTimeout(
-        () => reject(new RequestError("timeout", "配对超时，请在工作机上重新运行 harelay pair")),
-        Math.max(0, p.exp + (this.opts.pairGraceMs ?? 30_000) - Date.now()),
-      );
-    });
-    aborted.catch(() => {}); // only observed through the races below
+    const abort = () => this.pairWaiters.get(p.agentId)?.reject(new RequestError("bad_request", "已取消"));
     try {
-      await Promise.race([relay.online(), aborted]);
-      const agentName = await Promise.race([
-        new Promise<string>((resolve, reject) => {
-          this.pairWaiters.set(p.agentId, { relay: p.relay, resolve, reject });
-          if (!relay.send(p.agentId, this.crypto.seal(p.agentId, { t: "pair_request", token: p.token, name: phoneName }))) {
-            reject(new RequestError("offline", "还没有连上 relay"));
-          }
-        }),
-        aborted,
-      ]);
+      const agentName = await new Promise<string>((resolve, reject) => {
+        const waiter = { relay, resolve, reject };
+        this.pairWaiters.set(p.agentId, waiter);
+        signal?.addEventListener("abort", abort, { once: true });
+        deadline = setTimeout(() => reject(new RequestError("timeout", "配对超时，请在工作机上重新运行 harelay pair")),
+          Math.max(0, p.exp + (this.opts.pairGraceMs ?? 30_000) - Date.now()));
+        pairingRelay?.start();
+        relay.online().then(() => {
+          if (signal?.aborted || this.pairWaiters.get(p.agentId) !== waiter) return;
+          sent = relay.send(p.agentId, this.crypto.seal(p.agentId, { t: "pair_request", token: p.token, name: phoneName }));
+          if (sent) onRequestSent?.();
+          else reject(new RequestError("offline", "还没有连上 relay"));
+        }).catch(reject);
+      });
       const saved: SavedAgent = { id: p.agentId, name: agentName, relay: p.relay, pairedAt: Date.now() };
       this.addAgent(saved);
       // A previously unpaired shared socket may have received a definitive denial.
@@ -528,10 +523,12 @@ export class Net {
       return saved;
     } finally {
       clearTimeout(deadline);
-      pairingRelay?.stop();
+      signal?.removeEventListener("abort", abort);
       this.pairWaiters.delete(p.agentId);
+      pairingRelay?.stop();
       // a relay no saved agent uses is dropped again on failure
-      if (![...this.agentRelay.values()].includes(p.relay)) {
+      if (![...this.agentRelay.values()].includes(p.relay) &&
+          ![...this.pairWaiters.values()].some(w => w.relay === this.relays.get(p.relay))) {
         this.relays.get(p.relay)?.stop();
         this.relays.delete(p.relay);
       }
@@ -541,14 +538,14 @@ export class Net {
   // ---- inbound ----
 
   private relayFor(url: string): RelayClient {
-    let r = this.relays.get(url);
-    if (r) return r;
-    r = new RelayClient({
+    const existing = this.relays.get(url);
+    if (existing) return existing;
+    const r: RelayClient = new RelayClient({
       url,
       identity: this.identity,
       maxBackoffMs: this.opts.maxBackoffMs,
-      onEnvelope: (from, box) => this.onEnvelope(from, box),
-      onPeerOffline: (to) => this.onPeerOffline(to),
+      onEnvelope: (from, box) => this.onEnvelope(from, box, r),
+      onPeerOffline: (to) => { this.onPeerOffline(to); this.pairOffline(to, r); },
       onStatus: (s) => {
         this.store.setRelayStatus(url, s);
         if (s === "offline") this.failWhere(url, "与 relay 的连接已断开");
@@ -576,17 +573,21 @@ export class Net {
       this.pending.delete(reqId);
       p.reject(new RequestError("offline", "工作机不在线"));
     }
-    this.pairWaiters.get(to)?.reject(new RequestError("offline", "工作机不在线，请确认 harelay pair 仍在运行"));
   }
 
-  private onEnvelope(from: DeviceId, box: string) {
+  private pairOffline(to: DeviceId, relay: RelayClient) {
+    const waiter = this.pairWaiters.get(to);
+    if (waiter?.relay === relay) waiter.reject(new RequestError("offline", "配对连接已断开，请在工作机上重新运行 harelay pair"));
+  }
+
+  private onEnvelope(from: DeviceId, box: string, relay: RelayClient) {
     if (!this.agentRelay.has(from) && !this.pairWaiters.has(from)) return; // only known agents
     const m = this.crypto.open<AgentToPhone>(from, box);
     if (!m || typeof m.t !== "string") return;
 
     if (m.t === "pair_ok" || (m.t === "error" && m.code === "pair_rejected")) {
       const w = this.pairWaiters.get(from);
-      if (!w) return;
+      if (w?.relay !== relay) return;
       if (m.t === "pair_ok" && typeof m.agentName === "string") w.resolve(m.agentName);
       else if (m.t === "pair_ok") w.reject(new RequestError("internal", "工作机返回了无效的回复"));
       else w.reject(new RequestError("pair_rejected", "工作机上拒绝了这次配对"));

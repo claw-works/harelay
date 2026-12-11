@@ -9,7 +9,7 @@ import { wide } from "./desktop/state";
 
 const DEFAULT_CLIENT_NAME = "我的浏览器";
 
-type Phase = "ready" | "waiting" | "error";
+type Phase = "ready" | "connecting" | "waiting" | "error";
 
 function parse(hash: string): PairPayload | null {
   const p = decodePairFragment(hash);
@@ -30,7 +30,7 @@ export function Pair() {
   const [name, setName] = useState(DEFAULT_CLIENT_NAME);
   const [phase, setPhase] = useState<Phase>("ready");
   const [error, setError] = useState("");
-  const [relayUp, setRelayUp] = useState(false);
+  const busy = phase === "connecting" || phase === "waiting";
   const [link, setLink] = useState("");
   const abort = useRef<AbortController | null>(null);
   // came from the in-app scanner: name this client first, then pair; the work machine confirms after that
@@ -38,11 +38,6 @@ export function Pair() {
   const nameInput = useRef<HTMLInputElement>(null);
   useEffect(() => { if (fromScan) { nameInput.current?.focus(); nameInput.current?.select(); } }, []);
   useEffect(() => () => { abort.current?.abort(); }, []);
-  useEffect(() => {
-    if (phase !== "waiting" || !payload) return;
-    const t = setInterval(() => setRelayUp(getNet().relayStatus(payload.relay) === "online"), 200);
-    return () => clearInterval(t);
-  }, [phase, payload]);
 
   if (!payload) {
     const open = () => {
@@ -72,11 +67,10 @@ export function Pair() {
 
   const start = async () => {
     const ctl = (abort.current = new AbortController());
-    setPhase("waiting");
-    setRelayUp(getNet().relayStatus(payload.relay) === "online");
+    setPhase("connecting");
     setError("");
     try {
-      const saved = await getNet().pair(payload, name.trim() || DEFAULT_CLIENT_NAME, ctl.signal);
+      const saved = await getNet().pair(payload, name.trim() || DEFAULT_CLIENT_NAME, ctl.signal, () => setPhase("waiting"));
       rememberAgent(saved);
       store.setActiveAgent(saved.id);
       navigate(wide.value ? "/" : `/m/${encodeURIComponent(saved.id)}`);
@@ -100,14 +94,14 @@ export function Pair() {
           </dl>
         </div>
         <div class="sub" style={{ whiteSpace: "normal" }}>
-          配对后，工作机终端会显示一个确认提示，里面的设备 ID 应该是 <span class="mono">{myId}</span>。核对一致后再在工作机上输入 y。
+          点击「确认并配对」后，工作机终端会显示一个确认提示，里面的设备 ID 应该是 <span class="mono">{myId}</span>。核对一致后再在工作机上输入 y。
         </div>
         {already && <div class="sub">这台工作机已经配对过（{already.name}），再次配对会更新它。</div>}
         <label class="sub" for="phone-name">给这个客户端起个名字（工作机上确认时会显示）</label>
-        <input id="phone-name" ref={nameInput} value={name} onKeyDown={(e) => { if (e.key === "Enter" && phase !== "waiting") void start(); }} onInput={(e) => setName(e.currentTarget.value)} maxLength={64} disabled={phase === "waiting"} />
-        {phase === "waiting" ? (
+        <input id="phone-name" ref={nameInput} value={name} onKeyDown={(e) => { if (e.key === "Enter" && !busy) void start(); }} onInput={(e) => setName(e.currentTarget.value)} maxLength={64} disabled={busy} />
+        {busy ? (
           <div class="actions">
-            <div class="sub" style={{ alignSelf: "center" }}>{relayUp ? "等待工作机上确认…" : "连接 relay…"}</div>
+            <div class="sub" style={{ alignSelf: "center" }}>{phase === "waiting" ? "请求已发出，请在工作机的 harelay pair 终端核对设备 ID 并输入 y。" : "连接 relay…"}</div>
             <button class="ghost" onClick={() => { abort.current?.abort(); setPhase("ready"); }}>取消</button>
           </div>
         ) : (

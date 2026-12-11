@@ -7,7 +7,7 @@ import { createRelay } from "@harelay/relay";
 import { Admission } from "../../relay/src/admission";
 import { Agent } from "../../agent/src/agent";
 import { runPairing } from "../../agent/src/pair";
-import { loadConfig, loadIdentity } from "../../agent/src/store";
+import { loadConfig, loadIdentity, saveConfig, saveIdentity } from "../../agent/src/store";
 import { createStore } from "../src/lib/store";
 import { Net } from "../src/lib/net";
 
@@ -82,3 +82,39 @@ test("private relay: CLI enrollment, browser approval, independent routes, unpai
     unknown.stop(); net.stop(); await agent?.stop(); relay.stop(); db.close(); rmSync(root, { recursive: true });
   }
 }, 15_000);
+
+test("a stale saved worker going offline cannot cancel its private pairing request", async () => {
+  const root = mkdtempSync(join(tmpdir(), "harelay-private-repair-"));
+  const db = new Admission(root);
+  const relay = createRelay({ port: 0, admission: db });
+  const browser = generateIdentity(), id = generateIdentity(), worker = deviceIdOf(id);
+  const home = join(root, "worker");
+  saveIdentity(home, id);
+  saveConfig(home, { name: "saved", relay: relay.url, projects: [], privateRelay: true });
+  db.redeem(db.createCode().code, worker);
+  // The browser's shared connection is admitted by a different paired work machine.
+  const other = deviceIdOf(generateIdentity());
+  db.redeem(db.createCode().code, other);
+  db.replacePeers(other, [deviceIdOf(browser)]);
+  const store = createStore(), net = new Net(browser, store);
+  const confirm = Promise.withResolvers<boolean>(), asked = Promise.withResolvers<void>();
+  try {
+    net.addAgent({ id: worker, relay: relay.url, name: "saved", pairedAt: 0 });
+    net.start();
+    const link = Promise.withResolvers<string>();
+    const paired = runPairing(home, { onUrl: link.resolve, confirm: () => { asked.resolve(); return confirm.promise; } });
+    const p = decodePairFragment(new URL(await link.promise).hash)!;
+    let sent = false;
+    const reply = net.pair(p, "browser", undefined, () => { sent = true; });
+    reply.catch(() => {});
+    await asked.promise;
+    expect(sent).toBe(true);
+    await expect(net.refresh(worker)).rejects.toMatchObject({ message: "工作机不在线" });
+    confirm.resolve(true);
+    const [saved] = await Promise.all([reply, paired]);
+    expect(saved.id).toBe(worker);
+  } finally {
+    confirm.resolve(false);
+    net.stop(); relay.stop(); db.close(); rmSync(root, { recursive: true });
+  }
+});
