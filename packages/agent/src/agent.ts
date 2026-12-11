@@ -94,6 +94,7 @@ export class Agent {
 
   /** Resolves once authenticated with the relay; keeps reconnecting afterwards. */
   start(): Promise<void> {
+    this.tasksChanged(false);
     this.scheduler.start();
     this.queue.start();
     this.relay.start();
@@ -166,14 +167,14 @@ export class Agent {
     (this.indexTimer as { unref?: () => void }).unref?.();
   }
 
-  private tasksChanged() {
+  private tasksChanged(broadcast = true) {
     const ids = new Set(this.tasks.catalog().map(task => task.id));
     for (const rec of this.registry.sessions()) {
       if (rec.automation && !rec.archived && !ids.has(rec.id)) {
         void this.sessions.update(rec.id, {archived: true}).catch(e => this.log(String(e)));
       }
     }
-    this.indexChanged();
+    if (broadcast) this.indexChanged();
   }
 
   private index(): Index {

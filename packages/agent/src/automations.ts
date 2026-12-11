@@ -112,9 +112,10 @@ export class Automations {
     this.db.run("DELETE FROM tasks WHERE runSid=?", [runSid]);
   }
   recover() {
-    this.db.transaction(() => {
-      for (const task of this.db.query<TaskKey, []>("SELECT sid,name FROM tasks WHERE status='running'").all())
-        this.finish(task, "interrupted", "工作机重启，执行已中断。");
+    return this.db.transaction(() => {
+      const running = this.db.query<Delivery, []>("SELECT sid,name,runSid FROM tasks WHERE status='running'").all();
+      for (const task of running) this.finish(task, "interrupted", "工作机重启，执行已中断。");
+      return running.map(task => task.runSid);
     }).immediate();
   }
   pending(now: number) {
@@ -167,7 +168,8 @@ export class AutomationScheduler {
   ) {}
   start() {
     if (this.timer) return;
-    this.tasks.recover();
+    this.version = this.tasks.version();
+    for (const sid of this.tasks.recover()) this.notify(sid);
     this.timer = setInterval(() => this.tick(), 2000);
     this.timer.unref();
     this.tick();
@@ -176,8 +178,7 @@ export class AutomationScheduler {
     clearInterval(this.timer);
     this.timer = undefined;
     await Promise.all(this.launching.values());
-    this.active.clear();
-    this.tasks.recover();
+    for (const sid of this.active.keys()) this.finish(sid, "interrupted", "工作机停止，执行已中断。");
   }
   tick() {
     if (!this.timer) return;
