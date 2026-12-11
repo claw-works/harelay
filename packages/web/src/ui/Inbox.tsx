@@ -121,12 +121,12 @@ function MessageRow({ message: m }: { message: Message }) {
   );
 }
 
-export function InboxLink() {
+export function InboxLink({ compact = false }: { compact?: boolean }) {
   const count = approvals(Object.values(store.agents.value)).length;
   return (
-    <Link href="/inbox" class="inbox-link">
+    <Link href="/inbox" label="消息" class={compact ? "inbox-link compact" : "inbox-link"}>
       <Icon name="bell" size={17} />
-      消息{count > 0 && <b aria-label={`${count} 项待审批`}>{count}</b>}
+      {!compact && "消息"}{count > 0 && <b aria-label={`${count} 项待审批`}>{count}</b>}
     </Link>
   );
 }

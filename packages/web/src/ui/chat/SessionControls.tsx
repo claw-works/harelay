@@ -1,4 +1,6 @@
-import { AutomationsDialog } from "./AutomationsDialog";
+import { createPortal } from "preact/compat";
+import { Review } from "./Review";
+import { Icon } from "../desktop/icons";
 import { Handoff } from "./Handoff";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { APPROVAL_LEVELS, type ApprovalLevel, type ModelInfo } from "@harelay/protocol";
@@ -56,21 +58,48 @@ export function SessionControls(props: { agentId: string; sid: string }) {
   // the change in flight is shown until it lands in the store; on failure the stored value comes back
   const [sending, setSending] = useState<{ model?: string; approval?: ApprovalLevel } | null>(null);
   const [handoff,setHandoff] = useState(false);
-  const [tasks, showTasks] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [review, setReview] = useState(false);
+  const anchor = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: Event) => { if (!anchor.current?.contains(e.target as Node)) setOpen(false); };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { setOpen(false); trigger.current?.focus(); }
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
   if (!s) return null;
+  const a = store.agents.value[agentId];
+  const project = s.projectId ?? a?.projects.find(p => p.path === s.cwd)?.id;
+  const root = project ? { project } : s.botId ? { bot: s.botId } : undefined;
   const off = !!sending || !agentReady(store.agents.value[agentId]);
   const update = async (p: { model?: string; approval?: ApprovalLevel }) => {
     setSending(p);
     try { await run(() => getNet().updateSession(agentId, sid, p)); } finally { setSending(null); }
   };
   return (
-    <div class="ctl">
+    <div class="session-actions" ref={anchor}>
+      <button class="dk-icon" ref={trigger} aria-label="会话操作" title="会话操作" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="gear" size={19} /></button>
+      {open && <div class="session-actions-panel" role="group" aria-label="会话操作">
+      <label>模型
       <ModelSelect agentId={agentId} harness={s.harness} value={sending?.model ?? s.model ?? ""} disabled={off} onChange={(model) => void update({ model })} />
-      <LevelSelect value={sending?.approval ?? s.approval ?? "normal"} disabled={off} onChange={(approval) => void update({ approval })} />
-      {store.agents.value[agentId]?.handoff && <button class="ghost" disabled={off} onClick={()=>setHandoff(true)}>交接</button>}
-      {store.agents.value[agentId]?.automations && <button class="ghost" disabled={off} title="自动化任务" onClick={() => showTasks(true)}>自动化</button>}
-      {tasks && <AutomationsDialog agentId={agentId} sid={sid} onClose={() => showTasks(false)} />}
-      {handoff && <Handoff session={s} onClose={()=>setHandoff(false)} />}
+      </label>
+      <label>审批模式<LevelSelect value={sending?.approval ?? s.approval ?? "normal"} disabled={off} onChange={(approval) => void update({ approval })} />
+      </label>
+      {root && <button class="ghost" disabled={off} onClick={() => { setOpen(false); setReview(true); }}>改动</button>}
+      {a?.handoff && <button class="ghost" disabled={off} onClick={() => { setOpen(false); setHandoff(true); }}>交接</button>}
+      </div>}
+      {review && root && createPortal(<Review session={s} root={root} onClose={() => setReview(false)} />, document.body)}
+      {handoff && createPortal(<Handoff session={s} onClose={() => setHandoff(false)} />, document.body)}
     </div>
   );
 }

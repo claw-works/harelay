@@ -448,3 +448,9 @@ header.bar .mb-title h1 { flex: 0 1 auto; }
 .automation-task { display: grid; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line); white-space: normal; overflow-wrap: anywhere; }
 .automation-task p { margin: 0; white-space: pre-wrap; }
 .automation-task small { color: var(--dim); }
+
+.session-actions { position: relative; flex: none; }
+.session-actions-panel { position: absolute; z-index: 5; right: 0; top: calc(100% + 4px); width: min(17rem, 84vw); display: grid; gap: 10px; padding: 12px; color: var(--fg); background: var(--side, #171a20); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 25px #0005; }
+.session-actions-panel label { display: grid; gap: 4px; font-size: 13px; }
+.session-actions-panel select { width: 100%; min-width: 0; }
+.session-toolbar .dk-icon, .inbox-link.compact { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; min-height: 40px; flex: none; }

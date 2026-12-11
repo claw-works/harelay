@@ -1,6 +1,5 @@
 import { WorkspaceSearch } from "../HistorySearch";
 import { AllWorkspaces } from "../AllWorkspaces";
-import { InboxLink } from "../Inbox";
 import { deleteAgent, store } from "../../app";
 import type { AgentView } from "../../lib/store";
 import { agentStatus } from "../parts";
@@ -55,7 +54,6 @@ export function Sidebar(props: { agent: AgentView; hidden?: boolean; all: boolea
           {!props.all && <span class={`dot ${st.cls}`} aria-label={st.text} />}
           <Icon name="chevron" size={12} />
         </button>
-        <InboxLink />
         {!props.all && <button class="dk-icon" aria-label="设置" title="设置" aria-haspopup="menu" onClick={(e) => settingsMenu(e.currentTarget)}><Icon name="gear" size={15} /></button>}
       </div>
     </nav>

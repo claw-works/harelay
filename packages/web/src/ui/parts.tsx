@@ -33,9 +33,9 @@ export function Banner() {
   );
 }
 
-export function Link(props: { href: string; class?: string; children: ComponentChildren }) {
+export function Link(props: { href: string; label?: string; class?: string; children: ComponentChildren }) {
   return (
-    <a class={props.class} href={props.href} onClick={(e) => { e.preventDefault(); navigate(props.href); }}>
+    <a aria-label={props.label} title={props.label} class={props.class} href={props.href} onClick={(e) => { e.preventDefault(); navigate(props.href); }}>
       {props.children}
     </a>
   );

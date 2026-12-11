@@ -1,3 +1,5 @@
+import { InboxLink } from "../Inbox";
+import { SessionControls } from "../chat/SessionControls";
 import { useEffect, useRef } from "preact/hooks";
 import { store } from "../../app";
 import { tabKey } from "../../lib/desktop";
@@ -8,6 +10,7 @@ import { closeTabSafely, isDirty } from "./workspace/state";
 
 export function TabBar(props: { side: boolean; onToggleSide: () => void; right: boolean; onToggleRight: () => void }) {
   const tabs = store.openTabs.value, active = store.activeTab.value;
+  const current = tabs[active];
   const strip = useRef<HTMLDivElement>(null);
   useEffect(() => { strip.current?.querySelector(".dk-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [active, tabs.length]);
 
@@ -39,6 +42,8 @@ export function TabBar(props: { side: boolean; onToggleSide: () => void; right: 
       </div>
       <button class="dk-icon" aria-label="新建会话" title={`新建会话 ${kbd("N", true)}`} onClick={() => { dialog.value = { kind: "new" }; }}><Icon name="plus" /></button>
       <span class="grow" />
+      <InboxLink compact />
+      {current?.kind === "session" && <SessionControls key={tabKey(current)} agentId={current.agentId} sid={current.sid} />}
       <button class={`dk-icon ${props.right ? "on" : ""}`} aria-label={props.right ? "收起右栏" : "展开右栏"} aria-pressed={props.right} title="右栏" onClick={props.onToggleRight}>
         <Icon name="panel" size={15} />
       </button>
