@@ -30,3 +30,17 @@ export function isChatImage(value: unknown): value is ChatImage {
   if (mimeType === "image/png") return data.startsWith("iVBORw0KGgo");
   return mimeType === "image/webp" && data.startsWith("UklGR") && atob(data.slice(0, 16)).slice(8) === "WEBP";
 }
+
+/** Worker-to-inbox attachments travel in independently sealed relay frames. A whole
+ * number of base64 triplets lets the browser join the chunks without re-encoding. */
+export const INBOX_IMAGE_CHUNK_BYTES = 384 * 1024;
+export const MAX_INBOX_IMAGE_BYTES = 12 * 1024 * 1024;
+export const MAX_INBOX_BATCH_BYTES = 24 * 1024 * 1024;
+export interface InboxImage {
+  id: number;
+  name: string;
+  mimeType: ChatImage["mimeType"] | "image/gif";
+  size: number;
+  caption: string;
+  available: boolean;
+}

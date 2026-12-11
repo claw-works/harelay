@@ -43,9 +43,9 @@ const home = homeDir();
 
 switch (cmd) {
   case "automation-mcp": {
-    if (rest.length !== 2 || !rest[0] || !/^[\w-]{1,128}$/.test(rest[1])) die("expected automation-mcp <worker-home> <session-id>");
+    if ((rest.length !== 2 && rest.length !== 3) || !rest[0] || !/^[\w-]{1,128}$/.test(rest[1])) die("expected automation-mcp <worker-home> <session-id> [session-cwd]");
     const { serveAutomationTools } = await import("./automation-mcp");
-    await serveAutomationTools(rest[0],rest[1]);
+    await serveAutomationTools(rest[0], rest[1], rest[2]);
     break;
   }
   case "init": {

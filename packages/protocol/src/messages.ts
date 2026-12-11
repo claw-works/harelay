@@ -1,4 +1,4 @@
-import type { ChatImage, ImagePreview } from "./image";
+import type { ChatImage, ImagePreview, InboxImage } from "./image";
 import type { DeviceId } from "./identity";
 
 // ---- relay framing (visible to relay) ----
@@ -58,7 +58,7 @@ export interface Index { tasks?: TaskSummary[]; results?: TaskReceipt[]; project
 
 export interface BrowserPushSubscription { endpoint: string; keys: { p256dh: string; auth: string } }
 export interface PushSettings { publicKey: string; enabled: boolean; binding?: string }
-export type AttentionNotice = { kind: "approval"; sid: string; approvalId: string } | { kind: "failure"; sid: string } | { kind: "automation"; sid: string };
+export type AttentionNotice = { kind: "approval"; sid: string; approvalId: string } | { kind: "failure"; sid: string } | { kind: "automation" | "images"; sid: string };
 
 export interface SessionInfo { id: string; title: string; cwd: string; updatedAt: number }
 export type LiveSession = IndexSession;
@@ -82,13 +82,14 @@ export interface AutomationTask {
 }
 
 export type TaskSummary = Pick<AutomationTask, "name" | "status" | "nextAt" | "queued"> & { id: string };
-export type TaskReceipt = { id: number; taskId: string; name: string; at: number; status: "completed" | "interrupted" | "failed"; preview: string };
+export type TaskReceipt = { id: number; taskId: string; name: string; at: number; status: "completed" | "interrupted" | "failed"; preview: string; imageCount?: number; kind?: "task" | "images" };
 
 export type PhoneToAgent =
   | { t: "task_create"; reqId: string; creationId: string; projectId: string; harness: string; name: string; prompt: string; at?: string; everyMinutes?: number }
   | { t: "task_get"; reqId: string; id: string }
   | { t: "task_action"; reqId: string; id: string; action: "run" | "delete" }
   | { t: "task_result"; reqId: string; id: number }
+  | { t: "inbox_image"; reqId: string; resultId: number; imageId: number; offset: number }
   | { t: "task_results"; reqId: string; before: number }
   | { t: "automation_list"; reqId: string; sid: string }
   | { t: "automation_action"; reqId: string; sid: string; name: string; action: "run" | "delete" }
@@ -136,7 +137,8 @@ export type ErrorCode =
 
 export type AgentToPhone =
   | { t: "task_detail"; reqId: string; task: AutomationTask }
-  | { t: "task_output"; reqId: string; body: string }
+  | { t: "task_output"; reqId: string; body: string; images?: InboxImage[] }
+  | { t: "inbox_image_chunk"; reqId: string; data: string }
   | { t: "task_receipts"; reqId: string; results: TaskReceipt[] }
   | { t: "automations"; reqId: string; tasks: AutomationTask[] }
   | { t: "pair_ok"; agentName: string }

@@ -1,9 +1,10 @@
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { SessionState } from "@harelay/protocol";
+import { readInboxImages } from "../src/inbox-images";
 import { Automations, AutomationScheduler } from "../src/automations";
 
 const homes: string[] = [];
@@ -140,5 +141,64 @@ test("legacy schedules migrate once, retain distinct sessions and keep results a
     expect(db.claim(key, 124)).toBeNull();
     expect(db.receipts()[0].taskId).toBe(key.runSid);
     expect(db.output(db.receipts()[0].id)).toBe("actual answer");
+  } finally { db.close(); }
+});
+
+test("scheduled images belong to one run, including recovery after an interruption", () => {
+  const db = fixture();
+  const file = {name:"one.gif", mimeType:"image/gif" as const, bytes:Buffer.from("GIF89a")};
+  db.define("s",{name:"report",prompt:"pictures"});
+  db.action("s","report","run");
+  const [task] = db.pending(0);
+  db.claim(task,0);
+  expect(db.sendImages(task.runSid,[file],"chart")).toBeNull();
+  expect(db.receipts()).toEqual([]);
+  expect(db.takeImageNotices()).toEqual([]);
+  expect(() => db.sendImages(task.runSid, Array(8).fill(file),"")).toThrow();
+  db.close();
+  const resumed = new Automations(homes[0]);
+  try {
+    resumed.recover();
+    const [receipt] = resumed.receipts();
+    expect(receipt).toMatchObject({kind:"task",imageCount:1,status:"interrupted"});
+    expect(resumed.images(receipt.id)).toMatchObject([{name:"one.gif",caption:"chart",available:true}]);
+    resumed.action("s","report","run");
+    resumed.claim(task,1);
+    resumed.finish(task,"completed","no image this time");
+    expect(resumed.receipts()[0].imageCount).toBe(0);
+    resumed.sendImages("chat",[file],"direct");
+    expect(resumed.takeImageNotices()).toEqual(["chat"]);
+    expect(resumed.takeImageNotices()).toEqual([]);
+  } finally { resumed.close(); }
+});
+
+test("sending images accepts raster files inside the session directory", () => {
+  const home=mkdtempSync(join(tmpdir(),"harelay-img-"));
+  homes.push(home);
+  const root=join(home,"project");
+  mkdirSync(root);
+  writeFileSync(join(home,"outside.gif"),"GIF89a");
+  symlinkSync(join(home,"outside.gif"),join(root,"link.gif"));
+  writeFileSync(join(root,"chart.png"),"<svg/>");
+  expect(() => readInboxImages(root,["link.gif"])).toThrow();
+  expect(() => readInboxImages(root,["../outside.gif"])).toThrow();
+  expect(() => readInboxImages(root,["chart.png"])).toThrow();
+});
+
+test("reclaiming image storage keeps the old receipt and filename", () => {
+  const db = fixture();
+  const file = {name:"report.gif", mimeType:"image/gif" as const, bytes:Buffer.from("GIF89a")};
+  try {
+    const old = db.sendImages("s",[file],"old")!;
+    // Model a full store without allocating hundreds of MiB for this regression.
+    const storage = new Database(join(homes[0], "automations.sqlite"));
+    try { storage.run("UPDATE inbox_images SET size=? WHERE resultId=?", [256 * 1024 * 1024, old]); }
+    finally { storage.close(); }
+    const fresh = db.sendImages("s",[file],"new")!;
+    const [expired] = db.images(old);
+    expect(expired).toMatchObject({name:"report.gif",available:false});
+    expect(() => db.imageChunk(old, expired.id, 0)).toThrow();
+    expect(db.output(old)).toBe("old");
+    expect(db.images(fresh)[0].available).toBe(true);
   } finally { db.close(); }
 });

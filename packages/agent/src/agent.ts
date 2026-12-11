@@ -58,7 +58,7 @@ export class Agent {
     this.sessions = new SessionManager({
       adapters, broadcast: (m) => this.broadcast(m), registry: this.registry, timeouts, forbiddenRoots: [home],
       isAllowedInside: (p) => { const id = botHomeId(realHome, p); return this.registry.bots().some((b) => b.id === id); },
-      automationServer: sid => ({command: process.execPath, args: [...cli,"automation-mcp",realHome,sid]}),
+      automationServer: (sid, cwd) => ({command: process.execPath, args: [...cli,"automation-mcp",realHome,sid,cwd]}),
       resolveInstructions: (rec) => (rec.botId ? this.registry.bots().find((b) => b.id === rec.botId)?.instructions : undefined),
       onAttention: notice => {
         if (notice.kind !== "failure" || !this.registry.session(notice.sid)?.automation) this.push.notify(notice);
@@ -94,8 +94,8 @@ export class Agent {
 
   /** Resolves once authenticated with the relay; keeps reconnecting afterwards. */
   start(): Promise<void> {
-    this.tasksChanged(false);
     this.scheduler.start();
+    this.tasksChanged(false);
     this.queue.start();
     this.relay.start();
     return this.relay.online();
@@ -174,6 +174,7 @@ export class Agent {
         void this.sessions.update(rec.id, {archived: true}).catch(e => this.log(String(e)));
       }
     }
+    for (const sid of this.tasks.takeImageNotices()) this.push.notify({kind:"images", sid});
     if (broadcast) this.indexChanged();
   }
 
@@ -352,9 +353,13 @@ export class Agent {
         this.tasksChanged();
         return reply({t:"index", reqId:m.reqId, index:this.index()});
       }
-      case "task_result":
+      case "inbox_image":
+        return reply({t:"inbox_image_chunk", reqId:m.reqId, data:this.tasks.imageChunk(m.resultId, m.imageId, m.offset)});
+      case "task_result": {
         if (!Number.isSafeInteger(m.id)) throw new HarelayError("bad_request","无效的结果编号");
-        return reply({t:"task_output", reqId:m.reqId, body:this.tasks.output(m.id)});
+        const images = this.tasks.images(m.id);
+        return reply({t:"task_output", reqId:m.reqId, body:this.tasks.output(m.id), ...(images.length > 0 && {images})});
+      }
       case "task_results":
         if (!Number.isSafeInteger(m.before)) throw new HarelayError("bad_request","无效的结果编号");
         return reply({t:"task_receipts", reqId:m.reqId, results:this.tasks.receipts(m.before)});

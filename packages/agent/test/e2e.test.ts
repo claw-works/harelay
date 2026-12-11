@@ -1,8 +1,10 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, unlinkSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { decodePairFragment, generateIdentity, ready } from "@harelay/protocol";
+import { decodePairFragment, generateIdentity, INBOX_IMAGE_CHUNK_BYTES, ready } from "@harelay/protocol";
 import { createRelay } from "@harelay/relay";
 import { runPairing } from "../src/pair";
 import { loadPeers, saveConfig, saveIdentity, savePeers } from "../src/store";
@@ -10,7 +12,7 @@ import { Agent } from "../src/agent";
 import { Automations } from "../src/automations";
 import { Registry } from "../src/registry";
 import { FakeAdapter } from "../src/adapters/fake";
-import type { HarnessAdapter } from "../src/adapters/types";
+import type { HarnessAdapter, HarnessStart } from "../src/adapters/types";
 import { PhoneSim } from "./phone-sim";
 
 await ready;
@@ -761,3 +763,41 @@ test("automations survive creator archival, resume only their own harness and de
     expect(p.inbox.some(isEvent(sid, ev => ev.k === "user_text"))).toBe(false);
   } finally { db.close(); }
 }, 15000);
+
+test("session MCP sends snapshots to the paired inbox and the relay delivers large images on demand", async () => {
+  const p = await phone();
+  const { agent, agentId, fake } = await pairedAgent(p, "image-inbox");
+  await agent.sessions.start("fake", PROJ);
+  const config = (fake.started[0] as HarnessStart).automation!;
+  const mcp = new Client({name: "image-test", version: "1"});
+  const icon = readFileSync(join(import.meta.dir, "../../web/public/icon-192.png"));
+  const large = Buffer.concat([icon, Buffer.alloc(1024 * 1024, 42)]);
+  writeFileSync(join(PROJ, "chart.png"), large);
+  writeFileSync(join(PROJ, "icon.png"), icon);
+  try {
+    await mcp.connect(new StdioClientTransport(config));
+    expect((await mcp.listTools()).tools.map(t => t.name)).toContain("send_images");
+    const send = (paths: string[]) => mcp.callTool({name:"send_images", arguments:{paths, caption:"Reports"}});
+    expect((await send(["icon.png","absent.png"])).isError).toBe(true);
+    expect((await indexOf(p,agentId)).results).toEqual([]);
+    expect((await send(["chart.png","icon.png"])).isError).not.toBe(true);
+    unlinkSync(join(PROJ,"chart.png"));
+    const [receipt] = (await indexOf(p,agentId)).results;
+    expect(receipt).toMatchObject({kind:"images", imageCount:2, preview:"Reports"});
+    expect(JSON.stringify(receipt)).not.toContain("base64");
+    const detail = await p.request(agentId,{t:"task_result",id:receipt.id});
+    if (detail.t !== "task_output" || !detail.images) throw Error("missing attachments");
+    expect(detail.images.map(image => image.name)).toEqual(["chart.png","icon.png"]);
+    const fetchChunk = (resultId: number, offset: number) => p.request(agentId,
+      {t:"inbox_image",resultId,imageId:detail.images![0].id,offset});
+    let data = "";
+    for (let offset=0; offset<large.length; offset+=INBOX_IMAGE_CHUNK_BYTES) {
+      const chunk = await fetchChunk(receipt.id,offset);
+      if (chunk.t !== "inbox_image_chunk") throw Error("missing chunk");
+      data += chunk.data;
+    }
+    expect(Buffer.from(data,"base64").equals(large)).toBe(true);
+    expect(await fetchChunk(receipt.id+1,0)).toMatchObject({t:"error", code:"not_found"});
+    expect(await fetchChunk(receipt.id,1)).toMatchObject({t:"error", code:"bad_request"});
+  } finally { await mcp.close(); }
+});

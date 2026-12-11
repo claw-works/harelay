@@ -1,4 +1,6 @@
 import type { AutomationTask, HarnessEvent, SessionRecord, SessionState, TaskReceipt, TaskSummary } from "@harelay/protocol";
+import { INBOX_IMAGE_CHUNK_BYTES, MAX_IMAGES_PER_MESSAGE, MAX_INBOX_BATCH_BYTES, type InboxImage } from "@harelay/protocol";
+import type { ImageFile } from "./inbox-images";
 import { HarelayError } from "./errors";
 import { openPrivateDatabase } from "./store";
 
@@ -12,6 +14,7 @@ type TaskKey = { sid: string; name: string; runSid?: string };
 type Context = Pick<SessionRecord, "harness" | "cwd" | "projectId" | "botId" | "approval" | "model">;
 type Delivery = TaskKey & { runSid: string; context: string | null };
 const fields = "name, prompt, startAt, everyMinutes, nextAt, queued, status, lastAt, detail";
+const imageBudget = 256 * 1024 * 1024;
 const due = "status != 'running' AND (queued = 1 OR nextAt <= ?)";
 const bad = (message: string) => new HarelayError("bad_request", message);
 
@@ -32,7 +35,12 @@ export class Automations {
       this.db.exec(`UPDATE tasks SET runSid=lower(hex(randomblob(16))) WHERE runSid IS NULL;
         CREATE UNIQUE INDEX IF NOT EXISTS task_sessions ON tasks(runSid);
         CREATE TABLE IF NOT EXISTS results(id INTEGER PRIMARY KEY AUTOINCREMENT, taskId TEXT NOT NULL,
-          name TEXT NOT NULL, at INTEGER NOT NULL, status TEXT NOT NULL, body TEXT NOT NULL);`);
+          name TEXT NOT NULL, at INTEGER NOT NULL, status TEXT NOT NULL, body TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS inbox_images(id INTEGER PRIMARY KEY, sid TEXT NOT NULL, resultId INTEGER,
+          name TEXT NOT NULL, mimeType TEXT NOT NULL, size INTEGER NOT NULL, caption TEXT NOT NULL, data BLOB);
+        CREATE INDEX IF NOT EXISTS inbox_image_result ON inbox_images(resultId, sid);
+        CREATE INDEX IF NOT EXISTS inbox_image_size ON inbox_images(size) WHERE data IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS inbox_forwards(resultId INTEGER PRIMARY KEY, pending INTEGER NOT NULL);`);
     }).immediate();
   }
   close() {
@@ -52,14 +60,76 @@ export class Automations {
     return row;
   }
   receipts(before = Number.MAX_SAFE_INTEGER) {
-    return this.db.query<TaskReceipt, [number]>(`SELECT id,taskId,name,at,status,substr(body,1,140) AS preview
-      FROM results WHERE id < ? ORDER BY id DESC LIMIT 20`).all(before);
+    return this.db.query<TaskReceipt, [number]>(`SELECT r.id,taskId,name,at,status,substr(body,1,140) AS preview,
+      CASE WHEN f.resultId IS NULL THEN 'task' ELSE 'images' END AS kind,
+      (SELECT count(*) FROM inbox_images i WHERE i.resultId=r.id) AS imageCount
+      FROM results r LEFT JOIN inbox_forwards f ON f.resultId=r.id WHERE r.id < ? ORDER BY r.id DESC LIMIT 20`).all(before);
   }
   output(id: number) {
     const row = this.db.query<{body: string}, [number]>("SELECT body FROM results WHERE id=?").get(id);
     if (!row) throw new HarelayError("not_found", "找不到这条执行结果");
     return row.body;
   }
+  sendImages(sid: string, files: ImageFile[], description: unknown) {
+    const caption = description ?? "";
+    if (typeof caption !== "string" || caption.length > 500) throw bad("图片说明最多 500 个字符");
+    return this.db.transaction(() => {
+      const running = this.db.query("SELECT 1 FROM tasks WHERE runSid=? AND status='running'").get(sid);
+      const bytes = files.reduce((sum, f) => sum + f.bytes.length, 0);
+      const staged = this.db.query<{n:number; bytes:number}, [string]>(
+        "SELECT count(*) AS n, coalesce(sum(size),0) AS bytes FROM inbox_images WHERE resultId IS NULL AND sid=?"
+      ).get(sid)!;
+      if (!files.length || staged.n + files.length > MAX_IMAGES_PER_MESSAGE || staged.bytes + bytes > MAX_INBOX_BATCH_BYTES)
+        throw bad("每条消息最多 8 张图片，合计最多 24 MiB");
+      this.reserveImageSpace(bytes);
+      let resultId: number | null = null;
+      if (!running) {
+        resultId = Number(this.db.run("INSERT INTO results(taskId,name,at,status,body) VALUES(?, '图片消息', ?, 'completed', ?)",
+          [sid, Date.now(), caption]).lastInsertRowid);
+        this.db.run("INSERT INTO inbox_forwards(resultId,pending) VALUES(?,1)", [resultId]);
+      }
+      const insert = this.db.query("INSERT INTO inbox_images(sid,resultId,name,mimeType,size,caption,data) VALUES(?,?,?,?,?,?,?)");
+      for (const f of files) insert.run(sid, resultId, f.name, f.mimeType, f.bytes.length, running ? caption : "", f.bytes);
+      return resultId;
+    }).immediate();
+  }
+
+  private reserveImageSpace(incoming: number) {
+    let used = this.db.query<{n:number}, []>("SELECT coalesce(sum(size),0) AS n FROM inbox_images WHERE data IS NOT NULL").get()!.n;
+    if (used + incoming <= imageBudget) return;
+    const oldest = this.db.query<{id:number; size:number}, []>(
+      "SELECT id,size FROM inbox_images WHERE resultId IS NOT NULL AND data IS NOT NULL ORDER BY id"
+    ).all();
+    for (const row of oldest) {
+      this.db.run("UPDATE inbox_images SET data=NULL WHERE id=?", [row.id]);
+      used -= row.size;
+      if (used + incoming <= imageBudget) return;
+    }
+    throw new HarelayError("too_large", "执行中的任务暂时占满了工作机图片空间");
+  }
+
+  takeImageNotices() {
+    return this.db.query<{sid:string}, []>(`UPDATE inbox_forwards SET pending=0 WHERE pending=1
+      RETURNING (SELECT taskId FROM results WHERE id=inbox_forwards.resultId) AS sid`).all().map(r => r.sid);
+  }
+
+  images(resultId: number): InboxImage[] {
+    return this.db.query<Omit<InboxImage,"available"> & {available:number}, [number]>(
+      "SELECT id,name,mimeType,size,caption,data IS NOT NULL AS available FROM inbox_images WHERE resultId=? ORDER BY id"
+    ).all(resultId).map(row => ({...row, available: !!row.available}));
+  }
+
+  imageChunk(resultId: number, imageId: number, offset: number) {
+    if (![resultId,imageId,offset].every(Number.isSafeInteger) || offset < 0 || offset % INBOX_IMAGE_CHUNK_BYTES)
+      throw bad("图片请求无效");
+    const row = this.db.query<{chunk:Uint8Array | null; size: number}, [number,number,number,number]>(
+      "SELECT substr(data,?,?) AS chunk,size FROM inbox_images WHERE resultId=? AND id=?"
+    ).get(offset + 1, INBOX_IMAGE_CHUNK_BYTES, resultId, imageId);
+    if (!row || !row.chunk) throw new HarelayError("not_found", "图片已过期或不存在");
+    if (offset >= row.size) throw bad("图片位置无效");
+    return Buffer.from(row.chunk).toString("base64");
+  }
+
   version() {
     return this.db.query<{data_version: number}, []>("PRAGMA data_version").get()!.data_version;
   }
@@ -140,8 +210,9 @@ export class Automations {
         "UPDATE tasks SET status=?,detail=? WHERE sid=? AND name=? AND status='running' RETURNING runSid"
       ).get(state, detail.slice(0,500), sid, name);
       if (!row) return false;
-      this.db.run("INSERT INTO results(taskId,name,at,status,body) VALUES(?,?,?,?,?)",
+      const result = this.db.run("INSERT INTO results(taskId,name,at,status,body) VALUES(?,?,?,?,?)",
         [row.runSid, name, Date.now(), state, detail]);
+      this.db.run("UPDATE inbox_images SET resultId=? WHERE sid=? AND resultId IS NULL", [result.lastInsertRowid, row.runSid]);
       return true;
     }).immediate();
   }

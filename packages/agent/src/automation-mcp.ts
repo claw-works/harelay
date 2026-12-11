@@ -1,6 +1,8 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
+import { MAX_IMAGES_PER_MESSAGE } from "@harelay/protocol";
+import { readInboxImages } from "./inbox-images";
 import { Automations } from "./automations";
 
 const name = { type: "string", description: "A task name unique within this conversation." } as const;
@@ -54,15 +56,35 @@ const tools: Tool[] = [
   },
 ];
 
+const sendImages: Tool = {
+  name: "send_images",
+  description: "Send image files from this session's working directory to the paired user's harelay inbox. In a scheduled run they are attached to the execution result. Pass file paths, not URLs or base64.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      paths: { type: "array", minItems: 1, maxItems: MAX_IMAGES_PER_MESSAGE,
+        items: {type: "string"}, description: "Local PNG, JPEG, WebP or GIF paths in display order." },
+      caption: {type: "string", maxLength: 500, description: "Optional description for these pictures."},
+    },
+    required: ["paths"], additionalProperties: false,
+  },
+};
+
 /** The launching worker fixes the home and session; neither is a tool argument. */
-export async function serveAutomationTools(home: string, sid: string) {
+export async function serveAutomationTools(home: string, sid: string, cwd?: string) {
   const db = new Automations(home);
   const server = new Server({ name: "harelay-automation", version: "1.0.0" }, { capabilities: { tools: {} } });
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: cwd ? [...tools, sendImages] : tools }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     const args = params.arguments ?? {};
     try {
       switch (params.name) {
+        case "send_images": {
+          if (!cwd) throw Error("请更新工作机并重新打开会话，以发送图片");
+          const files = readInboxImages(cwd, args.paths);
+          const receipt = db.sendImages(sid, files, args.caption);
+          return {content: [{type: "text", text: JSON.stringify({images:files.length, delivery: receipt ? "inbox" : "with_task_result"})}]};
+        }
         case "define_task":
           db.define(sid, {
             name: args.name as string,
