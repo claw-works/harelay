@@ -31,6 +31,7 @@ function openNotice(url: URL) {
   } else navigate(url.pathname, true);
 }
 openNotice(new URL(location.href));
+addEventListener("hashchange", () => openNotice(new URL(location.href)));
 navigator.serviceWorker?.addEventListener("message", (event) => {
   if (event.origin === location.origin && event.data?.t === "open_notice" && typeof event.data.path === "string")
     openNotice(new URL(event.data.path, location.origin));
