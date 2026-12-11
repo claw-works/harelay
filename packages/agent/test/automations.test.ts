@@ -68,6 +68,46 @@ test("rename keeps the schedule, queue and session, even while delivering a run"
   } finally { db.close(); }
 });
 
+test("pause survives restart, cancels a queued run and resumes at the next aligned interval", () => {
+  const first = fixture();
+  first.define("s", { name: "repeat", prompt: "test", everyMinutes: 1 }, 0);
+  first.action("s", "repeat", "run");
+  const [key] = first.pending(1);
+  first.setPaused(key.runSid, true, 2);
+  expect(first.claim(key, 3)).toBeNull();
+  first.close();
+  const db = new Automations(homes[0]);
+  try {
+    expect(db.catalog()[0]).toMatchObject({ paused: 1, queued: 0, id: key.runSid });
+    expect(db.pending(190000)).toEqual([]);
+    expect(() => db.action("s", "repeat", "run")).toThrow(/暂停/);
+    db.setPaused(key.runSid, false, 190000);
+    db.setPaused(key.runSid, false, 250000); // retry must not skip another occurrence
+    expect(db.get(key.runSid).nextAt).toBe(240000);
+    expect(db.claim(key, 239999)).toBeNull();
+    expect(db.claim(key, 240000)?.prompt).toBe("test");
+    db.setPaused(key.runSid, true, 240001);
+    expect(db.finish(key, "completed", "last result")).toBe(true);
+    expect(db.receipts()[0].preview).toBe("last result");
+    expect(db.pending(300000)).toEqual([]);
+  } finally { db.close(); }
+});
+
+test("a paused one-shot runs once when enabled after the scheduled time", () => {
+  const db = fixture();
+  try {
+    db.define("s", { name: "once", prompt: "go", at: "2020-01-01T00:00:00Z" });
+    const now = Date.now();
+    const [key] = db.pending(now);
+    db.setPaused(key.runSid, true, now);
+    expect(db.claim(key, now)).toBeNull();
+    db.setPaused(key.runSid, false, now);
+    expect(db.claim(key, now)?.prompt).toBe("go");
+    db.finish(key, "completed", "done");
+    expect(db.pending(now + 1)).toEqual([]);
+  } finally { db.close(); }
+});
+
 test("one-shot task waits through approvals, consumes only once and keeps the real turn outcome", async () => {
   const db = fixture(),
     sent: string[] = [];

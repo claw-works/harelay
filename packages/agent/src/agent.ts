@@ -357,8 +357,12 @@ export class Agent {
         return reply({t:"index", reqId:m.reqId, index:this.index()});
       }
       case "task_action": {
-        const task = this.tasks.get(checkId(m.id));
-        this.tasks.action(task.sid, task.name, m.action, task.runSid);
+        const id = checkId(m.id);
+        if (m.action === "pause" || m.action === "resume") this.tasks.setPaused(id, m.action === "pause");
+        else {
+          const task = this.tasks.get(id);
+          this.tasks.action(task.sid, task.name, m.action, task.runSid);
+        }
         this.tasksChanged();
         return reply({t:"index", reqId:m.reqId, index:this.index()});
       }

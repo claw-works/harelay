@@ -13,9 +13,9 @@ export interface TaskDefinition {
 type TaskKey = { sid: string; name: string; runSid?: string };
 type Context = Pick<SessionRecord, "harness" | "cwd" | "projectId" | "botId" | "approval" | "model">;
 type Delivery = TaskKey & { runSid: string; context: string | null };
-const fields = "name, prompt, startAt, everyMinutes, nextAt, queued, status, lastAt, detail";
+const fields = "name, prompt, startAt, everyMinutes, nextAt, queued, paused, status, lastAt, detail";
 const imageBudget = 256 * 1024 * 1024;
-const due = "status != 'running' AND (queued = 1 OR nextAt <= ?)";
+const due = "paused=0 AND status != 'running' AND (queued = 1 OR nextAt <= ?)";
 const bad = (message: string) => new HarelayError("bad_request", message);
 
 function taskName(name: string): string {
@@ -38,6 +38,8 @@ export class Automations {
       if (!this.db.query("SELECT name FROM pragma_table_info('tasks') WHERE name='runSid'").get()) {
         this.db.exec("ALTER TABLE tasks ADD COLUMN runSid TEXT; ALTER TABLE tasks ADD COLUMN context TEXT;");
       }
+      if (!this.db.query("SELECT name FROM pragma_table_info('tasks') WHERE name='paused'").get())
+        this.db.exec("ALTER TABLE tasks ADD COLUMN paused INTEGER NOT NULL DEFAULT 0");
       this.db.exec(`UPDATE tasks SET runSid=lower(hex(randomblob(16))) WHERE runSid IS NULL;
         CREATE UNIQUE INDEX IF NOT EXISTS task_sessions ON tasks(runSid);
         CREATE TABLE IF NOT EXISTS results(id INTEGER PRIMARY KEY AUTOINCREMENT, taskId TEXT NOT NULL,
@@ -58,7 +60,7 @@ export class Automations {
       .all(sid);
   }
   catalog(): TaskSummary[] {
-    return this.db.query<TaskSummary, []>("SELECT runSid AS id,name,status,nextAt,queued FROM tasks ORDER BY name,runSid").all();
+    return this.db.query<TaskSummary, []>("SELECT runSid AS id,name,status,nextAt,queued,paused FROM tasks ORDER BY name,runSid").all();
   }
   get(id: string) {
     const row = this.db.query<AutomationTask & Delivery, [string]>(`SELECT ${fields},sid,runSid,context FROM tasks WHERE runSid=?`).get(id);
@@ -191,8 +193,20 @@ export class Automations {
     const result =
       action === "delete"
         ? this.db.run("DELETE FROM tasks WHERE sid=? AND name=? AND runSid=coalesce(?,runSid) AND status!='running'", [sid, name, runSid])
-        : this.db.run("UPDATE tasks SET queued=1 WHERE sid=? AND name=? AND runSid=coalesce(?,runSid) AND status!='running'", [sid, name, runSid]);
-    if (!result.changes) throw new HarelayError("conflict", "任务正在执行或已删除");
+        : this.db.run("UPDATE tasks SET queued=1 WHERE sid=? AND name=? AND runSid=coalesce(?,runSid) AND paused=0 AND status!='running'", [sid, name, runSid]);
+    if (!result.changes) throw new HarelayError("conflict", action === "run" ? "任务已暂停、正在执行或已删除" : "任务正在执行或已删除");
+  }
+  setPaused(id: string, paused: boolean, now = Date.now()) {
+    this.db.transaction(() => {
+      const task = this.get(id);
+      if (!!task.paused === paused) return;
+      let nextAt = task.nextAt;
+      if (!paused && nextAt !== null && task.everyMinutes && nextAt < now) {
+        const interval = task.everyMinutes * 60_000;
+        nextAt += Math.ceil((now - nextAt) / interval) * interval;
+      }
+      this.db.run("UPDATE tasks SET paused=?,queued=0,nextAt=? WHERE runSid=?", [Number(paused), nextAt, id]);
+    }).immediate();
   }
   removeSession(runSid: string) {
     this.db.run("DELETE FROM tasks WHERE runSid=?", [runSid]);

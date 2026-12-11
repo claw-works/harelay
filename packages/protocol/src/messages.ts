@@ -81,19 +81,22 @@ export interface AutomationTask {
   everyMinutes: number | null;
   nextAt: number | null;
   queued: number;
+  /** Absent on workers predating pause/resume. */
+  paused?: number;
   status: "ready" | "running" | "completed" | "interrupted" | "failed";
   lastAt: number | null;
   detail: string;
 }
 
-export type TaskSummary = Pick<AutomationTask, "name" | "status" | "nextAt" | "queued"> & { id: string };
+export type TaskSummary = Pick<AutomationTask, "name" | "status" | "nextAt" | "queued" | "paused"> & { id: string };
+export type TaskAction = "run" | "delete" | "pause" | "resume";
 export type TaskReceipt = { id: number; taskId: string; name: string; at: number; status: "completed" | "interrupted" | "failed"; preview: string; imageCount?: number; kind?: "task" | "images" };
 
 export type PhoneToAgent =
   | { t: "task_create"; reqId: string; creationId: string; projectId: string; harness: string; name: string; prompt: string; at?: string; everyMinutes?: number }
   | { t: "task_get"; reqId: string; id: string }
   | { t: "task_rename"; reqId: string; id: string; name: string }
-  | { t: "task_action"; reqId: string; id: string; action: "run" | "delete" }
+  | { t: "task_action"; reqId: string; id: string; action: TaskAction }
   | { t: "task_result"; reqId: string; id: number }
   | { t: "inbox_image"; reqId: string; resultId: number; imageId: number; offset: number }
   | { t: "task_results"; reqId: string; before: number }

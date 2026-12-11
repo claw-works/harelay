@@ -312,7 +312,7 @@ export class Net {
   createTask(agentId: DeviceId, task: Omit<Extract<Req, { t: "task_create" }>, "t">) {
     return this.indexRequest(agentId, { t: "task_create", ...task });
   }
-  actOnTask(agentId: DeviceId, id: string, action: "run" | "delete") {
+  actOnTask(agentId: DeviceId, id: string, action: Extract<Req, { t: "task_action" }>["action"]) {
     return this.indexRequest(agentId, { t: "task_action", id, action });
   }
   renameTask(agentId: DeviceId, id: string, name: string) {
