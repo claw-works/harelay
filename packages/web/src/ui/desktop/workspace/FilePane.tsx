@@ -7,7 +7,7 @@ import { RequestError } from "../../../lib/net";
 import { agentReady } from "../../../lib/store";
 import { confirmDiscard, discardDraft, drafts, refreshGit, rootName, setDirty } from "./state";
 
-type File = { content: string; hash: string; size: number } | { imageSrc: string } | "loading" | { error: string; retry?: boolean };
+type File = { content: string; hash: string; size: number } | { imageSrc: string } | { audio: Blob } | "loading" | { error: string; retry?: boolean };
 /** Never a real sha256: a save based on it asks about the conflict instead of overwriting. */
 const UNKNOWN_HASH = "0".repeat(64);
 const inflight = new Set<string>(); // tabKeys being saved, across remounts
@@ -24,6 +24,29 @@ function Code(props: { content: string; path: string }) {
       <pre class="dk-ln" aria-hidden="true">{nums}</pre>
       {html === null ? <pre class="dk-code">{content}</pre>
         : <pre class="dk-code hljs"><code dangerouslySetInnerHTML={{ __html: html }} /></pre>}
+    </div>
+  );
+}
+
+function AudioPreview({ audio, path }: { audio: Blob; path: string }) {
+  const ref = useRef<HTMLAudioElement>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const player = ref.current!;
+    const url = URL.createObjectURL(audio);
+    setFailed(false);
+    player.src = url;
+    return () => {
+      player.pause();
+      player.removeAttribute("src");
+      player.load();
+      URL.revokeObjectURL(url);
+    };
+  }, [audio]);
+  return (
+    <div class="dk-file-audio">
+      <audio ref={ref} controls preload="metadata" aria-label={path} onError={() => setFailed(true)} />
+      {failed && <p role="alert">无法播放此音频。文件可能已损坏，或当前浏览器不支持它的编码。</p>}
     </div>
   );
 }
@@ -48,6 +71,7 @@ export function FilePane(props: { agentId: string; root: WsRoot; path: string })
       const r = await getNet().fsRead(agentId, root, path, controller.signal);
       if (controller.signal.aborted) return;
       if (r.imageSrc) setFile({ imageSrc: r.imageSrc });
+      else if (r.audio) setFile({ audio: r.audio });
       else if (r.content !== undefined) setFile({ content: r.content, hash: r.hash, size: r.size });
       else setFile({ error: "无法预览此文件格式" });
     } catch (e) {
@@ -158,6 +182,7 @@ export function FilePane(props: { agentId: string; root: WsRoot; path: string })
       {editing ? <textarea class="dk-editor" spellcheck={false} aria-label={`编辑 ${path}`} value={text}
           onInput={(e) => edit(e.currentTarget.value)} onKeyDown={onKeyDown} />
         : file === "loading" ? <div class="empty">{ready ? "加载中…" : "等待连接工作机…"}</div>
+        : "audio" in file ? <AudioPreview audio={file.audio} path={path} />
         : "imageSrc" in file ? <div class="dk-file-image">
             <img src={file.imageSrc} alt={path} onError={() => setFile({ error: "浏览器无法解码这张图片", retry: true })} />
           </div>

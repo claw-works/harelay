@@ -251,6 +251,7 @@ test("static responses carry security and cache headers", async () => {
   expect(a.headers.get("content-security-policy")).toContain("default-src 'self'");
   expect(a.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
   expect(a.headers.get("content-security-policy")).toContain("object-src 'none'");
+  expect(a.headers.get("content-security-policy")).toContain("media-src 'self' blob:");
   expect(a.headers.get("content-security-policy")).not.toContain("unsafe-inline");
   // libsodium compiles WebAssembly; allow that, but never plain eval
   expect(a.headers.get("content-security-policy")).toContain("script-src 'self' 'wasm-unsafe-eval'");

@@ -4,6 +4,7 @@ import {
   type AgentToPhone, type ApprovalLevel, type ChatImage, type Decision, type DeviceId, type ErrorCode, type Identity, type Index, type ModelInfo, type PairPayload, type PhoneToAgent, type WsRoot,
 } from "@harelay/protocol";
 import { tabKey } from "./desktop";
+import { fileAudioType } from "./file-audio";
 import { recentEvents, sessionKey, type Store } from "./store";
 import { cleanIndex, saveCache, type KV, type SavedAgent } from "./storage";
 
@@ -12,7 +13,7 @@ export { HISTORY_PAGE_SIZE } from "./transcript-cache";
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 export type Req = DistributiveOmit<Extract<PhoneToAgent, { reqId: string }>, "reqId">;
-type FilePreview = { size: number; hash: string; binary: boolean; content?: string; imageSrc?: string };
+type FilePreview = { size: number; hash: string; binary: boolean; content?: string; imageSrc?: string; audio?: Blob };
 
 export class RequestError extends Error {
   constructor(readonly code: ErrorCode | "timeout" | "offline", message: string) {
@@ -380,6 +381,10 @@ export class Net {
     let content: string | undefined;
     if (!bytes.subarray(0, 8000).includes(0)) {
       try { content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); } catch {}
+    }
+    if (content === undefined) {
+      const type = fileAudioType(bytes, path);
+      if (type) return { size, hash, binary: true, audio: new Blob([bytes.slice()], { type }) };
     }
     return { size, hash, binary: content === undefined, content };
   }

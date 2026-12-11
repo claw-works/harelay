@@ -280,6 +280,8 @@ main.session { min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; 
 .dk-code-scroll { overflow: auto; }
 .dk-file-image { display: grid; place-items: center; flex: 1; min-height: 0; min-width: 0; padding: 16px; overflow: hidden; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 .dk-file-image img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.dk-file-audio { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; padding: 16px; }
+.dk-file-audio audio { width: min(100%, 480px); }
 .dk-code-wrap { display: flex; min-width: max-content; min-height: 100%; }
 .dk-code, .dk-ln, .dk-diff { margin: 0; font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; tab-size: 4; }
 .dk-ln { position: sticky; left: 0; flex: none; padding: 12px 10px 12px 16px; text-align: right; color: color-mix(in srgb, var(--dim) 60%, transparent); background: var(--bg); user-select: none; border-right: 1px solid var(--line); }

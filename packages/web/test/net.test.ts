@@ -471,7 +471,7 @@ test("workspace: list, read, write with baseHash (conflict as a RequestError cod
   expect(await net.gitStatus(agentId, root).catch((e) => e.code)).toBe("not_git");
 });
 
-test("workspace preview reads 2 MiB of image or UTF-8 through the relay, rejects larger files", async () => {
+test("workspace preview reads 2 MiB of images, audio and UTF-8 through the relay, rejects larger files", async () => {
   const { store, net } = phone();
   const { agentId } = await pairedAgent([net], "box-preview");
   const repo = realpathSync(mkdtempSync(join(tmpdir(), "harelay-preview-")));
@@ -488,6 +488,13 @@ test("workspace preview reads 2 MiB of image or UTF-8 through the relay, rejects
   image.set(Buffer.from("89504e470d0a1a0a", "hex"));
   writeFileSync(path, image);
   expect((await read()).imageSrc === "data:image/png;base64," + image.toString("base64")).toBe(true);
+  const wave = Buffer.alloc(MAX_FILE_PREVIEW_BYTES);
+  wave.write("RIFF");
+  wave.write("WAVE", 8);
+  writeFileSync(path, wave);
+  const preview = await read();
+  expect(preview.audio?.type).toBe("audio/wav");
+  expect(Buffer.from(await preview.audio!.arrayBuffer()).equals(wave)).toBe(true);
   writeFileSync(path, Buffer.alloc(MAX_FILE_PREVIEW_BYTES + 1));
   expect(await read().catch(e => e.code)).toBe("too_large");
   writeFileSync(path, "");
