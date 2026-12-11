@@ -1,4 +1,7 @@
 import type { SessionState, Bot } from "@harelay/protocol";
+import claudeIcon from "/harness-icons/claude.svg?url&inline";
+import codexIcon from "/harness-icons/codex.svg?url&inline";
+import kiroIcon from "/harness-icons/kiro.svg?url&inline";
 
 const P = {
   bell: "M2.5 11.5c1.4-1.3 1.6-2.3 1.6-5a3.9 3.9 0 0 1 7.8 0c0 2.7.2 3.7 1.6 5zM6.3 13.2a1.9 1.9 0 0 0 3.4 0",
@@ -44,11 +47,15 @@ export function BotAvatar(props: { bot: Bot; alert?: boolean; size?: "lg" }) {
   );
 }
 
-const HARNESS_NAMES = new Map([["codex", "Codex"], ["claude", "Claude Code"], ["kiro", "Kiro"]]);
+const harnessIcons = new Map([
+  ["claude", { name: "Claude Code", src: claudeIcon }],
+  ["codex", { name: "Codex", src: codexIcon }],
+  ["kiro", { name: "Kiro", src: kiroIcon }],
+]);
 
 export function HarnessIcon({ harness }: { harness: string }) {
-  const name = HARNESS_NAMES.get(harness);
-  if (name) return <img class="dk-av dk-harness" src={`/harness-icons/${harness}.svg`} alt={name} title={name} />;
+  const icon = harnessIcons.get(harness);
+  if (icon) return <img class="dk-av dk-harness" src={icon.src} alt={icon.name} title={icon.name} />;
   return (
     <span class="dk-av dk-harness" role="img" aria-label={harness} title={harness}>
       <Icon name="terminal" size={16} />
