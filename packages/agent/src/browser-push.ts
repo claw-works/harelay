@@ -1,5 +1,5 @@
 import type { AttentionNotice, BrowserPushSubscription, PushSettings } from "@harelay/protocol";
-import { ECDH } from "node:crypto";
+import { createHash, ECDH } from "node:crypto";
 import { generateRequestDetails, generateVAPIDKeys, type RequestDetails } from "web-push";
 import { HarelayError } from "./errors";
 import { openPrivateDatabase } from "./store";
@@ -89,7 +89,13 @@ export class BrowserPush {
   }
 
   settings(peer: string): PushSettings {
-    return { publicKey: this.keys.publicKey, enabled: !!this.registration(peer) };
+    const sub = this.registration(peer);
+    const binding =
+      sub &&
+      createHash("sha256")
+        .update(sub.endpoint + "\n" + sub.p256dh)
+        .digest("hex");
+    return { publicKey: this.keys.publicKey, enabled: !!sub, ...(binding && { binding }) };
   }
 
   private registration(peer: string) {
@@ -101,7 +107,9 @@ export class BrowserPush {
     return sub;
   }
 
-  set(peer: string, sub: BrowserPushSubscription | null) {
+  set(peer: string, sub: BrowserPushSubscription | null, renewIf?: string) {
+    // A reconnecting tab may only replace the subscription that it originally observed.
+    if (renewIf !== undefined && (!renewIf || this.settings(peer).binding !== renewIf)) return;
     if (sub === null) {
       this.db.run("DELETE FROM subscriptions WHERE peer=?", [peer]);
       return;

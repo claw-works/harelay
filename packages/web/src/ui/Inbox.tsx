@@ -3,6 +3,7 @@ import { store } from "../app";
 import { agentReady, baseName } from "../lib/store";
 import { navigate } from "../router";
 import { openSession, wide } from "./desktop/state";
+import { PushSettings } from "./PushSettings";
 import { Bar, Link } from "./parts";
 
 export const approvalFocus = signal<{ agentId: string; sid: string; id: string } | null>(null);
@@ -50,6 +51,7 @@ export function Inbox() {
     <>
       <Bar title="需要你" back="/" />
       <main class="work-list">
+        <PushSettings agents={agents} />
         {rows.map(({ agent, session, id, project, label, detail }) => (
           <button
             class="work-result"

@@ -42,6 +42,11 @@ test("push subscriptions survive restart, expire independently and follow the or
     expect(sent[0].headers.Authorization ?? sent[0].headers.authorization).toMatch(/^vapid /);
     expect(sent[0].body?.includes('"test"')).toBe(false);
     expect(sent[0].body!.length).toBeGreaterThan(80);
+    const prior = push.settings("a").binding;
+    push.set("a", null);
+    push.set("a", { endpoint, keys }, prior);
+    expect(push.settings("a").enabled).toBe(false);
+    push.set("a", { endpoint, keys });
     pairedAt++;
     push.notify({ kind: "approval", sid: "s", approvalId: "a1" });
     expect(sent.length).toBe(1);

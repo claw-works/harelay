@@ -9,6 +9,7 @@ export interface AgentView extends SavedAgent {
   relayStatus: RelayStatus;
   /** The agent answered recently (relay online is not enough: the computer may be off). */
   reachable: boolean;
+  push?: Extract<AgentToPhone, {t:"agent_info"}>["push"];
   workerQueue?: boolean;
   historySearch?: boolean;
   handoff?: boolean;
@@ -297,8 +298,12 @@ export function createStore() {
     },
 
     /** Returns the sids the agent has newer events for than we do (the caller should sync them). */
+    setPushEnabled(id: DeviceId, enabled: boolean) {
+      const current = agents.peek()[id]?.push;
+      if (current) patchAgent(id, {push:{publicKey:current.publicKey, enabled}});
+    },
     applyAgentInfo(id: DeviceId, info: AgentInfo, withSessions = true): string[] {
-      patchAgent(id, { name: info.agentName, harnesses: info.harnesses, workerQueue: info.workerQueue === true, historySearch: info.historySearch === true, handoff: info.handoff === true, reachable: true, ...(withSessions ? { live: info.liveSessions } : {}) });
+      patchAgent(id, { name: info.agentName, push: info.push, harnesses: info.harnesses, workerQueue: info.workerQueue === true, historySearch: info.historySearch === true, handoff: info.handoff === true, reachable: true, ...(withSessions ? { live: info.liveSessions } : {}) });
       return withSessions ? applySessions(id, info.liveSessions) : [];
     },
 

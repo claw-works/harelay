@@ -1,5 +1,6 @@
 import { effect, signal } from "@preact/signals";
 import { deviceIdOf } from "@harelay/protocol";
+import { renewedSubscription, unsubscribePush } from "./lib/browser-push";
 import { createTranscriptCache } from "./lib/transcript-cache";
 import { createStore } from "./lib/store";
 import { Net, RequestError } from "./lib/net";
@@ -41,11 +42,24 @@ export function initApp() {
   effect(() => { const id = store.activeAgentId.value; if (id) localStorage.setItem(ACTIVE_AGENT_KEY, id); });
   window.addEventListener("pagehide", () => net.flushCaches());
   document.addEventListener("visibilitychange", () => { if (document.hidden) net.flushCaches(); });
+  const checked = new Map<string, string>();
+  effect(() => {
+    for (const agent of Object.values(store.agents.value)) {
+      const push = agent.push;
+      if (!agent.reachable || agent.relayStatus !== "online" || !push?.binding) { checked.delete(agent.id); continue; }
+      if (checked.get(agent.id) === push.binding) continue;
+      checked.set(agent.id, push.binding);
+      void renewedSubscription(agent.id, push).then(subscription => {
+        if (subscription) return net.request(agent.id, {t:"set_push", subscription, renewIf:push.binding});
+      }).catch(() => checked.delete(agent.id));
+    }
+  });
   net.start();
 }
 
 export function rememberAgent(a: SavedAgent) { saveAgent(localStorage, a); }
 export function deleteAgent(id: string) {
+  void unsubscribePush(id).catch(() => {});
   net.removeAgent(id);
   forgetAgent(localStorage, id);
 }

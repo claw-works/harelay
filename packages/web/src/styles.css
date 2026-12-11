@@ -415,3 +415,9 @@ header.bar .mb-title h1 { flex: 0 1 auto; }
 .search-history input { flex:1; min-width:9rem; }
 .search-history select { max-width:12rem; }
 .search-detail pre { white-space:pre-wrap; overflow-wrap:anywhere; padding:.75rem 0; }
+
+.push-settings summary { cursor: pointer; }
+.push-settings p, .push-worker small { color: var(--dim); font-size: 14px; }
+.push-worker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.push-worker > span { flex: 1; min-width: 6rem; overflow-wrap: anywhere; }
+.push-worker [role=status] { flex-basis: 100%; }

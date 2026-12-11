@@ -248,7 +248,7 @@ export class Agent {
         return reply({ ...info, liveSessions: [], indexTag, ...(m.knownIndex === indexTag ? {} : { index }) });
       }
       case "set_push":
-        this.push.set(from, m.subscription);
+        this.push.set(from, m.subscription, m.renewIf);
         return reply({ t:"ok", reqId:m.reqId });
       case "test_push":
         await this.push.test(from);

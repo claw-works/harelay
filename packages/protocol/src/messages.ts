@@ -57,7 +57,7 @@ export type IndexSession = Omit<SessionRecord, "id"> & { sid: string; queue?: Qu
 export interface Index { projects: (Project & { branch?: string })[]; bots: Bot[]; sessions: IndexSession[] }
 
 export interface BrowserPushSubscription { endpoint: string; keys: { p256dh: string; auth: string } }
-export interface PushSettings { publicKey: string; enabled: boolean }
+export interface PushSettings { publicKey: string; enabled: boolean; binding?: string }
 export type AttentionNotice = { kind: "approval"; sid: string; approvalId: string } | { kind: "failure"; sid: string };
 
 export interface SessionInfo { id: string; title: string; cwd: string; updatedAt: number }
@@ -72,7 +72,7 @@ export interface GitEntry { path: string; status: string } // "M" "A" "D" "R" "?
 export type PhoneToAgent =
   | { t: "pair_request"; token: string; name: string }
   | { t: "hello"; reqId: string; includeIndex?: boolean; knownIndex?: string }
-  | { t: "set_push"; reqId: string; subscription: BrowserPushSubscription | null }
+  | { t: "set_push"; reqId: string; subscription: BrowserPushSubscription | null; renewIf?: string }
   | { t: "test_push"; reqId: string }
   | { t: "list_projects"; reqId: string }
   | { t: "list_sessions"; reqId: string; harness: string; cwd?: string }
