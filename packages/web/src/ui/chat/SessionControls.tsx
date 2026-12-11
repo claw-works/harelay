@@ -65,7 +65,7 @@ export function SessionControls(props: { agentId: string; sid: string }) {
     <div class="ctl">
       <ModelSelect agentId={agentId} harness={s.harness} value={sending?.model ?? s.model ?? ""} disabled={off} onChange={(model) => void update({ model })} />
       <LevelSelect value={sending?.approval ?? s.approval ?? "normal"} disabled={off} onChange={(approval) => void update({ approval })} />
-      {store.agents.value[agentId]?.workerQueue && <button class="ghost" disabled={off} onClick={()=>setHandoff(true)}>交接</button>}
+      {store.agents.value[agentId]?.handoff && <button class="ghost" disabled={off} onClick={()=>setHandoff(true)}>交接</button>}
       {handoff && <Handoff session={s} onClose={()=>setHandoff(false)} />}
     </div>
   );

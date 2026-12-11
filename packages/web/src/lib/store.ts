@@ -10,6 +10,8 @@ export interface AgentView extends SavedAgent {
   /** The agent answered recently (relay online is not enough: the computer may be off). */
   reachable: boolean;
   workerQueue?: boolean;
+  historySearch?: boolean;
+  handoff?: boolean;
   harnesses: string[];
   live: LiveSession[];
   /** Registered projects and bots from the agent's index. */
@@ -296,7 +298,7 @@ export function createStore() {
 
     /** Returns the sids the agent has newer events for than we do (the caller should sync them). */
     applyAgentInfo(id: DeviceId, info: AgentInfo, withSessions = true): string[] {
-      patchAgent(id, { name: info.agentName, harnesses: info.harnesses, workerQueue: info.workerQueue === true, reachable: true, ...(withSessions ? { live: info.liveSessions } : {}) });
+      patchAgent(id, { name: info.agentName, harnesses: info.harnesses, workerQueue: info.workerQueue === true, historySearch: info.historySearch === true, handoff: info.handoff === true, reachable: true, ...(withSessions ? { live: info.liveSessions } : {}) });
       return withSessions ? applySessions(id, info.liveSessions) : [];
     },
 

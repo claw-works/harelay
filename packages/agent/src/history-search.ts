@@ -58,7 +58,7 @@ export class HistorySearch {
   async search(records:SessionRecord[], adapters:HarnessAdapter[], query:string, offset:number, before?:number) {
     if(typeof query !== "string" || !query.trim() || query.length>160 || !Number.isSafeInteger(offset) || offset<0 || (before !== undefined && (!Number.isSafeInteger(before) || before < 1)))
       throw new HarelayError("bad_request","请输入 1 至 160 字的搜索词");
-    const list = records.filter(s=>!s.archived).sort((a,b)=>b.updatedAt-a.updatedAt || a.id.localeCompare(b.id));
+    const list = records.filter(s=>!s.archived).sort((a,b)=>b.createdAt-a.createdAt || a.id.localeCompare(b.id));
     const hits:HistoryHit[] = [];
     let unavailable = 0;
     const page=list.slice(offset,offset+6);

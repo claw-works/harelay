@@ -47,22 +47,38 @@ export function HistorySearchPage() {
     } catch(e) {if(token===version.current) setError(e instanceof Error?e.message:String(e));}
     finally {if(token===version.current) loading(false);}
   };
+  const openChat = async (sid: string) => {
+    const token = ++version.current;
+    loading(true);
+    setError("");
+    try {
+      const r = await getNet().request(agentId, {t:"history_open",sid});
+      if (token !== version.current) return;
+      if (r.t !== "history_opened") throw Error("工作机未返回会话信息");
+      store.ensureSession(agentId,r.session);
+      store.setActiveAgent(agentId);
+      if (wide.value) navigate("/");
+      openSession(agentId,sid,true);
+    } catch(e) {if (token === version.current) setError(e instanceof Error ? e.message : String(e));}
+    finally {if (token === version.current) loading(false);}
+  };
   const agent=store.agents.value[agentId];
   return <><Bar title="搜索对话正文" back="/" /><main class="work-list">
     <form class="search-history" onSubmit={e=>{e.preventDefault();void search(false);}}>
       <select aria-label="工作机" value={agentId} onChange={e=>{reset();choose(e.currentTarget.value);}}>
         {agents.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select>
       <input type="search" aria-label="搜索对话正文" placeholder="输入对话中的文字" maxLength={160} value={input} onInput={e=>type(e.currentTarget.value)}/>
-      <button disabled={!agentReady(agent) || !input.trim()}>搜索</button>
+      <button disabled={!agentReady(agent) || !agent?.historySearch || !input.trim()}>搜索</button>
     </form>
     {busy && <p role="status">正在读取工作机历史…</p>}
     {error && <p role="alert">{error}</p>}
     {!agentReady(agent) && <p class="sub">工作机上线后可以搜索。</p>}
+    {agentReady(agent) && !agent?.historySearch && <p class="sub">请更新这台工作机的 harelay 并重启，以启用正文搜索。</p>}
     {detail ? <article class="search-detail">
       <button class="ghost" onClick={()=>show(null)}>‹ 搜索结果</button>
       <h3>{detail.hit.title}</h3><small>{detail.hit.role==="user"?"你":"Agent"}</small>
       <pre>{detail.text}</pre>{detail.truncated && <p>已显示命中位置附近的正文。</p>}
-      <button onClick={()=>{store.setActiveAgent(agentId);if(wide.value)navigate("/");openSession(agentId,detail.hit.sid,true);}}>打开会话</button>
+      <button disabled={busy} onClick={()=>void openChat(detail.hit.sid)}>打开会话</button>
     </article> : <>
       {hits.map(h=><button class="work-result" key={h.id} onClick={()=>void open(h)}>
         <small>{h.title} · {h.role==="user"?"你":"Agent"}</small><span>{h.snippet}</span></button>)}

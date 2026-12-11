@@ -237,7 +237,7 @@ export class Agent {
     const reply = (r: AgentToPhone) => this.send(from, r);
     switch (m.t) {
       case "hello": {
-        const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, workerQueue: true, harnesses: await this.sessions.harnesses() };
+        const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, workerQueue: true, handoff: true, historySearch: true, harnesses: await this.sessions.harnesses() };
         if (!m.includeIndex) return reply({ ...info, liveSessions: this.sessionIndex() });
         const index = this.index();
         const indexTag = createHash("sha256").update(JSON.stringify(index)).digest("base64url");
@@ -295,28 +295,41 @@ export class Agent {
         return reply({ t: "index", reqId: m.reqId, index: this.index() });
       case "search_history":
         return reply({t:"search_hits", reqId:m.reqId, ...await this.history.search(this.registry.sessions(),this.adapters,m.query,m.offset,m.before)});
-      case "history_message":
-        if (!this.registry.session(checkId(m.sid)) || this.registry.session(m.sid)?.archived) throw new HarelayError("no_session","会话不存在");
-        return reply({t:"message_text", reqId:m.reqId,...this.history.message(m.sid,m.id,m.query)});
+      case "history_open": {
+        const sid = checkId(m.sid);
+        const session = this.sessions.index().find(s => s.sid === sid);
+        if (!session) throw new HarelayError("no_session", "会话不存在");
+        // Opening an older result brings it back into the bounded recent session list.
+        session.updatedAt = Date.now();
+        this.registry.patchSession(sid, { updatedAt: session.updatedAt });
+        return reply({ t: "history_opened", reqId: m.reqId, session });
+      }
+      case "history_message": {
+        const session = this.registry.session(checkId(m.sid));
+        if (!session || session.archived) throw new HarelayError("no_session", "会话不存在");
+        return reply({ t: "message_text", reqId: m.reqId, ...this.history.message(m.sid, m.id, m.query) });
+      }
       case "handoff_preview": {
         const source = this.registry.session(checkId(m.sid));
         if (!source || source.archived) throw new HarelayError("no_session", "会话不存在");
-        const root = source.projectId ? {project:source.projectId} : source.botId ? {bot:source.botId} : null;
+        const projectId = source.projectId ?? this.registry.projects().find(p => p.path === source.cwd)?.id;
+        const root = projectId ? {project:projectId} : source.botId ? {bot:source.botId} : null;
         const git = root ? await this.workspace.handoffGit(root).catch(() => "此工作区没有可读取的 Git 信息") : "";
         return reply({t:"handoff_text", reqId:m.reqId, text:handoffText(source, await this.sessions.handoffEvents(m.sid), git)});
       }
       case "handoff_start": {
         const source = this.registry.session(checkId(m.sid));
         if (!source || source.archived) throw new HarelayError("no_session", "会话不存在");
-        if (!/^[a-f0-9-]{32,40}$/.test(m.id) || typeof m.text !== "string" || !m.text.trim() || m.text.length > 48000)
+        if (typeof m.id !== "string" || !/^[a-f0-9-]{32,40}$/.test(m.id) || typeof m.text !== "string" || !m.text.trim() || m.text.length > 48000)
           throw new HarelayError("bad_request","无效的交接内容");
         this.sessions.adapter(m.harness);
+        const projectId = source.projectId ?? this.registry.projects().find(p => p.path === source.cwd)?.id;
         const key = [from, source.id, m.harness, m.id].join("/");
         let dest = this.registry.sessions().find(s => s.handoffId === key)?.id;
         if (!dest) {
           let pending = this.opening.get(key);
           if (!pending) {
-            pending = this.sessions.start(m.harness, source.cwd, {projectId:source.projectId,botId:source.botId, handoffId:key})
+            pending = this.sessions.start(m.harness, source.cwd, {projectId, botId:source.botId, handoffId:key})
               .then(({sid}) => { this.registry.flush(); return sid; }).finally(() => this.opening.delete(key));
             this.opening.set(key,pending);
           }

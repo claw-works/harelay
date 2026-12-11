@@ -398,8 +398,8 @@ header.bar .mb-title h1 { flex: 0 1 auto; }
 
 .inbox-link { display:inline-flex; align-items:center; gap:.4rem; padding:.35rem .65rem; color:var(--text); white-space:nowrap; }
 .inbox-link b { color:var(--accent); }
-.work-list { max-width:54rem; margin:auto; padding:1rem; }
-.work-result { display:flex; flex-direction:column; gap:.25rem; width:100%; text-align:left; overflow-wrap:anywhere; margin:.45rem 0; }
+.work-list { width:100%; max-width:54rem; margin:0 auto; padding:1rem; }
+.work-result { color:var(--text); background:var(--panel); border:1px solid var(--line); display:flex; flex-direction:column; gap:.25rem; width:100%; text-align:left; overflow-wrap:anywhere; margin:.45rem 0; }
 .work-result small { opacity:.72; }
 
 .review-diff { max-height:40dvh; overflow:auto; border:1px solid var(--line); border-radius:6px; }

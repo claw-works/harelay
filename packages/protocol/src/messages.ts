@@ -82,6 +82,7 @@ export type PhoneToAgent =
   | { t: "session_update"; reqId: string; sid: string; title?: string; archived?: boolean; model?: string; approval?: ApprovalLevel } // model "" = harness default
   | { t: "list_models"; reqId: string; harness: string }
   | { t: "search_history"; reqId: string; query: string; offset: number; before?: number }
+  | { t: "history_open"; reqId: string; sid: string }
   | { t: "history_message"; reqId: string; sid: string; id: number; query: string }
   | { t: "handoff_preview"; reqId: string; sid: string }
   | { t: "handoff_start"; reqId: string; sid: string; id: string; harness: string; text: string }
@@ -108,9 +109,10 @@ export type ErrorCode =
 export type AgentToPhone =
   | { t: "pair_ok"; agentName: string }
   | { t: "search_hits"; reqId: string; hits: HistoryHit[]; unavailable: number; next?: number; before?: number }
+  | { t: "history_opened"; reqId: string; session: IndexSession }
   | { t: "message_text"; reqId: string; text: string; truncated: boolean }
   | { t: "handoff_text"; reqId: string; text: string }
-  | { t: "agent_info"; reqId: string; agentName: string; workerQueue?: boolean; harnesses: string[]; liveSessions: LiveSession[]; indexTag?: string; index?: Index }
+  | { t: "agent_info"; reqId: string; agentName: string; workerQueue?: boolean; historySearch?: boolean; handoff?: boolean; harnesses: string[]; liveSessions: LiveSession[]; indexTag?: string; index?: Index }
   | { t: "projects"; reqId: string; items: { path: string; lastUsed?: number }[] }
   | { t: "sessions"; reqId: string; harness: string; items: SessionInfo[] }
   | { t: "session_started"; reqId: string; sid: string; harness: string; cwd: string; resumeId?: string }
