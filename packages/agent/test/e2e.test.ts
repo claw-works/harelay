@@ -870,4 +870,9 @@ test("cross-worker transfer pins a commit and returns only the delegated turn, e
   const next = await p.request(target.agentId,{t:"transfer_status",id:another.id});
   expect(next).toMatchObject({receipt:{state:"completed",result:expect.stringContaining("Second check")}});
   expect(await p.request(target.agentId,{t:"transfer_receive",transfer:{...transfer,id:crypto.randomUUID(),commit:"a".repeat(40)}})).toMatchObject({code:"conflict"});
+  await target.agent.stop();
+  const reconnected = await bootAgent(target.home);
+  expect(await p.request(target.agentId,{t:"transfer_receive",transfer})).toMatchObject({receipt:{state:"completed",sid:dest}});
+  expect(reconnected.fake.started).toHaveLength(0);
+
 });
