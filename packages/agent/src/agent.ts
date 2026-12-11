@@ -50,6 +50,8 @@ export class Agent {
     this.relay = new RelayClient({
       url: this.config.relay,
       identity: id,
+      requirePrivate: this.config.privateRelay,
+      admission: () => ({ peers: loadPeers(home).map(p => p.id) }),
       onEnvelope: (from, box) => this.onEnvelope(from, box),
       onPeerOffline: (to) => this.subscribers.delete(to),
       onStatus: (s) => {

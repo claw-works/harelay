@@ -3,16 +3,17 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import * as qrcode from "qrcode-terminal";
-import { deviceIdOf, generateIdentity, ready } from "@harelay/protocol";
+import { deviceIdOf, ready } from "@harelay/protocol";
 import { buildAdapters } from "./adapters";
 import { Agent } from "./agent";
+import { syncAdmission } from "./enrollment";
 import { runPairing } from "./pair";
 import {
-  defaultConfig, homeDir, loadConfig, loadIdentity, loadPeers, saveConfig, saveIdentity, savePeers,
+  defaultConfig, ensureIdentity, homeDir, loadConfig, loadIdentity, loadPeers, saveConfig, updatePeers,
 } from "./store";
 
 const USAGE = `usage: harelay <command>
-  init [--relay <ws-url>] [--name <name>]   create identity and config
+  init [--relay <ws-url>] [--code <code>] [--name <name>]   initialize or enroll a work machine
   pair [--web <https-url>]                  show a one-time pairing QR code (5 min)
   start                                     connect to the relay and serve sessions
   peers                                     list paired devices
@@ -42,11 +43,17 @@ const home = homeDir();
 
 switch (cmd) {
   case "init": {
-    if (!loadIdentity(home)) saveIdentity(home, generateIdentity());
+    const identity = ensureIdentity(home);
     const prev = existsSync(join(home, "config.json")) ? loadConfig(home) : defaultConfig();
     const cfg = { ...prev, relay: relayFlag ?? prev.relay, name: flag("name") ?? prev.name };
+    if (cfg.relay !== prev.relay) delete cfg.privateRelay;
+    const code = flag("code");
+    if (code !== undefined || cfg.privateRelay) {
+      await syncAdmission(home, cfg.relay, identity, code).catch(e => die(e.message, 1));
+      cfg.privateRelay = true;
+    }
     saveConfig(home, cfg);
-    console.log(`initialized ${home}\n  device: ${deviceIdOf(loadIdentity(home)!)}\n  relay:  ${cfg.relay}\n  name:   ${cfg.name}`);
+    console.log(`initialized ${home}\n  device: ${deviceIdOf(identity)}\n  relay:  ${cfg.relay}\n  name:   ${cfg.name}`);
     break;
   }
   case "pair": {
@@ -74,7 +81,7 @@ switch (cmd) {
   case "start": {
     const agent = new Agent(home, buildAdapters(loadConfig(home)));
     console.log(`agent "${agent.config.name}" connecting to ${agent.config.relay} ...`);
-    await agent.start();
+    await agent.start().catch(e => die(e.message, 1));
     console.log(`online\nharnesses: ${(await agent.sessions.harnesses()).join(", ") || "(none available)"}`);
     let stopping = false;
     const shutdown = async () => {
@@ -106,7 +113,12 @@ switch (cmd) {
       console.error(hit.length ? `ambiguous: ${hit.map((p) => p.name).join(", ")}` : `no device matches ${key}`);
       process.exit(1);
     }
-    savePeers(home, peers.filter((p) => p !== hit[0]));
+    updatePeers(home, current => current.filter(p => p.id !== hit[0].id));
+    const cfg = loadConfig(home);
+    if (cfg.privateRelay) {
+      await syncAdmission(home, cfg.relay, loadIdentity(home)!).catch(e =>
+        die(`已撤销本地配对。Relay 尚未确认更新：${e.message}。恢复连接后运行 harelay init 以同步。`, 1));
+    }
     console.log(`unpaired ${hit[0].name}`);
     break;
   }

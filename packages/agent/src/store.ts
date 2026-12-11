@@ -1,10 +1,12 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, unlinkSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
-import { identityFromJson, identityToJson, type Identity, type IdentityJson } from "@harelay/protocol";
+import { generateIdentity, identityFromJson, identityToJson, type Identity, type IdentityJson } from "@harelay/protocol";
 
 export interface Config {
   relay: string; name: string; projects: string[];
+  privateRelay?: boolean;
   claude?: { executable?: string };
   acp?: Record<string, { command: string; args?: string[] }>;
 }
@@ -34,6 +36,22 @@ export function loadIdentity(home: string): Identity | null {
 }
 export const saveIdentity = (home: string, id: Identity) => writePrivate(home, "identity.json", identityToJson(id));
 
+/** Publish a complete identity only if another init has not already installed one. */
+export function ensureIdentity(home: string): Identity {
+  const existing = loadIdentity(home);
+  if (existing) return existing;
+  const key = generateIdentity();
+  const tmp = `identity-${crypto.randomUUID()}.tmp`;
+  writePrivate(home, tmp, identityToJson(key));
+  try {
+    linkSync(join(home, tmp), join(home, "identity.json"));
+    return key;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    return loadIdentity(home)!;
+  } finally { unlinkSync(join(home, tmp)); }
+}
+
 export function loadConfig(home: string): Config {
   const c = readJson<Config>(join(home, "config.json"));
   if (!c) throw new Error(`no config in ${home}; run \`harelay init\` first`);
@@ -43,6 +61,15 @@ export const saveConfig = (home: string, c: Config) => writePrivate(home, "confi
 
 export const loadPeers = (home: string): Peer[] => readJson<Peer[]>(join(home, "peers.json")) ?? [];
 export const savePeers = (home: string, peers: Peer[]) => writePrivate(home, "peers.json", peers);
+
+/** Pair and unpair run in separate processes. Serialize their read-modify-write of peers.json. */
+export function updatePeers(home: string, change: (peers: Peer[]) => Peer[]) {
+  const lock = new Database(join(home, "peers-lock.sqlite"), { create: true });
+  try {
+    lock.exec("PRAGMA busy_timeout = 5000");
+    lock.transaction(() => savePeers(home, change(loadPeers(home)))).immediate();
+  } finally { lock.close(); }
+}
 
 /** Changes whenever peers.json is replaced or edited; "" when it does not exist. */
 export function peersStamp(home: string): string {

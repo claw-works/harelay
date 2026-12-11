@@ -490,7 +490,14 @@ export class Net {
     if (!schemeOk || publicKeyOf(p.agentId) === null) throw new RequestError("bad_request", "配对链接无效");
     if (signal?.aborted) throw new RequestError("bad_request", "已取消");
     if (this.pairWaiters.has(p.agentId)) throw new RequestError("bad_request", "正在配对这台工作机");
-    const relay = this.relayFor(p.relay);
+    const pairingRelay = p.route ? new RelayClient({
+      url: p.relay, identity: this.identity, requirePrivate: true,
+      admission: () => ({ pairWith: { worker: p.agentId, route: p.route! } }),
+      onEnvelope: (from, box) => this.onEnvelope(from, box),
+      onPeerOffline: (to) => this.onPeerOffline(to),
+    }) : undefined;
+    const relay = pairingRelay ?? this.relayFor(p.relay);
+    pairingRelay?.start();
     let deadline: ReturnType<typeof setTimeout> | undefined;
     const aborted = new Promise<never>((_, reject) => {
       signal?.addEventListener("abort", () => reject(new RequestError("bad_request", "已取消")), { once: true });
@@ -514,11 +521,14 @@ export class Net {
       ]);
       const saved: SavedAgent = { id: p.agentId, name: agentName, relay: p.relay, pairedAt: Date.now() };
       this.addAgent(saved);
+      // A previously unpaired shared socket may have received a definitive denial.
+      if (pairingRelay && this.running) this.relayFor(p.relay).start();
       // show 在线 right away; unshared and quiet so a slow answer cannot clobber later refreshes
       void this.doRefresh(saved.id, true).catch(() => {});
       return saved;
     } finally {
       clearTimeout(deadline);
+      pairingRelay?.stop();
       this.pairWaiters.delete(p.agentId);
       // a relay no saved agent uses is dropped again on failure
       if (![...this.agentRelay.values()].includes(p.relay)) {

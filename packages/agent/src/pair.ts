@@ -2,7 +2,9 @@ import {
   PeerCrypto, RelayClient, encodePairUrl, newPairToken, webBaseFromRelay,
   type AgentToPhone, type PhoneToAgent, type RelayStatus,
 } from "@harelay/protocol";
-import { loadConfig, loadIdentity, loadPeers, savePeers } from "./store";
+import { loadConfig, loadIdentity, updatePeers } from "./store";
+
+import { syncAdmission } from "./enrollment";
 
 export interface PairResult { id: string; name: string }
 
@@ -26,6 +28,7 @@ export function runPairing(
   const config = loadConfig(home);
   const crypto = new PeerCrypto(identity, "agent");
   const token = newPairToken();
+  const route = newPairToken();
   const exp = Date.now() + (opts.ttlMs ?? 5 * 60_000);
   let busy = false;
 
@@ -33,6 +36,8 @@ export function runPairing(
     const relay = new RelayClient({
       url: config.relay,
       identity,
+      requirePrivate: config.privateRelay,
+      admission: () => ({ pairWindow: { route, exp } }),
       onStatus: opts.onStatus,
       onEnvelope: (from, box) => {
         const m = crypto.open<PhoneToAgent>(from, box);
@@ -56,10 +61,14 @@ export function runPairing(
               throw new Error("pairing timed out");
             }
             try {
-              savePeers(home, [...loadPeers(home).filter((p) => p.id !== from), { id: from, name, pairedAt: Date.now() }]);
+              updatePeers(home, peers => [...peers.filter((p) => p.id !== from), { id: from, name, pairedAt: Date.now() }]);
             } catch (e) {
               fail("the computer could not save the pairing");
               throw e;
+            }
+            if (relay.privateMode) {
+              try { await syncAdmission(home, config.relay, identity); }
+              catch (e) { fail("the relay could not confirm this pairing"); throw e; }
             }
             const ok: AgentToPhone = { t: "pair_ok", agentName: config.name };
             if (!relay.send(from, crypto.seal(from, ok))) {
@@ -84,7 +93,7 @@ export function runPairing(
     relay.start();
     relay.online().then(() => {
       const webBase = opts.webBase ?? webBaseFromRelay(config.relay);
-      opts.onUrl(encodePairUrl(webBase, { relay: config.relay, agentId: relay.deviceId, token, exp }));
-    });
+      opts.onUrl(encodePairUrl(webBase, { relay: config.relay, agentId: relay.deviceId, token, exp, route: relay.privateMode ? route : undefined }));
+    }).catch(e => { clearTimeout(timer); relay.stop(); reject(e); });
   });
 }
