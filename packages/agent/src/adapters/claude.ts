@@ -60,12 +60,16 @@ export class ClaudeAdapter implements HarnessAdapter {
     return list.map((s) => ({ id: s.sessionId, title: s.customTitle || s.summary || s.firstPrompt || s.sessionId, cwd: s.cwd ?? cwd ?? "", updatedAt: s.lastModified }));
   }
 
+  async readHistory(cwd: string, resumeId: string) {
+    return (await (await this.sdk()).getSessionMessages(resumeId, {dir:cwd})).flatMap(mapHistoryMessage);
+  }
+
   async start({ cwd, resumeId, instructions, model, approval }: { cwd: string; resumeId?: string; instructions?: string } & SessionConfig): Promise<HarnessSession> {
     const sdk = await this.sdk();
     const history: HarnessEvent[] = [];
     if (resumeId) {
       try {
-        for (const m of await sdk.getSessionMessages(resumeId, { dir: cwd })) history.push(...mapHistoryMessage(m));
+        for (const ev of await this.readHistory(cwd, resumeId)) history.push(ev);
       } catch (e) {
         history.push({ k: "error", message: `could not load Claude history: ${msg(e)}` });
       }

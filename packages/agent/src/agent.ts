@@ -11,6 +11,7 @@ import { HarelayError } from "./errors";
 import { botHomeId, clashesWithHome, isAncestorOrSelf, realpathPlain } from "./paths";
 import { Registry } from "./registry";
 import { SessionManager } from "./session-manager";
+import { HistorySearch } from "./history-search";
 import { handoffText } from "./handoff";
 import { MessageQueue } from "./message-queue";
 import { Workspace } from "./workspace";
@@ -24,6 +25,7 @@ export class Agent {
   readonly sessions: SessionManager;
   readonly registry: Registry;
   readonly workspace: Workspace;
+  private history: HistorySearch;
   private queue: MessageQueue;
   private crypto: PeerCrypto;
   private relay: RelayClient;
@@ -40,12 +42,14 @@ export class Agent {
     this.config = loadConfig(home);
     this.crypto = new PeerCrypto(id, "agent");
     this.registry = new Registry({ home, onError: (e) => this.log(`cannot save sessions/projects/bots: ${e instanceof Error ? e.message : String(e)}`) });
+    this.history = new HistorySearch(home);
     this.workspace = new Workspace({ home, registry: this.registry });
     const realHome = realpathSync(home);
     this.sessions = new SessionManager({
       adapters, broadcast: (m) => this.broadcast(m), registry: this.registry, timeouts, forbiddenRoots: [home],
       isAllowedInside: (p) => { const id = botHomeId(realHome, p); return this.registry.bots().some((b) => b.id === id); },
       resolveInstructions: (rec) => (rec.botId ? this.registry.bots().find((b) => b.id === rec.botId)?.instructions : undefined),
+      onRecord: (sid,ev) => this.history.record(sid,ev),
       onStateChange: sid => { this.indexChanged(); this.queue.schedule(sid); },
       onError: (e) => this.log(`broadcast failed: ${e instanceof Error ? e.message : String(e)}`),
     });
@@ -283,6 +287,11 @@ export class Agent {
       case "session_update":
         await this.sessions.update(m.sid, { title: m.title, archived: m.archived, model: m.model, approval: m.approval });
         return reply({ t: "index", reqId: m.reqId, index: this.index() });
+      case "search_history":
+        return reply({t:"search_hits", reqId:m.reqId, ...await this.history.search(this.registry.sessions(),this.adapters,m.query,m.offset,m.before)});
+      case "history_message":
+        if (!this.registry.session(checkId(m.sid)) || this.registry.session(m.sid)?.archived) throw new HarelayError("no_session","会话不存在");
+        return reply({t:"message_text", reqId:m.reqId,...this.history.message(m.sid,m.id,m.query)});
       case "handoff_preview": {
         const source = this.registry.session(checkId(m.sid));
         if (!source || source.archived) throw new HarelayError("no_session", "会话不存在");

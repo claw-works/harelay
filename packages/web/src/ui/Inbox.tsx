@@ -20,7 +20,7 @@ function items() {
 
 export function InboxLink() {
   const count = items().length;
-  return <Link href="/inbox" class="inbox-link">需要你{count > 0 && <b>{count}</b>}</Link>;
+  return <span class="work-links"><Link href="/inbox" class="inbox-link">需要你{count > 0 && <b>{count}</b>}</Link><Link href="/search" class="inbox-link">搜正文</Link></span>;
 }
 
 export function Inbox() {

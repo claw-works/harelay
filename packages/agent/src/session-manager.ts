@@ -57,6 +57,7 @@ export interface SessionManagerOptions {
   idleMs?: number;
   /** Called whenever a session's state value actually changes. */
   onStateChange?: (sid: string) => void;
+  onRecord?: (sid:string,ev:HarnessEvent) => void;
 }
 
 export interface StartOptions { handoffId?: string; resumeId?: string; projectId?: string; botId?: string; instructions?: string; sid?: string; model?: string; approval?: ApprovalLevel }
@@ -74,6 +75,7 @@ export class SessionManager {
   private isAllowedInside?: (realCwd: string) => boolean;
   private resolveInstructions?: (rec: SessionRecord) => string | undefined;
   private idleMs: number;
+  private onRecord?: SessionManagerOptions["onRecord"];
   private onStateChange?: (sid: string) => void;
   private reaper: ReturnType<typeof setInterval>;
 
@@ -89,6 +91,7 @@ export class SessionManager {
     this.isAllowedInside = o.isAllowedInside;
     this.resolveInstructions = o.resolveInstructions;
     this.idleMs = o.idleMs ?? 30 * 60_000;
+    this.onRecord = o.onRecord;
     this.onStateChange = o.onStateChange;
     for (const r of this.reg.sessions()) if (!r.archived) this.sessions.set(r.id, this.dormant(r.id));
     this.reaper = setInterval(() => this.reap(), Math.min(60_000, this.idleMs));
@@ -447,6 +450,7 @@ export class SessionManager {
     }
     if (ev.k === "turn_end" && ev.status === "failed" && this.reg.session(l.sid))
       this.reg.patchSession(l.sid, { lastFailure: (ev.error || "本轮执行失败").slice(0,240) });
+    try { this.onRecord?.(l.sid,ev); } catch(e) { this.onError(e); }
     const seq = l.ring.push(ev);
     if (l.bufferingPage && ev.k !== "session_state" && ev.k !== "approval_request" && ev.k !== "approval_resolved") return;
     try {

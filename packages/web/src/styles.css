@@ -409,3 +409,9 @@ header.bar .mb-title h1 { flex: 0 1 auto; }
 .review-diff .added { color:#8eddb3; }
 .review-diff .removed { color:#f3a3a6; }
 .review-diff button[aria-pressed=true] { background:#29374a; outline:1px solid #7794ab; outline-offset:-1px; }
+
+.work-links { display:inline-flex; align-items:center; gap:.2rem; }
+.search-history { display:flex; gap:.4rem; flex-wrap:wrap; }
+.search-history input { flex:1; min-width:9rem; }
+.search-history select { max-width:12rem; }
+.search-detail pre { white-space:pre-wrap; overflow-wrap:anywhere; padding:.75rem 0; }

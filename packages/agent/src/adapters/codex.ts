@@ -46,6 +46,11 @@ export class CodexAdapter implements HarnessAdapter {
       .map((m: any) => ({ id: m.model, name: typeof m.displayName === "string" ? m.displayName : m.model }));
   }
 
+  async readHistory(_cwd: string, resumeId: string) {
+    const read = await (await this.ensure()).request("thread/read", { threadId: resumeId, includeTurns: true });
+    return mapCodexHistory(read.thread);
+  }
+
   async start(opts: { cwd: string; resumeId?: string; instructions?: string } & SessionConfig): Promise<HarnessSession> {
     const config = { model: opts.model, approval: opts.approval };
     const rpc = await this.ensure();
@@ -60,8 +65,7 @@ export class CodexAdapter implements HarnessAdapter {
     const r = await rpc.request("thread/resume", { threadId: opts.resumeId, cwd: opts.cwd, ...safety, ...dev });
     const s = new CodexSession(rpc, r?.thread?.id ?? opts.resumeId, this.sessions, opts.cwd, config);
     try {
-      const read = await rpc.request("thread/read", { threadId: s.threadId, includeTurns: true });
-      for (const ev of mapCodexHistory(read.thread)) s.events.push(ev);
+      for (const ev of await this.readHistory(opts.cwd, s.threadId)) s.events.push(ev);
     } catch (e) {
       s.events.push({ k: "error", message: `could not load Codex history: ${e instanceof Error ? e.message : String(e)}` });
     }

@@ -1,3 +1,4 @@
+import { HistorySearchPage } from "./HistorySearch";
 import { match, path } from "../router";
 import { DesktopApp } from "./desktop/DesktopApp";
 import { wide } from "./desktop/state";
@@ -9,6 +10,7 @@ import { Session } from "./Session";
 
 export function App() {
   const p = path.value;
+  if (p === "/search") return <HistorySearchPage />;
   if (p === "/inbox") return <Inbox />;
   if (p === "/pair") return <Pair />;
   if (wide.value) return <DesktopApp />;

@@ -7,6 +7,7 @@ export interface HarnessAdapter {
   readonly name: string;
   available(): Promise<boolean>;
   listSessions(cwd?: string): Promise<SessionInfo[]>;
+  readHistory?(cwd: string, resumeId: string): Promise<HarnessEvent[]>;
   start(opts: { cwd: string; resumeId?: string; instructions?: string } & SessionConfig): Promise<HarnessSession>;
   /** Models the user can pick; [] when unknown. */
   models?(): Promise<ModelInfo[]>;
