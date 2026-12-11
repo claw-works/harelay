@@ -11,6 +11,7 @@ import { HarelayError } from "./errors";
 import { botHomeId, clashesWithHome, isAncestorOrSelf, realpathPlain } from "./paths";
 import { Registry } from "./registry";
 import { SessionManager } from "./session-manager";
+import { handoffText } from "./handoff";
 import { MessageQueue } from "./message-queue";
 import { Workspace } from "./workspace";
 import { loadConfig, loadIdentity, loadPeers, peersStamp, type Config, type Peer } from "./store";
@@ -282,6 +283,33 @@ export class Agent {
       case "session_update":
         await this.sessions.update(m.sid, { title: m.title, archived: m.archived, model: m.model, approval: m.approval });
         return reply({ t: "index", reqId: m.reqId, index: this.index() });
+      case "handoff_preview": {
+        const source = this.registry.session(checkId(m.sid));
+        if (!source || source.archived) throw new HarelayError("no_session", "会话不存在");
+        const root = source.projectId ? {project:source.projectId} : source.botId ? {bot:source.botId} : null;
+        const git = root ? await this.workspace.handoffGit(root).catch(() => "此工作区没有可读取的 Git 信息") : "";
+        return reply({t:"handoff_text", reqId:m.reqId, text:handoffText(source, await this.sessions.handoffEvents(m.sid), git)});
+      }
+      case "handoff_start": {
+        const source = this.registry.session(checkId(m.sid));
+        if (!source || source.archived) throw new HarelayError("no_session", "会话不存在");
+        if (!/^[a-f0-9-]{32,40}$/.test(m.id) || typeof m.text !== "string" || !m.text.trim() || m.text.length > 48000)
+          throw new HarelayError("bad_request","无效的交接内容");
+        this.sessions.adapter(m.harness);
+        const key = [from, source.id, m.harness, m.id].join("/");
+        let dest = this.registry.sessions().find(s => s.handoffId === key)?.id;
+        if (!dest) {
+          let pending = this.opening.get(key);
+          if (!pending) {
+            pending = this.sessions.start(m.harness, source.cwd, {projectId:source.projectId,botId:source.botId, handoffId:key})
+              .then(({sid}) => { this.registry.flush(); return sid; }).finally(() => this.opening.delete(key));
+            this.opening.set(key,pending);
+          }
+          dest = await pending;
+        }
+        this.queue.add(dest,from,m.id,m.text,[]);
+        return reply({t:"session_started", reqId:m.reqId, sid:dest, harness:m.harness, cwd:source.cwd});
+      }
       case "enqueue": {
         const images = m.images ?? [];
         if (!Array.isArray(images) || images.length > MAX_IMAGES_PER_MESSAGE || !images.every(isChatImage))

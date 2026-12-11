@@ -1,3 +1,4 @@
+import { Handoff } from "./Handoff";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { APPROVAL_LEVELS, type ApprovalLevel, type ModelInfo } from "@harelay/protocol";
 import { getNet, run, store } from "../../app";
@@ -53,6 +54,7 @@ export function SessionControls(props: { agentId: string; sid: string }) {
   const s = store.sessions.peek()[sessionKey(agentId, sid)];
   // the change in flight is shown until it lands in the store; on failure the stored value comes back
   const [sending, setSending] = useState<{ model?: string; approval?: ApprovalLevel } | null>(null);
+  const [handoff,setHandoff] = useState(false);
   if (!s) return null;
   const off = !!sending || !agentReady(store.agents.value[agentId]);
   const update = async (p: { model?: string; approval?: ApprovalLevel }) => {
@@ -63,6 +65,8 @@ export function SessionControls(props: { agentId: string; sid: string }) {
     <div class="ctl">
       <ModelSelect agentId={agentId} harness={s.harness} value={sending?.model ?? s.model ?? ""} disabled={off} onChange={(model) => void update({ model })} />
       <LevelSelect value={sending?.approval ?? s.approval ?? "normal"} disabled={off} onChange={(approval) => void update({ approval })} />
+      {store.agents.value[agentId]?.workerQueue && <button class="ghost" disabled={off} onClick={()=>setHandoff(true)}>交接</button>}
+      {handoff && <Handoff session={s} onClose={()=>setHandoff(false)} />}
     </div>
   );
 }

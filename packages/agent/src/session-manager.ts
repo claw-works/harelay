@@ -59,7 +59,7 @@ export interface SessionManagerOptions {
   onStateChange?: (sid: string) => void;
 }
 
-export interface StartOptions { resumeId?: string; projectId?: string; botId?: string; instructions?: string; sid?: string; model?: string; approval?: ApprovalLevel }
+export interface StartOptions { handoffId?: string; resumeId?: string; projectId?: string; botId?: string; instructions?: string; sid?: string; model?: string; approval?: ApprovalLevel }
 
 export class SessionManager {
   private sessions = new Map<string, Live>();
@@ -150,6 +150,12 @@ export class SessionManager {
 
   state(sid: string) { return this.sessions.get(sid)?.state; }
 
+  async handoffEvents(sid: string) {
+    const l = this.get(sid);
+    if (!l.ring.lastSeq && l.state === "dormant") await this.sync(sid,0,undefined,{limit:1});
+    return l.ring.since(0).events.map(e => e.ev);
+  }
+
   live(): IndexSession[] { return this.index(); }
 
   private starting = new Map<string, Promise<{ sid: string }>>();
@@ -195,7 +201,7 @@ export class SessionManager {
     const realCwd = this.checkCwd(cwd);
     const now = Date.now();
     const rec: SessionRecord = {
-      id: crypto.randomUUID(), harness, cwd, projectId, botId, title: DEFAULT_TITLE, resumeId, createdAt: now, updatedAt: now,
+      id: crypto.randomUUID(), harness, cwd, projectId, botId, ...(opts.handoffId ? {handoffId: opts.handoffId} : {}), title: DEFAULT_TITLE, resumeId, createdAt: now, updatedAt: now,
       ...(model ? { model } : {}), ...(approval ? { approval } : {}),
     };
     const session = await this.launch(a, rec, realCwd, opts.instructions);

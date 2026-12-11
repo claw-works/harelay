@@ -156,6 +156,14 @@ export class Workspace {
     return { branch, entries: entries.slice(0, MAX_ENTRIES), truncated: capped || entries.length > MAX_ENTRIES };
   }
 
+  async handoffGit(root: WsRoot) {
+    const status = await this.gitStatus(root);
+    const commits = await git(this.root(root), ["log","-4","--format=%h %s","--","."], {cap:4096}).catch(() => null);
+    return [`工作区改动（${status.branch ?? "HEAD"}）`, ...status.entries.slice(0,40).map(e => e.status + " " + e.path),
+      ...(!status.entries.length ? ["工作区干净"] : []), ...(status.entries.length > 40 ? ["…"] : []),
+      "", "目录最近的提交", commits?.out.trim() || "暂无"].join("\n");
+  }
+
   async gitDiff(r: WsRoot, rel?: string): Promise<{ diff: string; truncated: boolean }> {
     const dir = this.root(r);
     await this.repoPrefix(dir); // throws not_git
