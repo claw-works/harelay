@@ -113,6 +113,7 @@ export class Workspace {
     const dir = this.root(r);
     if (typeof content !== "string") throw err("bad_request", "content must be a string");
     if (Buffer.byteLength(content) > MAX_FILE) throw err("too_large", `内容超过 ${MAX_FILE / 1024} KB`);
+    if (typeof rel === "string" && hasGitSegment(rel)) throw err("forbidden", "不能写入 .git");
     const { abs, exists } = this.resolve(dir, rel);
     // A git dir write (config, hooks) is code execution on the user's next git command. Check the whole realpath,
     // not just the part under root (a root can itself be in .git), plus the repo's real git dirs (--separate-git-dir).
