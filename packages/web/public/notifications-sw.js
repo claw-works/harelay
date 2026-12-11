@@ -37,7 +37,7 @@ self.addEventListener("push", (event) => {
       ? "harelay · 等待审批"
       : data?.kind === "failure"
         ? "harelay · 任务失败"
-        : "harelay · 系统通知";
+        : data?.kind === "automation" ? "harelay · 自动化执行结果" : "harelay · 系统通知";
   const path = data && (data.kind === "approval" || data.kind === "failure") ? sessionPath(data) : "/inbox";
   event.waitUntil(
     Promise.all([
@@ -45,7 +45,7 @@ self.addEventListener("push", (event) => {
       self.registration.showNotification(title, {
         body: data?.kind === "test" ? "此浏览器已收到测试通知。" : "点按查看并处理。",
         icon: "/icon-192.png",
-        tag: path,
+        tag: data?.kind === "automation" ? "automation-" + workerId + "-" + data.sid : path,
         data: { path },
       }),
     ]),

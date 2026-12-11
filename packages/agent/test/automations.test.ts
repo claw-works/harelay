@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -34,7 +35,7 @@ test("per-session task names, idempotent definitions, aligned repeats and manual
     db.recover();
     expect(db.list(key.sid)[0].status).toBe("interrupted");
     expect(db.claim(key, 1_900_001)).toBeNull();
-    db.archive(key.sid);
+    db.removeSession(db.pending(2_400_000).find(t => t.sid === key.sid)!.runSid);
     expect(db.list("beta")[0].prompt).toBe("Other");
   } finally {
     db.close();
@@ -45,15 +46,19 @@ test("one-shot task waits through approvals, consumes only once and keeps the re
   const db = fixture(),
     sent: string[] = [];
   let state: SessionState = "waiting_approval";
+  let runSid = "";
   const scheduler = new AutomationScheduler(
     db,
     {
+      prepare: (id) => { runSid = id; },
       state: () => state,
       wake: async () => {
-        scheduler.record("s", { k: "turn_end", status: "completed" });
+        scheduler.record(runSid, { k: "turn_end", status: "completed" });
         state = "idle";
       },
-      send: async (_, text) => {
+      send: async (id, text) => {
+        expect(id).toBe(runSid);
+        expect(id).not.toBe("s");
         sent.push(text);
         state = "running";
       },
@@ -73,13 +78,17 @@ test("one-shot task waits through approvals, consumes only once and keeps the re
     expect(sent).toEqual(["[自动化 · once]\nhello"]);
     expect(db.list("s")[0]).toMatchObject({ nextAt: null, status: "running" });
     expect(() => db.action("s", "once", "run")).toThrow();
-    scheduler.record("s", { k: "turn_end", status: "failed", error: "model unavailable" });
+    scheduler.record(runSid, { k: "turn_end", status: "failed", error: "model unavailable" });
     state = "idle";
     scheduler.tick();
     await Bun.sleep(1);
     expect(sent).toHaveLength(1);
     expect(db.list("s")[0]).toMatchObject({ status: "failed", detail: "model unavailable" });
+    const result = db.receipts()[0];
+    expect(db.output(result.id)).toBe("model unavailable");
     scheduler.archive("s");
+    expect(db.list("s")).toHaveLength(1);
+    scheduler.archive(runSid);
     expect(db.list("s")).toHaveLength(0);
   } finally {
     await scheduler.stop();
@@ -105,4 +114,31 @@ test("reopening preserves a queued task; ambiguous delivery is visible without r
   } finally {
     second.close();
   }
+});
+
+test("legacy schedules migrate once, retain distinct sessions and keep results after deletion", () => {
+  const home = mkdtempSync(join(tmpdir(), "harelay-legacy-"));
+  homes.push(home);
+  const legacy = new Database(join(home, "automations.sqlite"), {create: true});
+  legacy.exec(`CREATE TABLE tasks(sid TEXT,name TEXT,prompt TEXT,startAt INTEGER,everyMinutes INTEGER,
+    nextAt INTEGER,queued INTEGER DEFAULT 0,status TEXT DEFAULT 'ready',lastAt INTEGER,detail TEXT DEFAULT '',PRIMARY KEY(sid,name));
+    INSERT INTO tasks(sid,name,prompt,nextAt,everyMinutes) VALUES('origin','first','hello',123,10),('origin','second','again',123,10)`);
+  legacy.close();
+  const first = new Automations(home);
+  const ids = first.catalog().map(t => t.id);
+  expect(new Set(ids).size).toBe(2);
+  first.close();
+  const db = new Automations(home);
+  try {
+    expect(db.catalog().map(t => t.id)).toEqual(ids);
+    const [key] = db.pending(123);
+    expect(db.claim(key, 123)).toBeTruthy();
+    db.finish(key, "completed", "actual answer");
+    db.action(key.sid, key.name, "delete");
+    db.define(key.sid, {name: key.name, prompt:"new task"});
+    db.action(key.sid, key.name, "run");
+    expect(db.claim(key, 124)).toBeNull();
+    expect(db.receipts()[0].taskId).toBe(key.runSid);
+    expect(db.output(db.receipts()[0].id)).toBe("actual answer");
+  } finally { db.close(); }
 });

@@ -161,6 +161,18 @@ export class SessionManager {
     });
   }
 
+  prepare(runSid: string, name: string, sourceSid: string, context?: Pick<SessionRecord, "harness" | "cwd" | "projectId" | "botId" | "approval" | "model">) {
+    if (this.sessions.has(runSid)) return;
+    const source = context ?? this.reg.session(sourceSid);
+    if (!source) throw new HarelayError("no_session", "找不到任务的工作目录和模型配置");
+    const { harness, cwd, projectId, botId, model, approval } = source;
+    const now = Date.now();
+    this.reg.upsertSession({ id: runSid, title: name, titleLocked: true, automation: true,
+      harness, cwd, projectId, botId, model, approval, createdAt: now, updatedAt: now });
+    this.reg.flush();
+    this.sessions.set(runSid, this.dormant(runSid));
+  }
+
   state(sid: string) { return this.sessions.get(sid)?.state; }
 
   async handoffEvents(sid: string) {

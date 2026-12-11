@@ -60,13 +60,16 @@ export class Agent {
       isAllowedInside: (p) => { const id = botHomeId(realHome, p); return this.registry.bots().some((b) => b.id === id); },
       automationServer: sid => ({command: process.execPath, args: [...cli,"automation-mcp",realHome,sid]}),
       resolveInstructions: (rec) => (rec.botId ? this.registry.bots().find((b) => b.id === rec.botId)?.instructions : undefined),
-      onAttention: notice => this.push.notify(notice),
+      onAttention: notice => {
+        if (notice.kind !== "failure" || !this.registry.session(notice.sid)?.automation) this.push.notify(notice);
+      },
       onArchive: sid => { this.queue.discardSession(sid); this.scheduler.archive(sid); },
       onRecord: (sid,ev) => { this.scheduler.record(sid,ev); this.history.record(sid,ev); },
       onStateChange: sid => { this.indexChanged(); this.queue.schedule(sid); },
       onError: (e) => this.log(`broadcast failed: ${e instanceof Error ? e.message : String(e)}`),
     });
-    this.scheduler = new AutomationScheduler(this.tasks, this.sessions, this.log);
+    this.scheduler = new AutomationScheduler(this.tasks, this.sessions, this.log,
+      () => this.tasksChanged(), sid => { this.indexChanged(); this.push.notify({kind:"automation", sid}); });
     this.queue = new MessageQueue(home, {
       state: sid => this.sessions.state(sid), paired: id => this.isPeer(id),
       send: (sid,text,images) => this.sessions.send(sid,text,images), changed: () => this.indexChanged(),
@@ -163,8 +166,18 @@ export class Agent {
     (this.indexTimer as { unref?: () => void }).unref?.();
   }
 
+  private tasksChanged() {
+    const ids = new Set(this.tasks.catalog().map(task => task.id));
+    for (const rec of this.registry.sessions()) {
+      if (rec.automation && !rec.archived && !ids.has(rec.id)) {
+        void this.sessions.update(rec.id, {archived: true}).catch(e => this.log(String(e)));
+      }
+    }
+    this.indexChanged();
+  }
+
   private index(): Index {
-    return { projects: this.registry.projects().map((p) => ({ ...p, branch: branch(p.path) })), bots: this.registry.bots(), sessions: this.sessionIndex() };
+    return { projects: this.registry.projects().map((p) => ({ ...p, branch: branch(p.path) })), bots: this.registry.bots(), sessions: this.sessionIndex(), tasks: this.tasks.catalog(), results: this.tasks.receipts() };
   }
 
   /** Most recently updated first, at most 300 and ~512 KiB, so the reply fits one relay frame (1 MiB after sealing and base64). */
@@ -318,11 +331,37 @@ export class Agent {
       case "session_update":
         await this.sessions.update(m.sid, { title: m.title, archived: m.archived, model: m.model, approval: m.approval });
         return reply({ t: "index", reqId: m.reqId, index: this.index() });
+      case "task_create": {
+        const project = this.project(m.projectId);
+        this.sessions.adapter(m.harness);
+        this.tasks.define("web-" + crypto.randomUUID(), m, Date.now(), {
+          cwd: project.path, projectId: project.id, harness: m.harness,
+        });
+        this.indexChanged();
+        return reply({t:"index", reqId:m.reqId, index:this.index()});
+      }
+      case "task_get": {
+        const row = this.tasks.get(checkId(m.id));
+        const {sid, runSid, context, ...task} = row;
+        return reply({t:"task_detail", reqId:m.reqId, task});
+      }
+      case "task_action": {
+        const task = this.tasks.get(checkId(m.id));
+        this.tasks.action(task.sid, task.name, m.action, task.runSid);
+        this.tasksChanged();
+        return reply({t:"index", reqId:m.reqId, index:this.index()});
+      }
+      case "task_result":
+        if (!Number.isSafeInteger(m.id)) throw new HarelayError("bad_request","无效的结果编号");
+        return reply({t:"task_output", reqId:m.reqId, body:this.tasks.output(m.id)});
+      case "task_results":
+        if (!Number.isSafeInteger(m.before)) throw new HarelayError("bad_request","无效的结果编号");
+        return reply({t:"task_receipts", reqId:m.reqId, results:this.tasks.receipts(m.before)});
       case "automation_list":
       case "automation_action": {
         const sid = checkId(m.sid);
         if (!this.sessions.state(sid)) throw new HarelayError("no_session","会话不存在");
-        if (m.t === "automation_action") this.tasks.action(sid,m.name,m.action);
+        if (m.t === "automation_action") { this.tasks.action(sid,m.name,m.action); this.tasksChanged(); }
         return reply({t:"automations",reqId:m.reqId,tasks:this.tasks.list(sid)});
       }
       case "search_history":

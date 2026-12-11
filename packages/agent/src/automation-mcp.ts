@@ -14,7 +14,7 @@ const tools: Tool[] = [
   {
     name: "define_task",
     description:
-      "Create or update an automation at the user's request. Its prompt runs in this conversation. Without a schedule it is manual. Only the worker needs to stay running.",
+      "Create or update an automation at the user's request. Each task runs in its own persistent session and delivers its output to the harelay inbox. Include all instructions the task needs in its prompt. Without a schedule it is manual. Only the worker needs to stay running.",
     inputSchema: {
       type: "object",
       properties: {
@@ -39,7 +39,7 @@ const tools: Tool[] = [
   {
     name: "run_task",
     description:
-      "Queue one run of a defined task. It starts after the current turn, when the conversation is idle.",
+      "Queue one run of a defined task. The worker runs it in the dedicated task session.",
     inputSchema: named,
   },
   {

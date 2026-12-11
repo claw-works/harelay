@@ -48,17 +48,17 @@ export type HarnessEvent =
 
 export interface Project { id: string; name: string; path: string; color: string; createdAt: number }
 export interface Bot { id: string; name: string; avatar: string; color: string; harness: string; instructions: string; mainSessionId?: string; createdAt: number; model?: string; approval?: ApprovalLevel }
-export interface SessionRecord { id: string; harness: string; cwd: string; projectId?: string; botId?: string; title: string; titleLocked?: boolean; lastFailure?: string; handoffId?: string; resumeId?: string; createdAt: number; updatedAt: number; archived?: boolean; model?: string; approval?: ApprovalLevel }
+export interface SessionRecord { automation?: true; id: string; harness: string; cwd: string; projectId?: string; botId?: string; title: string; titleLocked?: boolean; lastFailure?: string; handoffId?: string; resumeId?: string; createdAt: number; updatedAt: number; archived?: boolean; model?: string; approval?: ApprovalLevel }
 /** On the wire a session is always identified by `sid`. */
 /** `epoch` names the agent's event ring for the session: fixed for the agent process, new after an agent restart (seqs restart too). */
 export interface HistoryHit { sid: string; id: number; title: string; role: "user" | "assistant"; snippet: string }
 export interface QueueEntry { id: string; text: string; imageCount: number; state: "waiting" | "sending" | "failed"; error: string }
 export type IndexSession = Omit<SessionRecord, "id"> & { sid: string; queue?: QueueEntry[]; approvals?: { id: string; tool: string; summary: string }[]; state: SessionState; lastSeq: number; epoch: string };
-export interface Index { projects: (Project & { branch?: string })[]; bots: Bot[]; sessions: IndexSession[] }
+export interface Index { tasks?: TaskSummary[]; results?: TaskReceipt[]; projects: (Project & { branch?: string })[]; bots: Bot[]; sessions: IndexSession[] }
 
 export interface BrowserPushSubscription { endpoint: string; keys: { p256dh: string; auth: string } }
 export interface PushSettings { publicKey: string; enabled: boolean; binding?: string }
-export type AttentionNotice = { kind: "approval"; sid: string; approvalId: string } | { kind: "failure"; sid: string };
+export type AttentionNotice = { kind: "approval"; sid: string; approvalId: string } | { kind: "failure"; sid: string } | { kind: "automation"; sid: string };
 
 export interface SessionInfo { id: string; title: string; cwd: string; updatedAt: number }
 export type LiveSession = IndexSession;
@@ -81,7 +81,15 @@ export interface AutomationTask {
   detail: string;
 }
 
+export type TaskSummary = Pick<AutomationTask, "name" | "status" | "nextAt" | "queued"> & { id: string };
+export type TaskReceipt = { id: number; taskId: string; name: string; at: number; status: "completed" | "interrupted" | "failed"; preview: string };
+
 export type PhoneToAgent =
+  | { t: "task_create"; reqId: string; projectId: string; harness: string; name: string; prompt: string; at?: string; everyMinutes?: number }
+  | { t: "task_get"; reqId: string; id: string }
+  | { t: "task_action"; reqId: string; id: string; action: "run" | "delete" }
+  | { t: "task_result"; reqId: string; id: number }
+  | { t: "task_results"; reqId: string; before: number }
   | { t: "automation_list"; reqId: string; sid: string }
   | { t: "automation_action"; reqId: string; sid: string; name: string; action: "run" | "delete" }
   | { t: "pair_request"; token: string; name: string }
@@ -127,6 +135,9 @@ export type ErrorCode =
   | "forbidden" | "conflict" | "too_large" | "not_git";
 
 export type AgentToPhone =
+  | { t: "task_detail"; reqId: string; task: AutomationTask }
+  | { t: "task_output"; reqId: string; body: string }
+  | { t: "task_receipts"; reqId: string; results: TaskReceipt[] }
   | { t: "automations"; reqId: string; tasks: AutomationTask[] }
   | { t: "pair_ok"; agentName: string }
   | { t: "search_hits"; reqId: string; hits: HistoryHit[]; unavailable: number; next?: number; before?: number }
