@@ -26,35 +26,4 @@ export function projectChoiceKey(sourceAgent: string, project: string, target: s
 }
 
 /** A shared draft opens the confirmation form; reading a link cannot dispatch a task. */
-export interface TransferPreset {
-  id: string;
-  target: string;
-  project: string;
-  title: string;
-  text: string;
-  commit?: string;
-}
-export const preparedTransfer = signal<{ agentId: string; sid: string; preset: TransferPreset } | null>(null);
-export function readTransferPreset(params: URLSearchParams): TransferPreset | undefined {
-  const id = params.get("transfer"),
-    target = params.get("target"),
-    project = params.get("project");
-  const title = params.get("title"),
-    text = params.get("text"),
-    commit = params.get("commit") || undefined;
-  if (
-    !id ||
-    !/^[a-f0-9-]{32,40}$/.test(id) ||
-    !target ||
-    !/^[A-Za-z0-9_-]{43}$/.test(target) ||
-    !project ||
-    project.length > 128 ||
-    !title?.trim() ||
-    title.length > 80 ||
-    !text?.trim() ||
-    text.length > 48000 ||
-    (commit && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit))
-  )
-    return;
-  return { id, target, project, title, text, commit };
-}
+export const preparedTransfer = signal<{ agentId: string; sid: string; id: string } | null>(null);

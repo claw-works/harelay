@@ -92,6 +92,9 @@ export type TaskSummary = Pick<AutomationTask, "name" | "status" | "nextAt" | "q
 export type TaskAction = "run" | "delete" | "pause" | "resume";
 export type TaskReceipt = { id: number; taskId: string; name: string; at: number; status: "completed" | "interrupted" | "failed"; preview: string; imageCount?: number; kind?: "task" | "images" };
 
+export interface TransferDraft {
+  id: string; target: string; project: string; title: string; text: string; commit?: string;
+}
 export interface Transfer {
   id: string; sourceAgent: DeviceId; sourceSid: string;
   targetAgent: DeviceId; project: string; harness: string; existingSid?: string;
@@ -104,6 +107,7 @@ export interface TransferReceipt {
 export type TransferCard = Omit<Transfer, "text"> & TransferReceipt;
 
 export type PhoneToAgent =
+  | { t: "transfer_template"; reqId: string; sid: string; id: string }
   | { t: "transfer_save" | "transfer_receive"; reqId: string; transfer: Transfer }
   | { t: "transfer_status" | "transfer_draft"; reqId: string; id: string }
   | { t: "transfer_note"; reqId: string; id: string; receipt: TransferReceipt }
@@ -161,6 +165,7 @@ export type ErrorCode =
   | "forbidden" | "conflict" | "too_large" | "not_git";
 
 export type AgentToPhone =
+  | { t: "transfer_template_details"; reqId: string; draft: TransferDraft }
   | { t: "transfer_cards"; reqId: string; cards: TransferCard[]; more: boolean }
   | { t: "transfer_details"; reqId: string; transfer: Transfer }
   | { t: "transfer_receipt"; reqId: string; receipt: TransferReceipt }

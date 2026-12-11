@@ -3,7 +3,7 @@ import { ready } from "@harelay/protocol";
 import { initApp, store } from "./app";
 import { App } from "./ui/App";
 import { match, navigate } from "./router";
-import { readTransferPreset, preparedTransfer } from "./lib/transfers";
+import { preparedTransfer } from "./lib/transfers";
 import { approvalFocus } from "./ui/Inbox";
 import { openSession, wide } from "./ui/desktop/state";
 import "./styles.css";
@@ -12,7 +12,8 @@ await ready;
 initApp();
 function openNotice(url: URL) {
   const params = new URLSearchParams(url.hash.slice(1));
-  const preset = readTransferPreset(params);
+  const idParam = params.get("transfer");
+  const preset = idParam && /^[a-f0-9-]{32,40}$/.test(idParam) ? idParam : undefined;
   if (!params.has("notice") && !preset) return;
   const session = match("/s/:agentId/:sid", url.pathname);
   if (!session || !store.agents.peek()[session.agentId]) {
@@ -20,7 +21,7 @@ function openNotice(url: URL) {
     return;
   }
   const { agentId, sid } = session;
-  if (preset) preparedTransfer.value = {agentId,sid,preset};
+  if (preset) preparedTransfer.value = {agentId,sid,id:preset};
   const id = params.get("approval");
   approvalFocus.value = id ? { agentId, sid, id } : null;
   store.setActiveAgent(agentId);

@@ -27,6 +27,11 @@ const real = (p: string) => {
 };
 const lexists = (p: string) => { try { lstatSync(p); return true; } catch { return false; } };
 
+export async function commitAt(dir: string) {
+    const result = await git(dir, ["rev-parse", "--verify", "HEAD^{commit}"], {cap:256}).catch(() => null);
+    return result?.out.trim() || undefined;
+  }
+
 export class Workspace {
   private realHome: string;
   constructor(private o: { home: string; registry: WorkspaceRegistry }) { this.realHome = realpathSync(o.home); }
@@ -195,10 +200,6 @@ export class Workspace {
     return { branch, entries: entries.slice(0, MAX_ENTRIES), truncated: capped || entries.length > MAX_ENTRIES };
   }
 
-  async commitAt(dir: string) {
-    const result = await git(dir, ["rev-parse", "--verify", "HEAD^{commit}"], {cap:256}).catch(() => null);
-    return result?.out.trim() || undefined;
-  }
   async hasCommit(root: WsRoot, commit: string) {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) return false;
     return git(this.root(root), ["cat-file", "-e", commit + "^{commit}"], {cap:256}).then(() => true, () => false);
@@ -212,7 +213,7 @@ export class Workspace {
     const dest = join(base,id);
     if (lexists(dest)) {
       const common = (cwd: string) => git(cwd,["rev-parse","--path-format=absolute","--git-common-dir"]).then(r => r.out.trim());
-      if (await this.commitAt(dest) !== commit || await common(dest) !== await common(dir))
+      if (await commitAt(dest) !== commit || await common(dest) !== await common(dir))
         throw err("conflict","已有转交工作目录与目标版本不匹配");
     } else {
       await git(dir,["worktree","add","--detach",dest,commit]);
@@ -222,7 +223,7 @@ export class Workspace {
 
   async handoffGit(cwd: string) {
     const status = await this.statusAt(cwd);
-    const commit = await this.commitAt(cwd);
+    const commit = await commitAt(cwd);
     const commits = await git(cwd, ["log","-4","--format=%h %s","--","."], {cap:4096}).catch(() => null);
     const text = [`工作区改动（${status.branch ?? "HEAD"}）`, ...status.entries.slice(0,40).map(e => e.status + " " + (e.path.length > 360 ? e.path.slice(0,360) + "…" : e.path)),
       ...(!status.entries.length ? ["工作区干净"] : []), ...(status.entries.length > 40 ? ["…"] : []),

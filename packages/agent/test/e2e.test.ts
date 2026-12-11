@@ -841,7 +841,21 @@ test("cross-worker transfer pins a commit and returns only the delegated turn, e
   const commit = git("rev-parse","HEAD");
   const project = target.agent.registry.addProject({path:dir});
   const {sid} = await source.agent.sessions.start("fake",dir);
-  const transfer = {id:crypto.randomUUID(),sourceAgent:source.agentId,sourceSid:sid,targetAgent:target.agentId,
+  const mcp = new Client({name:"transfer-test",version:"1"});
+  const config = (source.fake.started[0] as HarnessStart).automation!;
+  let draftId: string;
+  try {
+    await mcp.connect(new StdioClientTransport(config));
+    const result = await mcp.callTool({name:"prepare_transfer",arguments:{target:"transfer-target",project:project.name,title:"Mac compatibility",text:"Check the runtime"}});
+    const content = result.content as {text:string}[];
+    const link = new URL(JSON.parse(content[0].text).url);
+    draftId = new URLSearchParams(link.hash.slice(1)).get("transfer")!;
+    expect(link.pathname).toBe("/s/"+source.agentId+"/"+sid);
+    expect(link.href).not.toContain("runtime");
+    expect(await p.request(source.agentId,{t:"transfer_template",id:draftId,sid})).toMatchObject({draft:{commit,title:"Mac compatibility"}});
+    expect(await p.request(source.agentId,{t:"transfer_template",id:draftId,sid:"other"})).toMatchObject({code:"not_found"});
+  } finally { await mcp.close(); }
+  const transfer = {id:draftId,sourceAgent:source.agentId,sourceSid:sid,targetAgent:target.agentId,
     project:project.id,harness:"fake",title:"Mac compatibility",text:"Check the runtime",commit};
   const save = await p.request(source.agentId,{t:"transfer_save",transfer});
   expect(save).toMatchObject({receipt:{state:"pending"}});

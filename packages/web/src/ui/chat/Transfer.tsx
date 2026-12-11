@@ -1,8 +1,8 @@
-import type { Transfer } from "@harelay/protocol";
+import type { Transfer, TransferDraft } from "@harelay/protocol";
 import { useEffect, useState } from "preact/hooks";
 import { getNet, store } from "../../app";
 import { agentReady, type SessionView } from "../../lib/store";
-import { deliverTransfer, projectChoiceKey, transferChanged, type TransferPreset } from "../../lib/transfers";
+import { deliverTransfer, projectChoiceKey, transferChanged } from "../../lib/transfers";
 import { Dialog, useAction } from "../desktop/dialogs/Dialog";
 
 export function TransferDialog({
@@ -11,17 +11,18 @@ export function TransferDialog({
   onClose,
 }: {
   session: SessionView;
-  preset?: TransferPreset;
+  preset?: TransferDraft;
   onClose: () => void;
 }) {
   const agents = store.agents.value;
   const source = agents[session.agentId];
   const others = Object.values(agents).filter((a) => a.id !== source.id);
-  const [targetId, setTarget] = useState(preset?.target || others.find(agentReady)?.id || others[0]?.id || "");
+  const [chosenTarget, setTarget] = useState("");
+  const matching = others.filter((a) => a.id === preset?.target || a.name === preset?.target);
+  const targetId =
+    chosenTarget ||
+    (preset ? (matching.length === 1 ? matching[0].id : "") : others.find(agentReady)?.id || others[0]?.id || "");
   const target = agents[targetId];
-  useEffect(() => {
-    if (!targetId && others.length) setTarget(others[0].id);
-  }, [targetId, others.length]);
   const [id] = useState(() => preset?.id || crypto.randomUUID());
   const [title, setTitle] = useState(preset?.title || "");
   const [text, setText] = useState(preset?.text || "");
@@ -143,6 +144,7 @@ export function TransferDialog({
               setHarness("");
             }}
           >
+            {!targetId && <option value="">选择目标工作机</option>}
             {others.map((a) => (
               <option key={a.id} value={a.id}>
                 {a.name}
@@ -224,6 +226,45 @@ export function TransferDialog({
           {err}
         </div>
       )}
+    </Dialog>
+  );
+}
+
+export function PreparedTransfer({ session, id, onClose }: { session: SessionView; id: string; onClose: () => void }) {
+  const agent = store.agents.value[session.agentId];
+  const online = agentReady(agent);
+  const [draft, setDraft] = useState<TransferDraft>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!online || !agent.transfers) return;
+    let active = true;
+    void getNet()
+      .request(agent.id, { t: "transfer_template", sid: session.sid, id })
+      .then((r) => {
+        if (r.t !== "transfer_template_details") throw Error("无法读取转交草稿");
+        if (active) setDraft(r.draft);
+      })
+      .catch((e) => {
+        if (active) setError(String(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, [online, agent.transfers, agent.id, session.sid, id]);
+  if (draft) return <TransferDialog session={session} preset={draft} onClose={onClose} />;
+  return (
+    <Dialog
+      title="转交任务草稿"
+      onClose={onClose}
+      footer={
+        <button type="button" class="dk-btn ghost" onClick={onClose}>
+          关闭
+        </button>
+      }
+    >
+      <div role="status">
+        {error || (!online ? "等待来源工作机上线…" : agent.transfers ? "正在读取草稿…" : "请更新并重启来源工作机。")}
+      </div>
     </Dialog>
   );
 }

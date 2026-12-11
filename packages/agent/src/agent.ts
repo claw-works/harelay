@@ -13,10 +13,11 @@ import { Registry } from "./registry";
 import { SessionManager } from "./session-manager";
 import { BrowserPush } from "./browser-push";
 import { HistorySearch } from "./history-search";
+import { getTransferDraft } from "./transfer-draft";
 import { checkTransfer } from "./transfers";
 import { handoffText } from "./handoff";
 import { MessageQueue } from "./message-queue";
-import { Workspace } from "./workspace";
+import { commitAt, Workspace } from "./workspace";
 import { loadConfig, loadIdentity, loadPeers, peersStamp, type Config, type Peer } from "./store";
 
 import { Automations, AutomationScheduler } from "./automations";
@@ -278,7 +279,7 @@ export class Agent {
       if (!rec || rec.archived || rec.automation || rec.harness !== t.harness ||
         !(rec.projectId === project.id || (!rec.projectId && rec.cwd === project.path)))
         throw new HarelayError("conflict","接手会话与所选项目或 harness 不匹配");
-      if (t.commit && await this.workspace.commitAt(rec.cwd) !== t.commit)
+      if (t.commit && await commitAt(rec.cwd) !== t.commit)
         throw new HarelayError("conflict","已有会话检出的提交与任务不同。请切换到目标提交，或选新建会话。");
       return rec.id;
     }
@@ -432,6 +433,8 @@ export class Agent {
         if (!session || session.archived) throw new HarelayError("no_session", "会话不存在");
         return reply({ t: "message_text", reqId: m.reqId, ...this.history.message(m.sid, m.id, m.query) });
       }
+      case "transfer_template":
+        return reply({t:"transfer_template_details",reqId:m.reqId,draft:getTransferDraft(this.home,checkId(m.sid),checkId(m.id))});
       case "transfer_save": {
         const t = checkTransfer(m.transfer);
         if (t.sourceAgent !== this.deviceId || !this.registry.session(t.sourceSid) || this.registry.session(t.sourceSid)?.archived)

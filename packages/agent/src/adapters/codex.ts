@@ -119,7 +119,7 @@ export class CodexAdapter implements HarnessAdapter {
     if (method === "mcpServer/elicitation/request" && s?.automation && params.serverName === "harelay_automation"
       && params.mode === "form" && params._meta?.codex_approval_kind === "mcp_tool_call"
       && params.requestedSchema?.type === "object" && !Object.keys(params.requestedSchema.properties ?? {}).length
-      && ["define_task","list_tasks","run_task","delete_task","send_images"].includes(params._meta.tool_name)) {
+      && ["define_task","list_tasks","run_task","delete_task","send_images","prepare_transfer"].includes(params._meta.tool_name)) {
       const action = await s.askAutomation(params._meta.tool_name,params._meta.tool_params);
       return { action, content: action === "accept" ? {} : null, _meta: null };
     }

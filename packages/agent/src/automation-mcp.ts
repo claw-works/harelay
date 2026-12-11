@@ -3,6 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import { MAX_IMAGES_PER_MESSAGE } from "@harelay/protocol";
 import { readInboxImages } from "./inbox-images";
+import { prepareTransfer } from "./transfer-draft";
 import { Automations } from "./automations";
 
 const name = { type: "string", description: "A task name unique within this conversation." } as const;
@@ -13,6 +14,16 @@ const named: Tool["inputSchema"] = {
   additionalProperties: false,
 };
 const tools: Tool[] = [
+  {
+    name: "prepare_transfer",
+    description: "Prepare a task handoff to a project on another harelay worker. Return the review link to the user to send from their paired browser. Only a receiver acknowledgement confirms delivery.",
+    inputSchema: {type:"object", properties:{
+      target:{type:"string",description:"Target worker name or device ID."},
+      project:{type:"string",description:"Registered project name on the target."},
+      title:{type:"string",maxLength:80}, text:{type:"string",description:"Task, relevant context and acceptance criteria."},
+      commit:{type:"string",description:"Optional full Git commit hash. Defaults to the source session HEAD."},
+    },required:["target","project","title","text"],additionalProperties:false},
+  },
   {
     name: "define_task",
     description:
@@ -79,6 +90,10 @@ export async function serveAutomationTools(home: string, sid: string, cwd?: stri
     const args = params.arguments ?? {};
     try {
       switch (params.name) {
+        case "prepare_transfer": {
+          const draft = await prepareTransfer(home,sid,cwd,args);
+          return {content:[{type:"text",text:JSON.stringify(draft)}]};
+        }
         case "send_images": {
           if (!cwd) throw Error("请更新工作机并重新打开会话，以发送图片");
           const files = readInboxImages(cwd, args.paths);
