@@ -3,7 +3,15 @@ import { openPrivateDatabase } from "./store";
 import type { ChatImage, QueueEntry, SessionState } from "@harelay/protocol";
 import { HarelayError } from "./errors";
 
-interface Row { id: string; sid: string; sender: string; text: string; images: string; state: string; error: string }
+interface Row {
+  id: string;
+  sid: string;
+  sender: string;
+  text: string;
+  images: string;
+  state: string;
+  error: string;
+}
 interface QueueHost {
   state(sid: string): SessionState | undefined;
   paired(id: string): boolean;
@@ -17,7 +25,10 @@ export class MessageQueue {
   private running = false;
   private again = new Set<string>();
   private drains = new Map<string, Promise<void>>();
-  constructor(home: string, private host: QueueHost) {
+  constructor(
+    home: string,
+    private host: QueueHost,
+  ) {
     this.db = openPrivateDatabase(home, "queue.sqlite");
     this.db.exec(`PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS messages (
@@ -43,8 +54,12 @@ export class MessageQueue {
   }
   pending(): Map<string, QueueEntry[]> {
     const bySession = new Map<string, QueueEntry[]>();
-    const rows = this.db.query<QueueEntry & { sid: string }, []>(`SELECT sid, id, substr(text,1,120) AS text, imageCount, state, error
-      FROM messages WHERE state!='done' ORDER BY rowid`).all();
+    const rows = this.db
+      .query<QueueEntry & { sid: string }, []>(
+        `SELECT sid, id, substr(text,1,120) AS text, imageCount, state, error
+      FROM messages WHERE state!='done' ORDER BY rowid`,
+      )
+      .all();
     for (const { sid, ...entry } of rows) {
       const entries = bySession.get(sid) ?? [];
       entries.push(entry);
@@ -53,59 +68,93 @@ export class MessageQueue {
     return bySession;
   }
   entries(sid: string): QueueEntry[] {
-    return this.db.query<QueueEntry,[string]>(`SELECT id, substr(text,1,120) AS text, imageCount, state, error
-      FROM messages WHERE sid=? AND state!='done' ORDER BY rowid`).all(sid);
+    return this.db
+      .query<QueueEntry, [string]>(
+        `SELECT id, substr(text,1,120) AS text, imageCount, state, error
+      FROM messages WHERE sid=? AND state!='done' ORDER BY rowid`,
+      )
+      .all(sid);
   }
   add(sid: string, sender: string, id: string, text: string, images: ChatImage[]) {
-    if (typeof id !== "string" || !/^[\w-]{16,80}$/.test(id) || typeof text !== "string" || (!text.trim() && !images.length))
+    if (
+      typeof id !== "string" ||
+      !/^[\w-]{16,80}$/.test(id) ||
+      typeof text !== "string" ||
+      (!text.trim() && !images.length)
+    )
       throw new HarelayError("bad_request", "排队消息无效");
-    const existing = this.db.query<Pick<Row,"sid"|"sender">,[string]>("SELECT sid,sender FROM messages WHERE id=?").get(id);
+    const existing = this.db
+      .query<Pick<Row, "sid" | "sender">, [string]>("SELECT sid,sender FROM messages WHERE id=?")
+      .get(id);
     if (existing) {
       if (existing.sid !== sid || existing.sender !== sender) throw new HarelayError("conflict", "消息编号已使用");
       return;
     }
     if (!this.host.state(sid)) throw new HarelayError("no_session", "会话不存在");
-    this.db.run("DELETE FROM messages WHERE state='done' AND created < ?", [Date.now()-30*86400_000]);
-    const count = this.db.query<{n:number},[]>("SELECT count(*) AS n FROM messages WHERE state!='done'").get()!.n;
+    this.db.run("DELETE FROM messages WHERE state='done' AND created < ?", [Date.now() - 30 * 86400_000]);
+    const count = this.db.query<{ n: number }, []>("SELECT count(*) AS n FROM messages WHERE state!='done'").get()!
+      .n;
     if (count >= 128 || this.entries(sid).length >= 24) throw new HarelayError("busy", "工作机的消息队列已满");
-    this.db.run("INSERT INTO messages(id,sid,sender,text,images,imageCount,state,created) VALUES (?,?,?,?,?,?,'waiting',?)",
-      [id,sid,sender,text,JSON.stringify(images),images.length,Date.now()]);
+    this.db.run(
+      "INSERT INTO messages(id,sid,sender,text,images,imageCount,state,created) VALUES (?,?,?,?,?,?,'waiting',?)",
+      [id, sid, sender, text, JSON.stringify(images), images.length, Date.now()],
+    );
     this.host.changed();
     this.schedule(sid);
   }
   edit(sid: string, id: string, retry: boolean) {
     const result = retry
-      ? this.db.run("UPDATE messages SET state='waiting', error='' WHERE sid=? AND id=? AND state='failed'", [sid,id])
-      : this.db.run("UPDATE messages SET state='done', text='', images='[]' WHERE sid=? AND id=? AND state IN ('waiting','failed')", [sid,id]);
+      ? this.db.run("UPDATE messages SET state='waiting', error='' WHERE sid=? AND id=? AND state='failed'", [
+          sid,
+          id,
+        ])
+      : this.db.run(
+          "UPDATE messages SET state='done', text='', images='[]' WHERE sid=? AND id=? AND state IN ('waiting','failed')",
+          [sid, id],
+        );
     if (!result.changes) throw new HarelayError("conflict", "消息状态已变化，请刷新队列");
     this.host.changed();
     this.schedule(sid);
   }
   schedule(sid: string) {
     if (!this.running) return;
-    if (this.drains.has(sid)) { this.again.add(sid); return; }
-    const task = Promise.resolve().then(() => this.drain(sid)).finally(() => {
-      this.drains.delete(sid);
-      if (this.again.delete(sid)) this.schedule(sid);
-    });
+    if (this.drains.has(sid)) {
+      this.again.add(sid);
+      return;
+    }
+    const task = Promise.resolve()
+      .then(() => this.drain(sid))
+      .finally(() => {
+        this.drains.delete(sid);
+        if (this.again.delete(sid)) this.schedule(sid);
+      });
     this.drains.set(sid, task);
   }
   private async drain(sid: string) {
     while (this.running) {
-      const row = this.db.query<Row,[string]>("SELECT * FROM messages WHERE sid=? AND state!='done' ORDER BY rowid LIMIT 1").get(sid);
+      const row = this.db
+        .query<Row, [string]>("SELECT * FROM messages WHERE sid=? AND state!='done' ORDER BY rowid LIMIT 1")
+        .get(sid);
       if (!row || row.state !== "waiting") return;
       const state = this.host.state(sid);
-      if (!state) { this.discardSession(sid); return; }
+      if (!state) {
+        this.discardSession(sid);
+        return;
+      }
       if (state === "running" || state === "waiting_approval") return;
       this.db.run("UPDATE messages SET state='sending' WHERE id=?", [row.id]);
       try {
         if (!this.host.paired(row.sender)) throw Error("发送设备已解除配对");
         if (state !== "idle" && state !== "dormant") throw Error("会话已关闭，请先恢复会话");
-        await this.host.send(sid,row.text,JSON.parse(row.images));
+        await this.host.send(sid, row.text, JSON.parse(row.images));
         this.db.run("UPDATE messages SET state='done', text='', images='[]' WHERE id=?", [row.id]);
       } catch (e) {
         const busy = e instanceof HarelayError && e.code === "busy";
-        this.db.run("UPDATE messages SET state=?, error=? WHERE id=? AND state='sending'", [busy ? "waiting" : "failed", busy ? "" : String(e).slice(0,300), row.id]);
+        this.db.run("UPDATE messages SET state=?, error=? WHERE id=? AND state='sending'", [
+          busy ? "waiting" : "failed",
+          busy ? "" : String(e).slice(0, 300),
+          row.id,
+        ]);
         this.host.changed();
         return;
       }
