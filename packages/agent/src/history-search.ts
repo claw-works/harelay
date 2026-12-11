@@ -5,13 +5,6 @@ import type { HarnessEvent, HistoryHit, SessionRecord } from "@harelay/protocol"
 import { HarelayError } from "./errors";
 import type { HarnessAdapter } from "./adapters/types";
 
-interface Message {
-  id: number;
-  sid: string;
-  role: "user" | "assistant";
-  body: string;
-}
-
 /** The worker indexes message bodies only. Replay and live delivery of the same text share a result. */
 export class HistorySearch {
   private db: Database;
@@ -25,7 +18,7 @@ export class HistorySearch {
         UNIQUE(sid,role,digest));
       CREATE TABLE IF NOT EXISTS imported (sid TEXT PRIMARY KEY, resume TEXT NOT NULL);`);
   }
-  private put(sid: string, role: Message["role"], body: string) {
+  private put(sid: string, role: HistoryHit["role"], body: string) {
     if (!body.trim()) return;
     const digest = createHash("sha256").update(body).digest("hex");
     this.db.run("INSERT OR IGNORE INTO bodies(sid,role,digest,body) VALUES(?,?,?,?)", [sid, role, digest, body]);
@@ -96,22 +89,14 @@ export class HistorySearch {
         unavailable++;
       }
       const rows = this.db
-        .query<Message & { pos: number }, [string, string, number]>(
-          `SELECT id,sid,role,body,instr(lower(body),lower(?1)) AS pos
-        FROM bodies WHERE sid=?2 AND pos>0 AND id<?3 ORDER BY id DESC LIMIT 21`,
+        .query<Omit<HistoryHit, "title">, [string, string, number]>(
+          `SELECT id, sid, role, substr(body, max(1, pos - 64), 64 + length(?1) + 120) AS snippet
+             FROM (SELECT id, sid, role, body, instr(lower(body), lower(?1)) AS pos
+                   FROM bodies WHERE sid=?2 AND id<?3)
+            WHERE pos > 0 ORDER BY id DESC LIMIT 21`,
         )
         .all(query.trim(), s.id, (i === 0 ? before : undefined) ?? Number.MAX_SAFE_INTEGER);
-      for (const r of rows.slice(0, 20)) {
-        // SQLite counts Unicode characters, as opposed to JavaScript UTF-16 code units.
-        const chars = Array.from(r.body);
-        hits.push({
-          sid: s.id,
-          id: r.id,
-          title: s.title,
-          role: r.role,
-          snippet: chars.slice(Math.max(0, r.pos - 65), r.pos + 150).join(""),
-        });
-      }
+      for (const row of rows.slice(0, 20)) hits.push({ ...row, title: s.title });
       if (rows.length > 20) return { hits, unavailable, next: offset + i, before: rows[19].id };
       if (
         s.resumeId &&
@@ -125,10 +110,14 @@ export class HistorySearch {
   message(sid: string, id: number, query: string) {
     if (!Number.isSafeInteger(id) || typeof query !== "string" || query.length > 160)
       throw new HarelayError("bad_request", "无效的消息");
-    const row = this.db.query<Message, [string, number]>("SELECT * FROM bodies WHERE sid=? AND id=?").get(sid, id);
+    const row = this.db
+      .query<{ text: string; truncated: number }, [string, string, number]>(
+        `SELECT substr(body, min(max(1, length(body) - 23999), max(1, instr(lower(body), lower(?1)) - 8000)), 24000) AS text,
+              length(body) > 24000 AS truncated
+         FROM bodies WHERE sid=?2 AND id=?3`,
+      )
+      .get(query, sid, id);
     if (!row) throw new HarelayError("not_found", "找不到这条消息");
-    const pos = Math.max(0, row.body.toLowerCase().indexOf(query.toLowerCase()));
-    const start = Math.max(0, pos - 8000);
-    return { text: row.body.slice(start, start + 24000), truncated: start > 0 || row.body.length > 24000 };
+    return { text: row.text, truncated: !!row.truncated };
   }
 }
