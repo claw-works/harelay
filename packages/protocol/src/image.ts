@@ -44,3 +44,12 @@ export interface InboxImage {
   caption: string;
   available: boolean;
 }
+
+export function rasterImageType(bytes: Uint8Array): InboxImage["mimeType"] | undefined {
+  const starts = (signature: number[], offset = 0) => signature.every((b, i) => bytes[offset + i] === b);
+  if (starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "image/png";
+  if (starts([0xff, 0xd8, 0xff])) return "image/jpeg";
+  const tag = (start: number, end: number) => String.fromCharCode(...bytes.subarray(start, end));
+  if (tag(0, 4) === "RIFF" && tag(8, 12) === "WEBP") return "image/webp";
+  if (["GIF87a", "GIF89a"].includes(tag(0, 6))) return "image/gif";
+}

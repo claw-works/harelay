@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, readFileSync, realp
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAX_DIFF, Workspace, type WorkspaceRegistry } from "../src/workspace";
+import { FILE_PREVIEW_CHUNK_BYTES } from "@harelay/protocol";
 import { HarelayError } from "../src/errors";
 
 const code = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e) { return e instanceof HarelayError ? e.code : String(e); } };
@@ -126,6 +127,17 @@ describe("path safety", () => {
 });
 
 describe("read / write", () => {
+  test("preview ranges stay inside the root and cannot mix file versions", () => {
+    expect(() => ws.readPreview(P, "link-out/secret.txt", { offset: 0 })).toThrow();
+    expect(() => ws.readPreview(P, "src", { offset: 0 })).toThrow();
+    const path = join(proj, "changing.bin");
+    writeFileSync(path, Buffer.alloc(FILE_PREVIEW_CHUNK_BYTES + 1));
+    const first = ws.readPreview(P, "changing.bin", { offset: 0 });
+    expect(() => ws.readPreview(P, "changing.bin", { offset: 1, version: first.version })).toThrow();
+    expect(() => ws.readPreview(P, "changing.bin", { offset: FILE_PREVIEW_CHUNK_BYTES })).toThrow();
+    writeFileSync(path, Buffer.alloc(FILE_PREVIEW_CHUNK_BYTES + 2));
+    expect(() => ws.readPreview(P, "changing.bin", { offset: FILE_PREVIEW_CHUNK_BYTES, version: first.version })).toThrow(/已更改/);
+  });
   test("list sorts dirs first, reports kinds", async () => {
     const { entries, truncated } = await ws.list(P, "");
     expect(truncated).toBe(false);

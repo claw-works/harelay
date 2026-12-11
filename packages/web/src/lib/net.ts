@@ -1,6 +1,6 @@
 import { effect } from "@preact/signals-core";
 import {
-  PeerCrypto, RelayClient, deviceIdOf, publicKeyOf,
+  FILE_PREVIEW_CHUNK_BYTES, MAX_FILE_PREVIEW_BYTES, PeerCrypto, RelayClient, deviceIdOf, publicKeyOf, rasterImageType, sodium,
   type AgentToPhone, type ApprovalLevel, type ChatImage, type Decision, type DeviceId, type ErrorCode, type Identity, type Index, type ModelInfo, type PairPayload, type PhoneToAgent, type WsRoot,
 } from "@harelay/protocol";
 import { tabKey } from "./desktop";
@@ -12,6 +12,7 @@ export { HISTORY_PAGE_SIZE } from "./transcript-cache";
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 export type Req = DistributiveOmit<Extract<PhoneToAgent, { reqId: string }>, "reqId">;
+type FilePreview = { size: number; hash: string; binary: boolean; content?: string; imageSrc?: string };
 
 export class RequestError extends Error {
   constructor(readonly code: ErrorCode | "timeout" | "offline", message: string) {
@@ -350,10 +351,37 @@ export class Net {
     if (r.t !== "fs_entries") throw new RequestError("internal", "意外的回复");
     return r;
   }
-  async fsRead(agentId: DeviceId, root: WsRoot, path: string) {
-    const r = await this.request(agentId, { t: "fs_read", root, path });
-    if (r.t !== "fs_file") throw new RequestError("internal", "意外的回复");
-    return r;
+  async fsRead(agentId: DeviceId, root: WsRoot, path: string, signal?: AbortSignal): Promise<FilePreview> {
+    const parts: string[] = [];
+    let offset = 0, size = 0, version: string | undefined;
+    do {
+      signal?.throwIfAborted();
+      const r = await this.request(agentId, { t: "fs_read", root, path, preview: { offset, version } });
+      signal?.throwIfAborted();
+      if (r.t === "fs_file" && offset === 0) return r; // older worker
+      if (r.t !== "fs_preview_chunk" || !Number.isSafeInteger(r.size) || r.size < 0 || r.size > MAX_FILE_PREVIEW_BYTES
+        || r.offset !== offset || typeof r.version !== "string" || !r.version
+        || (offset > 0 && (r.size !== size || r.version !== version)))
+        throw new RequestError("internal", "文件预览回复无效");
+      size = r.size;
+      version = r.version;
+      const length = Math.min(size - offset, FILE_PREVIEW_CHUNK_BYTES);
+      if (typeof r.data !== "string" || r.data.length !== 4 * Math.ceil(length / 3))
+        throw new RequestError("internal", "文件传输不完整");
+      parts.push(r.data);
+      offset += length;
+    } while (offset < size);
+    const data = parts.join("");
+    const bytes = sodium.from_base64(data, sodium.base64_variants.ORIGINAL);
+    if (bytes.length !== size) throw new RequestError("internal", "文件传输不完整");
+    const hash = sodium.to_hex(sodium.crypto_hash_sha256(bytes));
+    const mime = rasterImageType(bytes);
+    if (mime) return { size, hash, binary: true, imageSrc: `data:${mime};base64,${data}` };
+    let content: string | undefined;
+    if (!bytes.subarray(0, 8000).includes(0)) {
+      try { content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); } catch {}
+    }
+    return { size, hash, binary: content === undefined, content };
   }
   /** `baseHash`: the hash read before editing; the agent answers `conflict` if the file changed since. */
   async fsWrite(agentId: DeviceId, root: WsRoot, path: string, content: string, baseHash?: string) {

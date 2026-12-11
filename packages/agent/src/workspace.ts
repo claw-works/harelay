@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, writeFileSync, type BigIntStats } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import type { ErrorCode, FsEntry, GitEntry, WsRoot } from "@harelay/protocol";
+import { FILE_PREVIEW_CHUNK_BYTES, MAX_FILE_EDIT_BYTES, MAX_FILE_PREVIEW_BYTES, type ErrorCode, type FsEntry, type GitEntry, type PreviewRange, type WsRoot } from "@harelay/protocol";
 import { HarelayError } from "./errors";
 import { botHomeId, hasGitSegment, isAncestorOrSelf, isWithin } from "./paths";
 
-export const MAX_FILE = 512 * 1024, MAX_DIFF = 256 * 1024, MAX_ENTRIES = 2000, GIT_TIMEOUT_MS = 10_000;
+export const MAX_FILE = MAX_FILE_EDIT_BYTES, MAX_DIFF = 256 * 1024, MAX_ENTRIES = 2000, GIT_TIMEOUT_MS = 10_000;
 const GIT_OUT_CAP = 8 * 1024 * 1024;
 
 export interface WorkspaceRegistry {
@@ -16,6 +16,7 @@ export interface WorkspaceRegistry {
 
 const err = (code: ErrorCode, m: string) => new HarelayError(code, m);
 const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
+const fileVersion = (s: BigIntStats) => sha([s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(":"));
 /** realpath, or undefined when missing or dangling. FIFOs/sockets/devices are bad_request: Bun's realpath opens the path and blocks on a FIFO. */
 const real = (p: string) => {
   let st;
@@ -107,6 +108,40 @@ export class Workspace {
     let content: string | undefined;
     if (!buf.subarray(0, 8000).includes(0)) try { content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buf); } catch {}
     return { content, hash: sha(buf), size: buf.length, binary: content === undefined };
+  }
+
+  readPreview(r: WsRoot, rel: string, range: PreviewRange) {
+    const offset = range?.offset;
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset >= MAX_FILE_PREVIEW_BYTES || offset % FILE_PREVIEW_CHUNK_BYTES
+      || (offset > 0 && (typeof range.version !== "string" || !/^[0-9a-f]{64}$/.test(range.version))))
+      throw err("bad_request", "无效的文件预览位置");
+    const dir = this.root(r);
+    const { abs, exists } = this.resolve(dir, rel);
+    if (!exists) throw err("not_found", "文件不存在");
+    const fd = openSync(abs, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const stat = fstatSync(fd, { bigint: true });
+      if (!stat.isFile()) throw err("bad_request", "不是文件");
+      const current = real(abs);
+      const linked = current && statSync(current, { bigint: true });
+      if (!current || !linked || !isAncestorOrSelf(dir, current) || linked.dev !== stat.dev || linked.ino !== stat.ino)
+        throw err("forbidden", "文件路径已改变");
+      const version = fileVersion(stat);
+      const changed = () => err("conflict", "文件在读取期间已更改，请重试");
+      if (range.version !== undefined && range.version !== version) throw changed();
+      if (stat.size > MAX_FILE_PREVIEW_BYTES) throw err("too_large", "文件超过 2 MiB，无法预览");
+      const size = Number(stat.size);
+      if (offset > 0 && offset >= size) throw err("bad_request", "无效的文件预览位置");
+      const buf = Buffer.alloc(Math.min(FILE_PREVIEW_CHUNK_BYTES, size - offset));
+      let n = 0;
+      while (n < buf.length) {
+        const count = readSync(fd, buf, n, buf.length - n, offset + n);
+        if (!count) throw changed();
+        n += count;
+      }
+      if (fileVersion(fstatSync(fd, { bigint: true })) !== version) throw changed();
+      return { offset, size, version, data: buf.toString("base64") };
+    } finally { closeSync(fd); }
   }
 
   async write(r: WsRoot, rel: string, content: string, baseHash?: string): Promise<{ hash: string }> {

@@ -66,6 +66,11 @@ export interface PendingApproval { approvalId: string; tool: string; input: unkn
 export interface SeqEvent { seq: number; ev: HarnessEvent }
 
 export type WsRoot = { project: string } | { bot: string };
+export const MAX_FILE_PREVIEW_BYTES = 2 * 1024 * 1024;
+export const MAX_FILE_EDIT_BYTES = 512 * 1024;
+// Whole base64 triplets, with room for encryption and the relay envelope.
+export const FILE_PREVIEW_CHUNK_BYTES = 384 * 1024;
+export interface PreviewRange { offset: number; version?: string }
 export interface FsEntry { name: string; kind: "file" | "dir" | "link"; size?: number }
 export interface GitEntry { path: string; status: string } // "M" "A" "D" "R" "??" etc., path relative to root
 
@@ -126,7 +131,7 @@ export type PhoneToAgent =
   | { t: "sync"; reqId: string; sid: string; lastSeq: number; limit?: number; before?: number }
   | { t: "close_session"; reqId: string; sid: string }
   | { t: "fs_list"; reqId: string; root: WsRoot; path: string }
-  | { t: "fs_read"; reqId: string; root: WsRoot; path: string }
+  | { t: "fs_read"; reqId: string; root: WsRoot; path: string; preview?: PreviewRange }
   | { t: "fs_write"; reqId: string; root: WsRoot; path: string; content: string; baseHash?: string }
   | { t: "git_status"; reqId: string; root: WsRoot }
   | { t: "git_diff"; reqId: string; root: WsRoot; path?: string };
@@ -159,6 +164,7 @@ export type AgentToPhone =
   | { t: "sync_reply"; reqId: string; sid: string; events: SeqEvent[]; pendingApprovals: PendingApproval[]; truncated: boolean; epoch?: string; hasEarlier?: boolean }
   | { t: "fs_entries"; reqId: string; entries: FsEntry[]; truncated: boolean }
   | { t: "fs_file"; reqId: string; content?: string; hash: string; size: number; binary: boolean }
+  | { t: "fs_preview_chunk"; reqId: string; version: string; offset: number; size: number; data: string }
   | { t: "fs_written"; reqId: string; hash: string }
   | { t: "git_status"; reqId: string; branch?: string; entries: GitEntry[]; truncated: boolean }
   | { t: "git_diff"; reqId: string; diff: string; truncated: boolean }

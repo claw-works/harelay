@@ -467,6 +467,7 @@ export class Agent {
       case "fs_list":
         return reply({ t: "fs_entries", reqId: m.reqId, ...(await this.workspace.list(m.root, m.path)) });
       case "fs_read":
+        if (m.preview !== undefined) return reply({ t: "fs_preview_chunk", reqId: m.reqId, ...this.workspace.readPreview(m.root, m.path, m.preview) });
         return reply({ t: "fs_file", reqId: m.reqId, ...(await this.workspace.read(m.root, m.path)) });
       case "fs_write":
         if (m.baseHash !== undefined && (typeof m.baseHash !== "string" || !/^[0-9a-f]{64}$/.test(m.baseHash))) throw new HarelayError("bad_request", "baseHash must be a sha256 hex string");

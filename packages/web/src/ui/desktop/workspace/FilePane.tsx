@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { WsRoot } from "@harelay/protocol";
+import { MAX_FILE_EDIT_BYTES, type WsRoot } from "@harelay/protocol";
 import { getNet, store } from "../../../app";
 import { langOf, tabKey } from "../../../lib/desktop";
 import { highlight } from "../../../lib/highlight";
@@ -7,8 +7,7 @@ import { RequestError } from "../../../lib/net";
 import { agentReady } from "../../../lib/store";
 import { confirmDiscard, discardDraft, drafts, refreshGit, rootName, setDirty } from "./state";
 
-const MAX_FILE = 512 * 1024;
-type File = { content: string; hash: string } | "loading" | { error: string; retry?: boolean };
+type File = { content: string; hash: string; size: number } | { imageSrc: string } | "loading" | { error: string; retry?: boolean };
 /** Never a real sha256: a save based on it asks about the conflict instead of overwriting. */
 const UNKNOWN_HASH = "0".repeat(64);
 const inflight = new Set<string>(); // tabKeys being saved, across remounts
@@ -38,18 +37,28 @@ export function FilePane(props: { agentId: string; root: WsRoot; path: string })
   const [conflict, setConflict] = useState(false);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
+  const reading = useRef<AbortController | null>(null);
 
   const load = async () => {
+    reading.current?.abort();
+    const controller = new AbortController();
+    reading.current = controller;
     setFile("loading");
     try {
-      const r = await getNet().fsRead(agentId, root, path);
-      setFile(r.binary || r.content === undefined ? { error: "无法预览：二进制文件" } : { content: r.content, hash: r.hash });
+      const r = await getNet().fsRead(agentId, root, path, controller.signal);
+      if (controller.signal.aborted) return;
+      if (r.imageSrc) setFile({ imageSrc: r.imageSrc });
+      else if (r.content !== undefined) setFile({ content: r.content, hash: r.hash, size: r.size });
+      else setFile({ error: "无法预览此文件格式" });
     } catch (e) {
-      setFile(e instanceof RequestError && e.code === "too_large" ? { error: "无法预览：文件超过 512 KB" } : { error: message(e), retry: true });
+      if (!controller.signal.aborted) setFile({ error: message(e), retry: !(e instanceof RequestError && e.code === "too_large") });
     }
   };
   const a = store.agents.value[agentId], ready = agentReady(a);
-  useEffect(() => { if (ready) void load(); }, [ready]); // a request before the computer answers fails at once
+  useEffect(() => {
+    if (ready) void load();
+    return () => reading.current?.abort();
+  }, [ready]);
 
   const loaded = typeof file === "object" && "content" in file ? file : undefined;
   const edit = (next: string) => {
@@ -63,9 +72,9 @@ export function FilePane(props: { agentId: string; root: WsRoot; path: string })
     setDirty(key, next !== d.orig);
   };
   const startEdit = () => {
-    if (typeof file !== "object" || !("content" in file)) return;
-    drafts.set(key, { text: file.content, baseHash: file.hash, orig: file.content });
-    setText(file.content);
+    if (!loaded || loaded.size > MAX_FILE_EDIT_BYTES) return;
+    drafts.set(key, { text: loaded.content, baseHash: loaded.hash, orig: loaded.content });
+    setText(loaded.content);
     setErr("");
   };
   const stopEdit = () => { discardDraft(key); setText(undefined); setConflict(false); setErr(""); };
@@ -76,13 +85,14 @@ export function FilePane(props: { agentId: string; root: WsRoot; path: string })
     const d = drafts.get(key);
     if (!d || inflight.has(key)) return;
     const sent = d.text; // typing goes on while the request is out
-    if (new TextEncoder().encode(sent).length > MAX_FILE) { setErr("文件超过 512 KB，不能保存"); return; }
+    const size = new TextEncoder().encode(sent).length;
+    if (size > MAX_FILE_EDIT_BYTES) { setErr("文件超过 512 KiB，不能保存"); return; }
     inflight.add(key);
     setSaving(true);
     setErr("");
     try {
       const r = await getNet().fsWrite(agentId, root, path, sent, overwrite ? undefined : d.baseHash);
-      setFile({ content: sent, hash: r.hash });
+      setFile({ content: sent, hash: r.hash, size });
       if (drafts.get(key) === d && d.text !== sent) { // typed during the save: still editing, now based on what was saved
         d.baseHash = r.hash;
         d.orig = sent;
@@ -133,7 +143,9 @@ export function FilePane(props: { agentId: string; root: WsRoot; path: string })
             <button class="dk-btn ghost sm" onClick={cancel} disabled={saving}>取消</button>
             <button class="dk-btn sm" onClick={() => void save()} disabled={saving}>{saving ? "保存中…" : "保存"}</button>
           </>
-        ) : <button class="dk-btn ghost sm" onClick={startEdit} disabled={!loaded}>编辑</button>}
+        ) : loaded && (loaded.size <= MAX_FILE_EDIT_BYTES
+          ? <button class="dk-btn ghost sm" onClick={startEdit}>编辑</button>
+          : <span class="sub">只读 · 编辑上限 512 KiB</span>)}
       </div>
       {conflict && (
         <div class="dk-ws-alert" role="alert">
@@ -146,7 +158,12 @@ export function FilePane(props: { agentId: string; root: WsRoot; path: string })
       {editing ? <textarea class="dk-editor" spellcheck={false} aria-label={`编辑 ${path}`} value={text}
           onInput={(e) => edit(e.currentTarget.value)} onKeyDown={onKeyDown} />
         : file === "loading" ? <div class="empty">{ready ? "加载中…" : "等待连接工作机…"}</div>
-        : loaded ? <div class="dk-scroll dk-code-scroll"><Code content={loaded.content} path={path} /></div>
+        : "imageSrc" in file ? <div class="dk-file-image">
+            <img src={file.imageSrc} alt={path} onError={() => setFile({ error: "浏览器无法解码这张图片", retry: true })} />
+          </div>
+        : loaded ? <div class="dk-scroll dk-code-scroll">{loaded.size > MAX_FILE_EDIT_BYTES
+            ? <pre class="dk-code">{loaded.content}</pre>
+            : <Code content={loaded.content} path={path} />}</div>
         : (
           <div class="empty">
             {"error" in file ? file.error : ""}

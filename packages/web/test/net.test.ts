@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RelayClient, decodePairFragment, deviceIdOf, generateIdentity, ready } from "@harelay/protocol";
+import { FILE_PREVIEW_CHUNK_BYTES, MAX_FILE_PREVIEW_BYTES, RelayClient, decodePairFragment, deviceIdOf, generateIdentity, ready } from "@harelay/protocol";
 import { createRelay } from "@harelay/relay";
 import { Agent } from "@harelay/agent/src/agent";
 import { FakeAdapter } from "@harelay/agent/src/adapters/fake";
@@ -469,6 +469,31 @@ test("workspace: list, read, write with baseHash (conflict as a RequestError cod
   expect(e).toBeInstanceOf(RequestError);
   expect(e.code).toBe("conflict");
   expect(await net.gitStatus(agentId, root).catch((e) => e.code)).toBe("not_git");
+});
+
+test("workspace preview reads 2 MiB of image or UTF-8 through the relay, rejects larger files", async () => {
+  const { store, net } = phone();
+  const { agentId } = await pairedAgent([net], "box-preview");
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), "harelay-preview-")));
+  await net.addProject(agentId, repo, "preview");
+  const root = { project: store.agents.value[agentId].projects.find(p => p.path === repo)!.id };
+  const path = join(repo, "preview");
+  const read = () => net.fsRead(agentId, root, "preview");
+  // An escaped character in every byte and a multi-byte character across the first frame boundary.
+  const prefix = '"'.repeat(FILE_PREVIEW_CHUNK_BYTES - 1) + "图";
+  const content = prefix + "\\".repeat(MAX_FILE_PREVIEW_BYTES - Buffer.byteLength(prefix));
+  writeFileSync(path, content);
+  expect((await read()).content === content).toBe(true);
+  const image = Buffer.alloc(MAX_FILE_PREVIEW_BYTES);
+  image.set(Buffer.from("89504e470d0a1a0a", "hex"));
+  writeFileSync(path, image);
+  expect((await read()).imageSrc === "data:image/png;base64," + image.toString("base64")).toBe(true);
+  writeFileSync(path, Buffer.alloc(MAX_FILE_PREVIEW_BYTES + 1));
+  expect(await read().catch(e => e.code)).toBe("too_large");
+  writeFileSync(path, "");
+  expect(await read()).toMatchObject({ content: "", size: 0, binary: false });
+  writeFileSync(path, Buffer.from([0xff, 0xff]));
+  expect(await read()).toMatchObject({ binary: true, content: undefined });
 });
 
 test("index_changed refreshes once per burst", async () => {

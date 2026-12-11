@@ -4,6 +4,7 @@ import {
   MAX_IMAGES_PER_MESSAGE,
   MAX_INBOX_BATCH_BYTES,
   MAX_INBOX_IMAGE_BYTES,
+  rasterImageType,
   type InboxImage,
 } from "@harelay/protocol";
 import { HarelayError } from "./errors";
@@ -13,16 +14,6 @@ export interface ImageFile {
   name: string;
   mimeType: InboxImage["mimeType"];
   bytes: Buffer;
-}
-
-function imageType(bytes: Buffer): ImageFile["mimeType"] {
-  if (bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) return "image/png";
-  if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return "image/jpeg";
-  if (bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP")
-    return "image/webp";
-  const signature = bytes.toString("latin1", 0, 6);
-  if (signature === "GIF87a" || signature === "GIF89a") return "image/gif";
-  throw new HarelayError("bad_request", "支持 PNG、JPEG、WebP 和 GIF 图片");
 }
 
 /** cwd is the canonical directory fixed by the worker when launching this session. */
@@ -52,7 +43,9 @@ export function readInboxImages(cwd: string, paths: unknown): ImageFile[] {
         if (!n) throw new HarelayError("conflict", "读取期间图片发生变化，请重新发送");
         pos += n;
       }
-      return { name: basename(file), mimeType: imageType(bytes), bytes };
+      const mimeType = rasterImageType(bytes);
+      if (!mimeType) throw new HarelayError("bad_request", "支持 PNG、JPEG、WebP 和 GIF 图片");
+      return { name: basename(file), mimeType, bytes };
     } finally {
       closeSync(fd);
     }
