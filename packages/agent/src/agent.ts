@@ -288,15 +288,11 @@ export class Agent {
       if (known.projectId !== t.project || known.harness !== t.harness) throw new HarelayError("conflict","转交编号已使用");
       return known.id;
     }
-    let pending = this.opening.get(key);
-    if (!pending) {
-      pending = (t.commit ? this.workspace.transferWorktree(project.id,t.id,t.commit) : Promise.resolve(project.path))
-        .then(cwd => this.sessions.start(t.harness,cwd,{projectId:project.id,handoffId:key}))
-        .then(async ({sid}) => { await this.sessions.update(sid,{title:t.title}); this.registry.flush(); return sid; })
-        .finally(() => this.opening.delete(key));
-      this.opening.set(key,pending);
-    }
-    return pending;
+    const cwd = t.commit ? await this.workspace.transferWorktree(project.id,t.id,t.commit) : project.path;
+    const {sid} = await this.sessions.start(t.harness,cwd,{projectId:project.id,handoffId:key});
+    await this.sessions.update(sid,{title:t.title});
+    this.registry.flush();
+    return sid;
   }
 
   private async handle(from: DeviceId, m: PhoneToAgent): Promise<void> {
@@ -475,14 +471,9 @@ export class Agent {
       case "handoff_preview": {
         const source = this.registry.session(checkId(m.sid));
         if (!source || source.archived) throw new HarelayError("no_session", "会话不存在");
-        const projectId = source.projectId ?? this.registry.projects().find(p => p.path === source.cwd)?.id;
-        const root = projectId ? {project:projectId} : source.botId ? {bot:source.botId} : null;
-        const [git, commit, dirty] = await Promise.all([
-          root ? this.workspace.handoffGit(root).catch(() => "此工作区没有可读取的 Git 信息") : "",
-          this.workspace.commitAt(source.cwd),
-          root ? this.workspace.gitStatus(root).then(status => status.entries.length > 0).catch(() => false) : false,
-        ]);
-        return reply({t:"handoff_text", reqId:m.reqId, commit, dirty, text:handoffText(source, await this.sessions.handoffEvents(m.sid), git)});
+        const git = await this.workspace.handoffGit(source.cwd).catch(() => undefined);
+        return reply({t:"handoff_text",reqId:m.reqId, commit:git?.commit, dirty:git?.dirty,
+          text:handoffText(source, await this.sessions.handoffEvents(m.sid), git?.text ?? "")});
       }
       case "handoff_start": {
         const source = this.registry.session(checkId(m.sid));

@@ -169,7 +169,10 @@ export class Workspace {
   }
 
   async gitStatus(r: WsRoot): Promise<{ branch?: string; entries: GitEntry[]; truncated: boolean }> {
-    const dir = this.root(r);
+    return this.statusAt(this.root(r));
+  }
+
+  private async statusAt(dir: string) {
     const prefix = await this.repoPrefix(dir);
     const { out, capped } = await git(dir, ["status", "--porcelain=v1", "-z", "-b", "--untracked-files=all", "--", "."]);
     const parts = out.split("\0");
@@ -217,12 +220,14 @@ export class Workspace {
     return join(dest,prefix);
   }
 
-  async handoffGit(root: WsRoot) {
-    const status = await this.gitStatus(root);
-    const commits = await git(this.root(root), ["log","-4","--format=%h %s","--","."], {cap:4096}).catch(() => null);
-    return [`工作区改动（${status.branch ?? "HEAD"}）`, ...status.entries.slice(0,40).map(e => e.status + " " + (e.path.length > 360 ? e.path.slice(0,360) + "…" : e.path)),
+  async handoffGit(cwd: string) {
+    const status = await this.statusAt(cwd);
+    const commit = await this.commitAt(cwd);
+    const commits = await git(cwd, ["log","-4","--format=%h %s","--","."], {cap:4096}).catch(() => null);
+    const text = [`工作区改动（${status.branch ?? "HEAD"}）`, ...status.entries.slice(0,40).map(e => e.status + " " + (e.path.length > 360 ? e.path.slice(0,360) + "…" : e.path)),
       ...(!status.entries.length ? ["工作区干净"] : []), ...(status.entries.length > 40 ? ["…"] : []),
       "", "目录最近的提交", commits?.out.trim() || "暂无"].join("\n");
+    return {text,commit,dirty:status.entries.length > 0};
   }
 
   async gitDiff(r: WsRoot, rel?: string): Promise<{ diff: string; truncated: boolean }> {

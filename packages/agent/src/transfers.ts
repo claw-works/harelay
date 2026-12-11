@@ -14,8 +14,8 @@ export function checkTransfer(t: Transfer): Transfer {
   if (!t || typeof t.id !== "string" || !/^[a-f0-9-]{32,40}$/.test(t.id)
     || !short(t.sourceAgent) || !publicKeyOf(t.sourceAgent) || !short(t.targetAgent) || !publicKeyOf(t.targetAgent)
     || t.sourceAgent === t.targetAgent || !short(t.sourceSid) || !short(t.project) || !short(t.harness)
-    || (t.existingSid !== undefined && !short(t.existingSid)) || !short(t.title, 120) || !short(t.text, 48000)
-    || (t.commit !== undefined && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(t.commit))) throw bad("无效的任务转交");
+    || (t.existingSid !== undefined && !short(t.existingSid)) || !short(t.title, 80) || !short(t.text, 48000)
+    || (t.commit !== undefined && (typeof t.commit !== "string" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(t.commit)))) throw bad("无效的任务转交");
   return { id:t.id, sourceAgent:t.sourceAgent, sourceSid:t.sourceSid, targetAgent:t.targetAgent, project:t.project,
     harness:t.harness, existingSid:t.existingSid, title:t.title, text:t.text, commit:t.commit };
 }
