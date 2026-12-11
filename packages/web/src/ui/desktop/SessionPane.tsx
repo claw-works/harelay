@@ -9,7 +9,7 @@ import { BotAvatar, HarnessIcon, StatusIcon } from "./icons";
 import { agentSessions, dialog, kbd, listedSession, openSession } from "./state";
 
 /** Breadcrumb, transcript and composer of one session; mounted per tab, so becoming active syncs it once. */
-export function SessionPane(props: { agentId: string; sid: string }) {
+export function SessionPane(props: { agentId: string; sid: string; showAgent?: boolean }) {
   const { agentId, sid } = props;
   useSessionSync(agentId, sid);
   const s = listedSession(agentId, sid); // the transcript and composer follow the events themselves
@@ -28,6 +28,7 @@ export function SessionPane(props: { agentId: string; sid: string }) {
   return (
     <div class="dk-pane">
       <div class="dk-crumb">
+        {props.showAgent && <span class="dk-crumb-worker" title={a.name}>{a.name}</span>}
         <span class="dk-crumb-h">{s.harness}</span>
         <span class="dk-path mono" title={s.cwd}><bdi>{s.cwd}</bdi></span>
         {project?.branch && <span class="mono">· {project.branch}</span>}

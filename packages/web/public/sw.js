@@ -18,7 +18,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (request.method !== "GET" || request.mode !== "navigate" || url.origin !== self.location.origin) return;
   const home = url.pathname === "/" || url.pathname === entry;
-  if (!home && !/^\/(?:m\/[^/]+|s\/[^/]+\/[^/]+|pair|inbox|search)$/.test(url.pathname)) return;
+  if (!home && !/^\/(?:m\/[^/]+|s\/[^/]+\/[^/]+|all|pair|inbox|search)$/.test(url.pathname)) return;
 
   const online = fetch(request);
   if (home && !url.search) event.waitUntil(online.then(saveEntry).catch(() => {}));

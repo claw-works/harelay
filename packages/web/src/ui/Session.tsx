@@ -35,7 +35,7 @@ export function Session(props: { agentId: string; sid: string }) {
   }, [loaded]);
 
   if (!s || !a) {
-    return (<><Bar title="会话" back="/" /><Banner /><main><SessionPlaceholder agentId={agentId} /></main></>);
+    return (<><Bar title="会话" back={history.state?.fromAll ? "/all" : "/"} /><Banner /><main><SessionPlaceholder agentId={agentId} /></main></>);
   }
 
   const projectId = s.projectId ?? a.projects.find(p => p.path === s.cwd)?.id;
@@ -50,7 +50,7 @@ export function Session(props: { agentId: string; sid: string }) {
   return (
     <div class="phone-session" ref={frame}>
       <div class="session-toolbar">
-        <Bar title={sessionTitle(s)} back={`/m/${encodeURIComponent(agentId)}`}>
+        <Bar title={sessionTitle(s)} back={history.state?.fromAll ? "/all" : `/m/${encodeURIComponent(agentId)}`}>
           {root && <button class="ghost" disabled={!a.reachable} onClick={()=>setReview(true)}>改动</button>}
           <StateBadge state={s.state} />
         </Bar>

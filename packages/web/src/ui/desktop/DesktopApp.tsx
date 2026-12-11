@@ -35,7 +35,7 @@ function NoComputer() {
 }
 
 /** Three columns: sidebar, tabs (sessions, files, diffs), and the workspace pane. */
-export function DesktopApp() {
+export function DesktopApp({ all }: { all: boolean }) {
   const agentId = store.activeAgentId.value;
   const a = agentId ? store.agents.value[agentId] : undefined;
   const right = rightOpen.value;
@@ -79,11 +79,11 @@ export function DesktopApp() {
 
   return (
     <div class="dk" ref={el} style={{ "--dk-side": side ? "260px" : "0px" }}>
-      <Sidebar agent={a} hidden={!side} />
+      <Sidebar agent={a} hidden={!side} all={all} />
       <main class="dk-main">
         <TabBar side={side} onToggleSide={() => showSide(!side)} right={right} onToggleRight={() => setRightOpen(!right)} />
-        {!tab ? <EmptyPane agent={a} />
-          : tab.kind === "session" ? <SessionPane key={tabKey(tab)} agentId={tab.agentId} sid={tab.sid} />
+        {!tab ? (all ? <div class="dk-pane dk-empty">选择一个会话或 Bot</div> : <EmptyPane agent={a} />)
+          : tab.kind === "session" ? <SessionPane key={tabKey(tab)} agentId={tab.agentId} sid={tab.sid} showAgent={all} />
           : tab.kind === "file" ? <FilePane key={tabKey(tab)} agentId={tab.agentId} root={tab.root} path={tab.path} />
           : <DiffPane key={tabKey(tab)} agentId={tab.agentId} root={tab.root} path={tab.path} />}
       </main>

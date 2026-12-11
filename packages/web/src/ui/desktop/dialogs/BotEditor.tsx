@@ -1,6 +1,7 @@
 import type { ApprovalLevel, Bot } from "@harelay/protocol";
 import { useState } from "preact/hooks";
 import { getNet } from "../../../app";
+import { path } from "../../../router";
 import type { AgentView } from "../../../lib/store";
 import { LevelSelect, ModelSelect } from "../../chat/SessionControls";
 import { PALETTE } from "../state";
@@ -34,8 +35,9 @@ export function BotEditor(props: { a: AgentView; bot?: Bot; onClose: () => void 
   };
   const remove = async () => { if (bot && (await go(() => net.removeBot(a.id, bot.id)))) onClose(); };
 
+  const title = bot ? "编辑 Bot" : "新建 Bot";
   return (
-    <Dialog title={bot ? "编辑 Bot" : "新建 Bot"} wide dismissOnBackdrop={false} onClose={onClose} onSubmit={save} footer={confirming ? <>
+    <Dialog title={path.value === "/all" ? `${title} · ${a.name}` : title} wide dismissOnBackdrop={false} onClose={onClose} onSubmit={save} footer={confirming ? <>
       <span class="dk-err grow">{BOT_DELETE(bot!.name)}</span>
       <button type="button" class="dk-btn ghost" onClick={() => setConfirming(false)}>取消</button>
       <button type="button" class="dk-btn danger solid" disabled={busy} onClick={remove}>{busy ? "删除中…" : "确认删除"}</button>

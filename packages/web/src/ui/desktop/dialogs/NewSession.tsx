@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import type { ApprovalLevel } from "@harelay/protocol";
 import { getNet, store } from "../../../app";
+import { path } from "../../../router";
 import type { AgentView } from "../../../lib/store";
 import { dialog, openSession } from "../state";
 import { LevelSelect, ModelSelect } from "../../chat/SessionControls";
@@ -41,7 +42,7 @@ export function NewSession(props: { a: AgentView; target?: string; onClose: () =
   };
 
   return (
-    <Dialog title="新建会话" onClose={onClose} onSubmit={start} footer={<>
+    <Dialog title={path.value === "/all" ? `新建会话 · ${a.name}` : "新建会话"} onClose={onClose} onSubmit={start} footer={<>
       <button type="button" class="dk-btn ghost" onClick={onClose}>取消</button>
       <button class="dk-btn" disabled={busy || !target || !harness || !a.reachable}>{busy ? "启动中…" : "开始"}</button>
     </>}>
@@ -49,8 +50,8 @@ export function NewSession(props: { a: AgentView; target?: string; onClose: () =
         <div class="dk-field">
           <span>先添加一个项目或 Bot，会话会在它的目录里运行。</span>
           <div class="dk-inline">
-            <button type="button" class="dk-btn ghost" onClick={() => { dialog.value = { kind: "project" }; }}>添加项目</button>
-            <button type="button" class="dk-btn ghost" onClick={() => { dialog.value = { kind: "bot" }; }}>新建 Bot</button>
+            <button type="button" class="dk-btn ghost" onClick={() => { dialog.value = { kind: "project", agentId: a.id }; }}>添加项目</button>
+            <button type="button" class="dk-btn ghost" onClick={() => { dialog.value = { kind: "bot", agentId: a.id }; }}>新建 Bot</button>
           </div>
         </div>
       ) : (

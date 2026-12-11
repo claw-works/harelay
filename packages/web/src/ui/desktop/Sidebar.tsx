@@ -1,22 +1,28 @@
 import { WorkspaceSearch } from "../HistorySearch";
+import { AllWorkspaces } from "../AllWorkspaces";
 import { InboxLink } from "../Inbox";
 import { deleteAgent, store } from "../../app";
 import type { AgentView } from "../../lib/store";
 import { agentStatus } from "../parts";
+import { navigate } from "../../router";
 import { openMenuAt } from "./ContextMenu";
 import { Icon } from "./icons";
 import { SideList } from "./SideList";
 import { dialog, openPairLink } from "./state";
 
-export function Sidebar(props: { agent: AgentView; hidden?: boolean }) {
+export function Sidebar(props: { agent: AgentView; hidden?: boolean; all: boolean }) {
   const a = props.agent;
   const tab = store.openTabs.value[store.activeTab.value];
   const activeSid = tab?.kind === "session" ? tab.sid : undefined;
   const st = agentStatus(a);
 
   const machineMenu = (el: Element) => openMenuAt(el, [
+    { label: "全部", icon: <Icon name="monitor" />, onSelect: () => navigate("/all") },
     ...Object.values(store.agents.value).map((x) => ({
-      label: x.name, icon: <span class={`dot ${agentStatus(x).cls}`} />, onSelect: () => store.setActiveAgent(x.id),
+      label: x.name, icon: <span class={`dot ${agentStatus(x).cls}`} />, onSelect: () => {
+        store.setActiveAgent(x.id);
+        if (props.all) navigate("/");
+      },
     })),
     "sep",
     {
@@ -38,19 +44,19 @@ export function Sidebar(props: { agent: AgentView; hidden?: boolean }) {
 
   return (
     <nav class="dk-side" aria-label="侧栏" hidden={props.hidden}>
-      <WorkspaceSearch agent={a} key={a.id}>
+      {props.all ? <AllWorkspaces agent={a} /> : <WorkspaceSearch agent={a} key={a.id}>
         <SideList a={a} activeSid={activeSid} />
-      </WorkspaceSearch>
+      </WorkspaceSearch>}
 
       <div class="dk-foot">
-        <button class="dk-row dk-machine" aria-haspopup="menu" onClick={(e) => machineMenu(e.currentTarget)} title={st.text}>
+        <button class="dk-row dk-machine" aria-haspopup="menu" onClick={(e) => machineMenu(e.currentTarget)} title={props.all ? "切换工作机" : st.text}>
           <Icon name="monitor" />
-          <span class="name">{a.name}</span>
-          <span class={`dot ${st.cls}`} aria-label={st.text} />
+          <span class="name">{props.all ? "全部" : a.name}</span>
+          {!props.all && <span class={`dot ${st.cls}`} aria-label={st.text} />}
           <Icon name="chevron" size={12} />
         </button>
         <InboxLink />
-        <button class="dk-icon" aria-label="设置" title="设置" aria-haspopup="menu" onClick={(e) => settingsMenu(e.currentTarget)}><Icon name="gear" size={15} /></button>
+        {!props.all && <button class="dk-icon" aria-label="设置" title="设置" aria-haspopup="menu" onClick={(e) => settingsMenu(e.currentTarget)}><Icon name="gear" size={15} /></button>}
       </div>
     </nav>
   );

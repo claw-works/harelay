@@ -1,4 +1,5 @@
 import { WorkspaceSearch } from "./HistorySearch";
+import { AllWorkspaces } from "./AllWorkspaces";
 import { InboxLink } from "./Inbox";
 import { batch } from "@preact/signals";
 import { useEffect } from "preact/hooks";
@@ -28,27 +29,30 @@ function Overlays(props: { a: AgentView }) {
       if (history.state?.modal) history.back(); // closed by 取消 / Esc / done: drop the entry
     };
   }, [open]);
-  return <><ActionSheet /><Dialogs a={props.a} /></>;
+  return <><ActionSheet /><Dialogs a={props.a} key={props.a.id} /></>;
 }
 
 /** A work machine on the phone: the sidebar's grouped list at touch size, a switcher in the title, a floating new-session button. */
-export function Machine(props: { agentId: string }) {
+export function Machine(props: { agentId?: string }) {
   const shortcut = useHomeShortcut();
-  const a = store.agents.value[props.agentId];
+  const all = props.agentId === undefined;
+  const a = store.agents.value[props.agentId ?? store.activeAgentId.value ?? ""];
   const ready = agentReady(a);
-  useEffect(() => { if (a) store.setActiveAgent(a.id); }, [a?.id]); // the wide layout opens the same machine
-  useEffect(() => { if (ready) void run(() => getNet().refresh(props.agentId)); }, [props.agentId, ready]);
+  useEffect(() => { if (a && !all) store.setActiveAgent(a.id); }, [a?.id, all]); // the wide layout opens the same machine
+  useEffect(() => { if (ready && !all) void run(() => getNet().refresh(a.id)); }, [a?.id, ready, all]);
 
   if (!a) {
-    return (<><Bar title="工作机" back="/" /><main><div class="empty">找不到这台工作机。</div></main></>);
+    return (<><Bar title={all ? "全部" : "工作机"} back="/" /><main><div class="empty">{all ? "还没有添加工作机。" : "找不到这台工作机。"}</div></main></>);
   }
   const st = agentStatus(a);
+  const title = all ? "全部" : a.name;
   const agents = Object.values(store.agents.value).sort((x, y) => x.name.localeCompare(y.name));
 
   const switcher = () => {
     sheet.value = {
       title: "切换工作机",
       items: [
+        { label: "全部", icon: <Icon name="monitor" />, onSelect: () => navigate("/all") },
         ...agents.map((x) => ({ label: x.name, icon: <span class={`dot ${agentStatus(x).cls}`} />, onSelect: () => navigate(machinePath(x.id)) })),
         "sep",
         { label: "添加工作机", onSelect: () => navigate("/") },
@@ -74,27 +78,27 @@ export function Machine(props: { agentId: string }) {
   return (
     <div class="mb">
       <header class="bar">
-        {agents.length > 1 && (
+        {(all || agents.length > 1) && (
           <a class="back" href="/" onClick={(e) => { e.preventDefault(); navigate("/"); }} aria-label="返回工作机列表">‹</a>
         )}
-        <button class="mb-title" aria-haspopup="menu" aria-label={`${a.name}，切换工作机`} onClick={switcher}>
-          <h1>{a.name}</h1>
+        <button class="mb-title" aria-haspopup="menu" aria-label={`${title}，切换工作机`} onClick={switcher}>
+          <h1>{title}</h1>
           <Icon name="chevron" size={14} />
         </button>
-        <span class={`dot ${st.cls}`} role="img" aria-label={st.text} title={st.text} />
+        {!all && <span class={`dot ${st.cls}`} role="img" aria-label={st.text} title={st.text} />}
         <InboxLink />
-        <button class="dk-icon" aria-label="更多" aria-haspopup="menu" onClick={more}>⋯</button>
+        {!all && <button class="dk-icon" aria-label="更多" aria-haspopup="menu" onClick={more}>⋯</button>}
       </header>
       <Banner />
       {shortcut.help}
       <main class="mb-main">
-        {st.cls !== "on" && <div class="sub">{st.text}</div>}
-        <WorkspaceSearch agent={a} key={a.id} touch>
+        {!all && st.cls !== "on" && <div class="sub">{st.text}</div>}
+        {all ? <AllWorkspaces agent={a} touch /> : <WorkspaceSearch agent={a} key={a.id} touch>
           <SideList a={a} touch />
-        </WorkspaceSearch>
+        </WorkspaceSearch>}
       </main>
       <button class="mb-fab" onClick={() => { dialog.value = { kind: "new" }; }}><Icon name="plus" size={16} />新建会话</button>
-      <Overlays a={a} key={a.id} />
+      <Overlays a={a} />
     </div>
   );
 }

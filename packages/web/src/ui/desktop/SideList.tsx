@@ -3,10 +3,11 @@ import type { Bot, Project } from "@harelay/protocol";
 import { getNet, run, store } from "../../app";
 import { filterSessions, relativeTime, sideGroups } from "../../lib/desktop";
 import { longPress } from "../../lib/mobile";
-import { baseName, sessionKey, sessionTitle, type AgentView, type SessionView } from "../../lib/store";
+import { agentReady, baseName, sessionKey, sessionTitle, type AgentView, type SessionView } from "../../lib/store";
+import { agentStatus } from "../parts";
 import { openMenu, openMenuAt, sheet, type MenuItem } from "./ContextMenu";
 import { BotAvatar, HarnessIcon, Icon, StatusIcon } from "./icons";
-import { agentSessions, dialog, openSession } from "./state";
+import { agentSessions, dialog, listedSession, openSession } from "./state";
 
 /** Collapsed project ids (and OTHER), so a fresh project starts open. */
 const SHUT_KEY = "harelay.dk.collapsed";
@@ -49,8 +50,8 @@ function projectMenu(a: AgentView, p: Project): MenuItem[] {
 }
 function botMenu(a: AgentView, b: Bot): MenuItem[] {
   return [
-    { label: "在家目录新建会话", onSelect: () => { dialog.value = { kind: "new", target: `b:${b.id}` }; } },
-    { label: "编辑", onSelect: () => { dialog.value = { kind: "bot", bot: b }; } },
+    { label: "在家目录新建会话", onSelect: () => { dialog.value = { kind: "new", agentId: a.id, target: `b:${b.id}` }; } },
+    { label: "编辑", onSelect: () => { dialog.value = { kind: "bot", agentId: a.id, bot: b }; } },
     "sep",
     {
       label: "删除", danger: true, onSelect: () => {
@@ -89,7 +90,7 @@ function More(props: { title: string; items: () => MenuItem[]; touch: boolean })
   );
 }
 
-function Section(props: { title: string; count?: number; tone?: string; onAdd?: () => void; addLabel?: string; collapsed?: boolean; onToggle?: () => void }) {
+export function Section(props: { title: string; count?: number; tone?: string; onAdd?: () => void; addLabel?: string; collapsed?: boolean; onToggle?: () => void }) {
   return (
     <div class={`dk-sec ${props.tone ?? ""}`}>
       {props.onToggle ? (
@@ -106,7 +107,7 @@ function Section(props: { title: string; count?: number; tone?: string; onAdd?: 
 }
 
 /** `inProject`: listed under its project, which then need not be repeated. */
-function SessionRow(props: { a: AgentView; s: SessionView; active: boolean; inProject?: boolean; touch: boolean }) {
+export function SessionRow(props: { a: AgentView; s: SessionView; active: boolean; inProject?: boolean; showAgent?: boolean; touch: boolean }) {
   const { a, s, touch } = props;
   const bot = a.bots.find((b) => b.id === s.botId);
   const title = sessionTitle(s);
@@ -116,19 +117,51 @@ function SessionRow(props: { a: AgentView; s: SessionView; active: boolean; inPr
   const items = () => sessionMenu(a, s, touch);
   const row = (
     <button
-      class={`dk-row dk-srow ${props.inProject ? "sub" : ""} ${props.active ? "on" : ""}`}
+      class={`dk-row dk-srow ${props.showAgent ? "with-source" : ""} ${props.inProject ? "sub" : ""} ${props.active ? "on" : ""}`}
       onClick={(e) => openSession(a.id, s.sid, e.metaKey || e.ctrlKey)}
       onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); openSession(a.id, s.sid, true); } }}
       {...menuOn(touch, title, items)}
       title={`${title}${where ? ` · ${where}` : ""}\n${s.cwd}`}
     >
       <HarnessIcon harness={s.harness} />
-      <span class="name">{title}{project && <span class="meta"> · {project}</span>}</span>
+      <span class="name">{title}{props.showAgent
+        ? <Source agent={a} detail={project} />
+        : project && <span class="meta"> · {project}</span>}</span>
       <span class="time">{relativeTime(s.updatedAt)}</span>
       <StatusIcon state={s.state} waking={!!store.waking.value[sessionKey(s.agentId, s.sid)]} />
     </button>
   );
   return touch ? <div class="dk-prow">{row}<More title={title} items={items} touch /></div> : row;
+}
+
+function Source({ agent, detail }: { agent: AgentView; detail?: string }) {
+  return <small class="meta source">{agent.name}{!agentReady(agent) && ` · ${agentStatus(agent).text}`}{detail && ` · ${detail}`}</small>;
+}
+
+export function BotRow(props: { a: AgentView; bot: Bot; active: boolean; alert: boolean; touch: boolean; showAgent?: boolean }) {
+  const { a, bot: b, touch, alert } = props;
+  const items = () => botMenu(a, b);
+  const offline = !agentReady(a);
+  const cachedChat = offline && b.mainSessionId ? listedSession(a.id, b.mainSessionId) : undefined;
+  const open = async () => {
+    const sid = cachedChat?.sid ?? await run(() => getNet().openBot(a.id, b.id));
+    if (sid) openSession(a.id, sid);
+  };
+  const row = (
+    <button class={`dk-row ${props.showAgent ? "with-source" : ""} ${props.active ? "on" : ""}`}
+      disabled={offline && !cachedChat} onClick={() => void open()} {...menuOn(touch, b.name, items)}
+      aria-label={`${b.name}${props.showAgent ? ` · ${a.name}` : ""}${alert ? "（有待审批）" : ""}`}>
+      <BotAvatar bot={b} alert={alert} />
+      <span class="name">{b.name}{props.showAgent && <Source agent={a} detail={b.harness} />}</span>
+      {!props.showAgent && <span class="meta">{b.harness}</span>}
+    </button>
+  );
+  return touch ? <div class="dk-prow">{row}<More title={b.name} items={items} touch /></div> : row;
+}
+
+export function useRelativeTimes() {
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick(n => n + 1), 60_000); return () => clearInterval(t); }, []);
 }
 
 /**
@@ -138,10 +171,8 @@ function SessionRow(props: { a: AgentView; s: SessionView; active: boolean; inPr
 export function SideList(props: { a: AgentView; activeSid?: string; touch?: boolean }) {
   const { a, activeSid } = props;
   const touch = !!props.touch;
-  const net = getNet();
   const [shut, setShut] = useState(loadShut);
-  const [, tick] = useState(0);
-  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 60_000); return () => clearInterval(t); }, []); // relative times
+  useRelativeTimes();
 
   const all = agentSessions(a);
   const query = store.search.value.trim().toLowerCase();
@@ -157,10 +188,6 @@ export function SideList(props: { a: AgentView; activeSid?: string; touch?: bool
     if (!n.delete(id)) n.add(id);
     setShut(n);
     localStorage.setItem(SHUT_KEY, JSON.stringify([...n]));
-  };
-  const openBot = async (b: Bot) => {
-    const sid = await run(() => net.openBot(a.id, b.id));
-    if (sid) openSession(a.id, sid);
   };
   const row = (s: SessionView, inProject?: boolean) => <SessionRow key={s.sid} a={a} s={s} inProject={inProject} active={activeSid === s.sid} touch={touch} />;
 
@@ -203,16 +230,7 @@ export function SideList(props: { a: AgentView; activeSid?: string; touch?: bool
       {bots.map((b) => {
         const alert = all.some((s) => s.botId === b.id && s.state === "waiting_approval");
         const main = activeSid !== undefined && activeSid === b.mainSessionId;
-        const items = () => botMenu(a, b);
-        const bot = (
-          <button key={b.id} class={`dk-row ${main ? "on" : ""}`} onClick={() => void openBot(b)} {...menuOn(touch, b.name, items)}
-            aria-label={`${b.name}${alert ? "（有待审批）" : ""}`}>
-            <BotAvatar bot={b} alert={alert} />
-            <span class="name">{b.name}</span>
-            <span class="meta">{b.harness}</span>
-          </button>
-        );
-        return touch ? <div key={b.id} class="dk-prow">{bot}<More title={b.name} items={items} touch /></div> : bot;
+        return <BotRow key={b.id} a={a} bot={b} alert={alert} active={main} touch={touch} />;
       })}
 
       {groups.other.length > 0 && (

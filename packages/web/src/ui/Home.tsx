@@ -9,6 +9,7 @@ import { pairPath, scanned } from "../lib/pairlink";
 import { useHomeShortcut } from "./HomeShortcut";
 import { QrScanner } from "./QrScanner";
 import { Bar, Banner, Link, StateBadge, agentStatus } from "./parts";
+import { Icon } from "./desktop/icons";
 
 /** Only opening the app at / goes straight in: 添加工作机 in the switcher (or any later visit) lands on this list. */
 let entered = location.pathname !== "/";
@@ -64,6 +65,11 @@ export function Home() {
           </div>
         ) : visibleAgents.length > 0 && (
           <div class="list">
+            {!query && <Link class="row" href="/all">
+              <Icon name="monitor" />
+              <span class="grow"><div class="title">全部</div><div class="sub">所有工作机的会话和 Bot</div></span>
+              <span>›</span>
+            </Link>}
             {visibleAgents.map((a) => {
               const st = agentStatus(a);
               const live = Object.values(store.sessions.value).filter((s) => s.agentId === a.id && s.state !== "dead").length;

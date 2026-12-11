@@ -13,10 +13,13 @@ export function WorkspaceSearch(props: {
   agent: AgentView;
   touch?: boolean;
   agents?: AgentView[];
+  placeholder?: string;
   children?: ComponentChildren;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [submitted, setSubmitted] = useState("");
+  const [scope, setScope] = useState(props.agent.id);
+  const searchAgent = props.agents?.find(a => a.id === scope) ?? props.agent;
   const text = store.search.value;
   return (
     <>
@@ -37,7 +40,7 @@ export function WorkspaceSearch(props: {
           type="search"
           aria-label="搜索"
           enterKeyHint="search"
-          placeholder={props.agents ? "搜索工作机、会话或正文" : "搜索会话、项目、Bot 或正文"}
+          placeholder={props.placeholder ?? (props.agents ? "搜索工作机、会话或正文" : "搜索会话、项目、Bot 或正文")}
           value={text}
           onInput={(e) => {
             setSubmitted("");
@@ -62,7 +65,7 @@ export function WorkspaceSearch(props: {
       {props.agents && props.agents.length > 1 && text.trim() && (
         <label class="search-scope">
           正文搜索工作机
-          <select value={props.agent.id} onChange={(e) => store.setActiveAgent(e.currentTarget.value)}>
+          <select value={searchAgent.id} onChange={(e) => setScope(e.currentTarget.value)}>
             {props.agents.map((a) => (
               <option value={a.id} key={a.id}>
                 {a.name}
@@ -74,7 +77,7 @@ export function WorkspaceSearch(props: {
       {(props.children || submitted) && (
         <div class={props.touch ? "mb-search-list" : "dk-side-scroll"}>
           {submitted && submitted === text.trim() && (
-            <HistoryResults key={props.agent.id + "/" + submitted} agent={props.agent} query={submitted} />
+            <HistoryResults key={searchAgent.id + "/" + submitted} agent={searchAgent} query={submitted} />
           )}
           {props.children}
         </div>

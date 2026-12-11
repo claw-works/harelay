@@ -13,7 +13,8 @@ export function App() {
   if (p === "/search") return <HistorySearchPage />;
   if (p === "/inbox") return <Inbox />;
   if (p === "/pair") return <Pair />;
-  if (wide.value) return <DesktopApp />;
+  if (wide.value) return <DesktopApp all={p === "/all"} />;
+  if (p === "/all") return <Machine />;
   let m = match("/m/:agentId", p);
   if (m) return <Machine agentId={m.agentId} />;
   m = match("/s/:agentId/:sid", p);

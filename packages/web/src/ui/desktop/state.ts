@@ -2,7 +2,7 @@ import { signal } from "@preact/signals";
 import type { Bot, Project } from "@harelay/protocol";
 import { store } from "../../app";
 import { sessionKey, type AgentView, type SessionView } from "../../lib/store";
-import { navigate } from "../../router";
+import { navigate, path } from "../../router";
 import { openHere } from "./workspace/state";
 
 const mq = matchMedia("(min-width: 1024px)");
@@ -11,17 +11,18 @@ export const wide = signal(mq.matches);
 mq.addEventListener("change", (e) => { wide.value = e.matches; });
 
 export type DialogReq =
-  | { kind: "new"; target?: string } // target: "p:<projectId>" or "b:<botId>" to preselect
+  | { kind: "new"; agentId?: string; target?: string } // target: "p:<projectId>" or "b:<botId>" to preselect
   | { kind: "resume"; agentId: string; project: Project }
-  | { kind: "project" }
-  | { kind: "bot"; bot?: Bot }
+  | { kind: "project"; agentId?: string }
+  | { kind: "bot"; agentId?: string; bot?: Bot }
   /** One text field (and optional colour swatches); `onSubmit` throws to keep the dialog open with the error. */
   | { kind: "text"; title: string; label: string; value: string; color?: string; placeholder?: string; maxLength?: number; onSubmit: (value: string, color?: string) => Promise<void> };
 export const dialog = signal<DialogReq | null>(null);
 
 /** Opens a session tab: in place of the active one unless `newTab` (or the active one has unsaved edits); on a phone, its page. */
 export function openSession(agentId: string, sid: string, newTab = false) {
-  if (!wide.value) navigate(`/s/${encodeURIComponent(agentId)}/${encodeURIComponent(sid)}`);
+  if (store.activeAgentId.peek() !== agentId) store.setActiveAgent(agentId);
+  if (!wide.value) navigate(`/s/${encodeURIComponent(agentId)}/${encodeURIComponent(sid)}`, false, path.peek() === "/all" ? { fromAll: true } : null);
   else if (newTab) store.openTab({ kind: "session", agentId, sid });
   else openHere({ kind: "session", agentId, sid });
 }
@@ -30,11 +31,15 @@ export function openSession(agentId: string, sid: string, newTab = false) {
 const sessions = () => { void store.sessionsListKey.value; return store.sessions.peek(); };
 export const listedSession = (agentId: string, sid: string): SessionView | undefined => sessions()[sessionKey(agentId, sid)];
 
-/** The computer's listed sessions: those in its index, plus ones started since (archived ones end up dead and absent). */
-export function agentSessions(a: AgentView): SessionView[] {
-  const listed = new Set(a.live.map((l) => l.sid));
-  return Object.values(sessions()).filter((s) => s.agentId === a.id && (listed.has(s.sid) || s.state !== "dead"));
+/** Sessions in the given machines' indexes, plus ones started since (archived ones end up dead and absent). */
+export function workspaceSessions(agents: AgentView[]): SessionView[] {
+  const listed = new Map(agents.map(a => [a.id, new Set(a.live.map(l => l.sid))]));
+  return Object.values(sessions()).filter(s => {
+    const ids = listed.get(s.agentId);
+    return ids && (ids.has(s.sid) || s.state !== "dead");
+  });
 }
+export const agentSessions = (a: AgentView) => workspaceSessions([a]);
 
 /** Opens the pairing page for a pasted `…/pair#…` link; false when it is not one. */
 export function openPairLink(link: string): boolean {
