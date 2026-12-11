@@ -385,8 +385,13 @@ export class Agent {
       }
       case "search_history":
         return reply({t:"search_hits", reqId:m.reqId, ...await this.history.search(this.registry.sessions(),this.adapters,m.query,m.offset,m.before)});
+      case "task_open":
       case "history_open": {
-        const sid = checkId(m.sid);
+        const sid = checkId(m.t === "task_open" ? m.id : m.sid);
+        if (m.t === "task_open") {
+          const task = this.tasks.get(sid);
+          this.sessions.prepare(sid, task.name, task.sid, task.context ? JSON.parse(task.context) : undefined);
+        }
         const session = this.sessions.index().find(s => s.sid === sid);
         if (!session) throw new HarelayError("no_session", "会话不存在");
         // Opening an older result brings it back into the bounded recent session list.

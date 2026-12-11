@@ -51,7 +51,7 @@ export function AllWorkspaces({ agent, touch = false }: { agent: AgentView; touc
         {!shownBots.length && <div class="dk-hint">{query ? "没有匹配的 Bot" : waiting ? "正在加载 Bot…" : "暂无 Bot"}</div>}
         {botLimit < shownBots.length && <button class="dk-row show-more" onClick={() => setBotLimit(botLimit + 12)}>显示更多 Bot</button>}
       </WorkspaceSection>
-      <Automations agents={agents} query={query} />
+      <Automations agents={agents} query={query} touch={touch} />
     </WorkspaceSearch>
   );
 }

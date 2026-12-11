@@ -99,7 +99,15 @@ test("renaming a web task updates its session and a retried create keeps that sa
   const created = await p.request(agentId, create);
   if (created.t !== "index" || !created.index.tasks?.length) throw Error("missing created task");
   const id = created.index.tasks[0].id;
-  agent.sessions.prepare(id, create.name, "", { cwd: PROJ, harness: "fake" });
+  expect(created.index.sessions).toHaveLength(0);
+  for (let i = 0; i < 2; i++) {
+    expect(await p.request(agentId, { t: "task_open", id })).toMatchObject({ t: "history_opened",
+      session: { sid: id, projectId: project.id, title: "original", automation: true, state: "dormant" } });
+  }
+  expect(await p.request(agentId, { t: "task_action", id, action: "pause" })).toMatchObject({ t: "index",
+    index: { tasks: [{ id, paused: 1, queued: 0, status: "ready" }] } });
+  expect(await p.request(agentId, { t: "task_action", id, action: "resume" })).toMatchObject({ t: "index",
+    index: { tasks: [{ id, paused: 0, queued: 0, status: "ready" }] } });
   expect(await p.request(agentId, { t: "task_get", id })).toMatchObject({ t: "task_detail", canRename: true });
   await p.request(agentId, { t: "task_rename", id, name: "renamed" });
   expect(await p.request(agentId, create)).toMatchObject({ t: "index", index: {

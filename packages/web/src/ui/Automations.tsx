@@ -1,10 +1,12 @@
-import type { AgentToPhone, TaskSummary } from "@harelay/protocol";
+import type { AgentToPhone, TaskAction, TaskSummary } from "@harelay/protocol";
 import { createPortal } from "preact/compat";
 import { useEffect, useState } from "preact/hooks";
-import { getNet } from "../app";
+import { getNet, run, store } from "../app";
+import { RequestError } from "../lib/net";
 import { agentReady, type AgentView } from "../lib/store";
 import { Dialog, useAction } from "./desktop/dialogs/Dialog";
-import { openSession } from "./desktop/state";
+import { menuOn, More, type MenuItem } from "./desktop/ContextMenu";
+import { dialog, openSession } from "./desktop/state";
 import { WorkspaceSection } from "./Section";
 
 export const taskStatus = {
@@ -15,8 +17,62 @@ export const taskStatus = {
   failed: "失败",
 };
 
-export function Automations({ agents, query }: { agents: AgentView[]; query: string }) {
-  const [selected, select] = useState<{ agentId: string; id: string; rename?: boolean } | null>(null);
+function taskState(task: TaskSummary) {
+  if (task.paused) return task.status === "running" ? "执行中 · 已暂停调度" : "已暂停";
+  return task.queued ? "已排队" : taskStatus[task.status];
+}
+
+function TaskRow({ agent, task, touch, showAgent, active }: {
+  agent: AgentView; task: TaskSummary; touch: boolean; showAgent: boolean; active: boolean;
+}) {
+  const online = agentReady(agent);
+  const open = (newTab = false) => void run(async () => {
+    if (!agent.live.some(s => s.sid === task.id)) {
+      if (!online) throw Error("工作机离线，重新连接后可打开任务会话。");
+      const request = task.paused === undefined
+        ? { t: "history_open" as const, sid: task.id }
+        : { t: "task_open" as const, id: task.id };
+      try {
+        const reply = await getNet().request(agent.id, request);
+        if (reply.t !== "history_opened" || reply.session.sid !== task.id) throw Error("工作机未返回任务会话");
+        store.ensureSession(agent.id, reply.session);
+      } catch (e) {
+        if (request.t === "history_open" && e instanceof RequestError && e.code === "no_session")
+          throw Error("更新工作机后，可在任务首次运行前打开会话。");
+        throw e;
+      }
+    }
+    openSession(agent.id, task.id, newTab);
+  });
+  const act = (action: TaskAction) => void run(() => getNet().actOnTask(agent.id, task.id, action));
+  const show = (rename: boolean) => { dialog.value = { kind: "task", agentId: agent.id, id: task.id, rename }; };
+  const items = (): MenuItem[] => [
+    { label: "详情", onSelect: () => show(false) },
+    ...(!touch ? [{ label: "在新标签打开", onSelect: () => open(true) }] : []),
+    "sep",
+    { label: "立即运行", disabled: !online || !!task.paused || !!task.queued || task.status === "running", onSelect: () => act("run") },
+    { label: task.paused ? "启动任务" : task.paused === undefined ? "暂停任务（需更新工作机）" : "暂停任务",
+      disabled: !online || task.paused === undefined, onSelect: () => act(task.paused ? "resume" : "pause") },
+    { label: "重命名", onSelect: () => show(true) },
+    "sep",
+    { label: "删除", danger: true, disabled: !online || task.status === "running", onSelect: () => {
+      if (confirm(`删除自动化任务「${task.name}」？`)) act("delete");
+    } },
+  ];
+  const row = (
+    <button class={`dk-row ${showAgent ? "with-source" : ""} ${active ? "on" : ""}`}
+      title={touch ? task.name : `${task.name}\n右键查看任务操作`} aria-haspopup="menu"
+      onClick={e => open(e.metaKey || e.ctrlKey)}
+      onAuxClick={e => { if (e.button === 1) { e.preventDefault(); open(true); } }}
+      {...menuOn(touch, task.name, items)}>
+      <span class="name">{task.name}{showAgent && <small class="meta source">{agent.name}</small>}</span>
+      <small class="meta">{taskState(task)}</small>
+    </button>
+  );
+  return touch ? <div class="dk-prow">{row}<More title={task.name} items={items} touch /></div> : row;
+}
+
+export function Automations({ agents, query, touch }: { agents: AgentView[]; query: string; touch: boolean }) {
   const [creating, create] = useState(false);
   const [limit, setLimit] = useState(8);
   const capable = agents.filter((a) => a.tasks !== undefined);
@@ -25,26 +81,15 @@ export function Automations({ agents, query }: { agents: AgentView[]; query: str
     .filter(
       ({ agent, task }) => !query || [agent.name, task.name].some((s) => s.toLowerCase().includes(query)),
     );
-  const owner = agents.find((a) => a.id === selected?.agentId);
-  const task = owner?.tasks?.find((t) => t.id === selected?.id);
+  const tab = store.openTabs.value[store.activeTab.value];
   const online = capable.filter(agentReady);
   return (
     <>
       <WorkspaceSection name="automations" query={query} count={rows.length}
         onAdd={online.length ? () => create(true) : undefined} addLabel="新建自动化">
         {rows.slice(0, limit).map(({ agent, task }) => (
-          <div class="dk-prow" key={agent.id + task.id}>
-            <button class={agents.length > 1 ? "dk-row with-source" : "dk-row"}
-              onClick={() => select({ agentId: agent.id, id: task.id })}>
-              <span class="name">
-                {task.name}
-                {agents.length > 1 && <small class="meta source">{agent.name}</small>}
-              </span>
-              <small class="meta">{task.queued ? "已排队" : taskStatus[task.status]}</small>
-            </button>
-            <button type="button" class="dk-icon task-rename" aria-label={`重命名「${task.name}」`}
-              onClick={() => select({ agentId: agent.id, id: task.id, rename: true })}>重命名</button>
-          </div>
+          <TaskRow key={agent.id + task.id} agent={agent} task={task} touch={touch} showAgent={agents.length > 1}
+            active={!touch && tab?.kind === "session" && agent.id === tab.agentId && task.id === tab.sid} />
         ))}
         {rows.length > limit && (
           <button class="dk-row show-more" onClick={() => setLimit(limit + 12)}>
@@ -64,24 +109,18 @@ export function Automations({ agents, query }: { agents: AgentView[]; query: str
         )}
       </WorkspaceSection>
       {creating && createPortal(<NewTask agents={capable} onClose={() => create(false)} />, document.body)}
-      {owner &&
-        task &&
-        createPortal(
-          <TaskDetail key={owner.id + task.id} agent={owner} task={task} startRenaming={selected?.rename} onClose={() => select(null)} />,
-          document.body,
-        )}
     </>
   );
 }
 
-function TaskDetail({ agent, task, startRenaming, onClose }: {
-  agent: AgentView; task: TaskSummary; startRenaming?: boolean; onClose: () => void;
+export function TaskDetail({ agent, task, rename, onClose }: {
+  agent: AgentView; task: TaskSummary; rename: boolean; onClose: () => void;
 }) {
   const [response, setResponse] = useState<Extract<AgentToPhone, { t: "task_detail" }> | null>(null);
   const detail = response?.task;
-  const [draft, setDraft] = useState<string | null>(startRenaming ? task.name : null);
+  const [draft, setDraft] = useState(task.name);
   const [error, setError] = useState("");
-  const { go, busy, err, setErr } = useAction();
+  const { go, busy, err } = useAction();
   const online = agentReady(agent);
   useEffect(() => {
     let current = true;
@@ -104,24 +143,14 @@ function TaskDetail({ agent, task, startRenaming, onClose }: {
       current = false;
     };
   }, [agent.id, task.id, task.status, task.nextAt, task.queued, online]);
-  const act = (action: "run" | "delete") =>
-    void go(async () => {
-      await getNet().actOnTask(agent.id, task.id, action);
-      if (action === "delete") onClose();
-    });
-  const disabled = !online || busy || task.status === "running";
-  if (draft !== null) {
-    const leaveEditor = () => {
-      if (startRenaming) onClose();
-      else { setErr(""); setDraft(null); }
-    };
-    const cancel = () => { if (!busy) leaveEditor(); };
+  if (rename) {
+    const cancel = () => { if (!busy) onClose(); };
     const canSave = online && response?.canRename && !busy && !!draft.trim();
     const save = () => {
       if (!canSave) return;
       void go(async () => {
         await getNet().renameTask(agent.id, task.id, draft.trim());
-        leaveEditor();
+        onClose();
       });
     };
     return (
@@ -146,56 +175,19 @@ function TaskDetail({ agent, task, startRenaming, onClose }: {
     <Dialog
       title={task.name}
       onClose={onClose}
-      footer={
-        <>
-          <button type="button" class="dk-btn ghost" onClick={onClose}>
-            关闭
-          </button>
-          <button
-            type="button"
-            class="dk-btn ghost"
-            disabled={disabled}
-            onClick={() => {
-              if (confirm(`删除自动化任务「${task.name}」？`)) act("delete");
-            }}
-          >
-            删除
-          </button>
-          <button type="button" class="dk-btn" disabled={disabled || !!task.queued} onClick={() => act("run")}>
-            立即运行
-          </button>
-        </>
-      }
+      footer={<button type="button" class="dk-btn ghost" onClick={onClose}>关闭</button>}
     >
-      <div class="sub">
-        {agent.name} · {task.queued ? "已排队" : taskStatus[task.status]}
-      </div>
-      <button type="button" class="dk-btn ghost" disabled={busy} onClick={() => {
-        setErr("");
-        setDraft(task.name);
-      }}>重命名</button>
+      <div class="sub">{agent.name} · {taskState(task)}</div>
       {detail ? (
         <>
           <p class="task-body">{detail.prompt}</p>
           <div>
             {detail.everyMinutes ? `每 ${detail.everyMinutes} 分钟` : detail.startAt ? "单次运行" : "手动运行"}
-            {task.nextAt !== null && ` · 下次 ${new Date(task.nextAt).toLocaleString()}`}
+            {!task.paused && task.nextAt !== null && ` · 下次 ${new Date(task.nextAt).toLocaleString()}`}
           </div>
         </>
       ) : (
         online && !error && <p role="status">正在读取任务…</p>
-      )}
-      {agent.live.some((s) => s.sid === task.id) && (
-        <button
-          class="dk-btn ghost"
-          type="button"
-          onClick={() => {
-            onClose();
-            openSession(agent.id, task.id);
-          }}
-        >
-          查看任务会话
-        </button>
       )}
       {!online && <p>工作机离线</p>}
       {(err || error) && (

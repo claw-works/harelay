@@ -3,6 +3,7 @@ import { store } from "../../../app";
 import { path } from "../../../router";
 import { agentStatus } from "../../parts";
 import { Dialog } from "./Dialog";
+import { TaskDetail } from "../../Automations";
 import { dialog } from "../state";
 import { BotEditor } from "./BotEditor";
 import { NewSession } from "./NewSession";
@@ -30,6 +31,11 @@ export function Dialogs(props: { a: AgentView }) {
   }
   const a = d.agentId ? store.agents.value[d.agentId] : props.a;
   if (!a) return null;
+  if (d.kind === "task") {
+    const task = a.tasks?.find(t => t.id === d.id);
+    if (!task) return <Dialog title="任务已移除" onClose={close} footer={<button class="dk-btn" onClick={close}>关闭</button>}>{a.name}</Dialog>;
+    return <TaskDetail key={a.id + d.id} agent={a} task={task} rename={d.rename} onClose={close} />;
+  }
   if (d.kind === "new") return <NewSession key={a.id} a={a} target={d.target} onClose={close} />;
   if (d.kind === "resume") return <ResumeSession key={d.project.id} a={a} project={d.project} onClose={close} />;
   if (d.kind === "project") return <ProjectAdd a={a} onClose={close} />;

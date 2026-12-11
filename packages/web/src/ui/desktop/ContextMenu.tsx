@@ -1,3 +1,4 @@
+import { longPress } from "../../lib/mobile";
 import type { ComponentChildren } from "preact";
 import { batch, signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
@@ -75,6 +76,43 @@ export function ContextMenu() {
 
 /** The phone's menu: a sheet from the bottom with the same items. */
 export const sheet = signal<{ title: string; items: MenuItem[] } | null>(null);
+
+// One press at a time, so one tracker serves every row (and survives the row re-rendering mid-press).
+let onLong: (() => void) | undefined;
+const press = longPress(() => onLong?.());
+
+/** How a row opens its menu: right click on the desktop; long press (or right click) as a sheet on a touch screen. */
+export function menuOn(touch: boolean, title: string, items: () => MenuItem[]) {
+  if (!touch) return {
+    onContextMenu: (e: MouseEvent) => openMenu(e, items()),
+    onKeyDown: (e: KeyboardEvent) => {
+      if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && e.currentTarget instanceof Element) {
+        e.preventDefault();
+        openMenuAt(e.currentTarget, items());
+      }
+    },
+  };
+  const show = () => { sheet.value = { title, items: items() }; };
+  return {
+    onContextMenu: (e: MouseEvent) => { e.preventDefault(); show(); },
+    onPointerDown: (e: PointerEvent) => { if (e.pointerType !== "mouse") { onLong = show; press.down(e.clientX, e.clientY); } },
+    onPointerMove: (e: PointerEvent) => press.move(e.clientX, e.clientY),
+    onPointerUp: press.cancel,
+    onPointerCancel: press.cancel,
+    onClickCapture: (e: MouseEvent) => { if (press.takeFired()) { e.preventDefault(); e.stopPropagation(); } },
+  };
+}
+
+export function More(props: { title: string; items: () => MenuItem[]; touch: boolean }) {
+  return (
+    <button class="dk-icon dk-more" aria-label={`${props.title} 的操作`} aria-haspopup="menu"
+      onClick={(e) => {
+        const items = props.items();
+        if (props.touch) sheet.value = { title: props.title, items };
+        else openMenuAt(e.currentTarget, items);
+      }}>⋯</button>
+  );
+}
 
 /** Closes on a tap on the backdrop, 取消 or Esc; focus moves into it so a keyboard can reach the items. */
 export function ActionSheet() {

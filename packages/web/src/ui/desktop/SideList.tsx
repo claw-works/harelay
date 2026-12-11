@@ -3,11 +3,10 @@ import { useEffect, useState } from "preact/hooks";
 import type { Bot, Project } from "@harelay/protocol";
 import { getNet, run, store } from "../../app";
 import { filterSessions, relativeTime, sideGroups } from "../../lib/desktop";
-import { longPress } from "../../lib/mobile";
 import { agentReady, baseName, sessionKey, sessionTitle, type AgentView, type SessionView } from "../../lib/store";
 import { Automations } from "../Automations";
 import { agentStatus } from "../parts";
-import { openMenu, openMenuAt, sheet, type MenuItem } from "./ContextMenu";
+import { menuOn, More, type MenuItem } from "./ContextMenu";
 import { BotAvatar, HarnessIcon, Icon, StatusIcon } from "./icons";
 import { agentSessions, dialog, listedSession, openSession } from "./state";
 
@@ -61,35 +60,6 @@ function botMenu(a: AgentView, b: Bot): MenuItem[] {
       },
     },
   ];
-}
-
-// One press at a time, so one tracker serves every row (and survives the row re-rendering mid-press).
-let onLong: (() => void) | undefined;
-const press = longPress(() => onLong?.());
-
-/** How a row opens its menu: right click on the desktop; long press (or right click) as a sheet on a touch screen. */
-function menuOn(touch: boolean, title: string, items: () => MenuItem[]) {
-  if (!touch) return { onContextMenu: (e: MouseEvent) => openMenu(e, items()) };
-  const show = () => { sheet.value = { title, items: items() }; };
-  return {
-    onContextMenu: (e: MouseEvent) => { e.preventDefault(); show(); },
-    onPointerDown: (e: PointerEvent) => { if (e.pointerType !== "mouse") { onLong = show; press.down(e.clientX, e.clientY); } },
-    onPointerMove: (e: PointerEvent) => press.move(e.clientX, e.clientY),
-    onPointerUp: press.cancel,
-    onPointerCancel: press.cancel,
-    onClickCapture: (e: MouseEvent) => { if (press.takeFired()) { e.preventDefault(); e.stopPropagation(); } },
-  };
-}
-
-function More(props: { title: string; items: () => MenuItem[]; touch: boolean }) {
-  return (
-    <button class="dk-icon dk-more" aria-label={`${props.title} 的操作`} aria-haspopup="menu"
-      onClick={(e) => {
-        const items = props.items();
-        if (props.touch) sheet.value = { title: props.title, items };
-        else openMenuAt(e.currentTarget, items);
-      }}>⋯</button>
-  );
 }
 
 /** `inProject`: listed under its project, which then need not be repeated. */
@@ -228,7 +198,7 @@ export function SideList(props: { a: AgentView; activeSid?: string; touch?: bool
         })}
       </WorkspaceSection>
 
-      <Automations agents={[a]} query={query} />
+      <Automations agents={[a]} query={query} touch={touch} />
     </>
   );
 }

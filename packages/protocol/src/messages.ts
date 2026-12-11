@@ -95,6 +95,7 @@ export type TaskReceipt = { id: number; taskId: string; name: string; at: number
 export type PhoneToAgent =
   | { t: "task_create"; reqId: string; creationId: string; projectId: string; harness: string; name: string; prompt: string; at?: string; everyMinutes?: number }
   | { t: "task_get"; reqId: string; id: string }
+  | { t: "task_open"; reqId: string; id: string }
   | { t: "task_rename"; reqId: string; id: string; name: string }
   | { t: "task_action"; reqId: string; id: string; action: TaskAction }
   | { t: "task_result"; reqId: string; id: number }

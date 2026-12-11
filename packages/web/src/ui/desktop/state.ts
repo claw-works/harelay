@@ -14,6 +14,7 @@ export type DialogReq =
   | { kind: "new"; agentId?: string; target?: string } // target: "p:<projectId>" or "b:<botId>" to preselect
   | { kind: "resume"; agentId: string; project: Project }
   | { kind: "project"; agentId?: string }
+  | { kind: "task"; agentId: string; id: string; rename: boolean }
   | { kind: "bot"; agentId?: string; bot?: Bot }
   /** One text field (and optional colour swatches); `onSubmit` throws to keep the dialog open with the error. */
   | { kind: "text"; title: string; label: string; value: string; color?: string; placeholder?: string; maxLength?: number; onSubmit: (value: string, color?: string) => Promise<void> };
