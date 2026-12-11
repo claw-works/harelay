@@ -3,7 +3,8 @@ Description=harelay relay server
 
 [Service]
 ExecStart=%h/.local/bin/harelay-relay
-Environment=HOST=127.0.0.1 PORT=15478
+Environment=HOST=127.0.0.1 PORT=15478 HARELAY_PRIVATE=1
+# Set HARELAY_PUBLIC_URL in a service drop-in (see README).
 Restart=on-failure
 RestartSec=3s
 

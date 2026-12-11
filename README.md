@@ -13,6 +13,8 @@ bun install --frozen-lockfile
 bun run serve
 ```
 
+本机试用默认采用开放模式，持有设备密钥的客户端都可以连接 relay。公网部署请使用后面的私有模式。
+
 打开 <http://127.0.0.1:15478> 应能看到网页。`serve` 构建网页，并在同一端口提供首页、配对页 `/pair` 和 WebSocket 端点 `/ws`。`bun run relay` 默认只启动 WebSocket，适用于单独托管网页的场景。
 
 ## 2. 启动工作机
@@ -28,6 +30,8 @@ bun run serve
 bun run agent init --relay ws://127.0.0.1:15478/ws --name mybox
 bun run agent start
 ```
+
+以上命令适用于开放模式。私有 relay 的管理员先在服务器上运行 `harelay-relay codes create`，将输出的整段命令交给工作机用户。源码版签发命令为 `bun run relay codes create`，工作机把输出中的 `harelay init` 换成 `bun run agent init` 即可。
 
 首次 `init` 创建工作机身份和配置，之后启动只需 `start`。看到 `online` 表示已连接，`harnesses:` 后面会列出可用工具。使用真实模型前，先在同一用户下配置好对应工具的登录凭据。只想验证消息收发，可以用 `HARELAY_FAKE=1 bun run agent start` 启动，建会话时选 `fake`，发送 `hello` 会收到 `echo: hello`。
 
@@ -80,6 +84,12 @@ bun run build
 install -d "$HOME/.local/bin" "$HOME/.config/systemd/user"
 install -m 755 dist/harelay-relay dist/harelay "$HOME/.local/bin/"
 install -m 644 deploy/systemd/harelay-*.service "$HOME/.config/systemd/user/"
+# 把 relay.example.com 改为浏览器和工作机都能访问的实际域名
+mkdir -p "$HOME/.config/systemd/user/harelay-relay.service.d"
+cat > "$HOME/.config/systemd/user/harelay-relay.service.d/private.conf" <<'EOF'
+[Service]
+Environment=HARELAY_PRIVATE=1 HARELAY_PUBLIC_URL=wss://relay.example.com/ws
+EOF
 systemctl --user daemon-reload
 systemctl --user enable --now harelay-relay.service
 curl --fail http://127.0.0.1:15478/pair
@@ -97,13 +107,33 @@ relay.example.com {
 
 用浏览器打开 `https://relay.example.com` 验证网页。relay 默认监听 `127.0.0.1:15478`，可通过 `HOST` 和 `PORT` 更改。只有 relay 接受的连接全部来自设置 `X-Forwarded-For` 的可信代理时，才应设置 `TRUST_PROXY=1`，使限流按客户端 IP 计算。`STATIC_DIR` 可指定替代内置网页的静态目录。
 
-### 启动工作机服务并配对
+### 在 relay 上签发工作机接入码
 
-在工作机上，以日常使用 harness 的用户初始化一次，将示例域名替换为实际域名。
+用运行 relay 的系统用户执行下面的命令。签发和撤销都通过服务器本地终端操作。
 
 ```sh
-"$HOME/.local/bin/harelay" init --relay wss://relay.example.com/ws --name mybox
+"$HOME/.local/bin/harelay-relay" codes create
 ```
+
+终端会打印到期时间和以下两行。将两行一起发给工作机用户，使用终端生成的实际接入码。每个码有 20 个字符，30 分钟内可以登记一台工作机。
+
+```sh
+# 请把末尾的 worker01 改成这台工作机的名称，例如 office-linux。这个名称会显示在工作机列表里。
+harelay init --relay wss://relay.example.com/ws --code ABCDEFGHJKLMNPQRSTUV --name worker01
+```
+
+管理员签发并交付接入码即完成批准。工作机用自己的密钥兑换，relay 只保存码的摘要。首次兑换成功后，工作机用原身份重连即可。若兑换时断线，用同一个工作机状态目录重试原命令即可。另一台工作机需要单独领码。请通过私密渠道交付这段命令。
+
+```sh
+harelay-relay workers list                 # 列出已登记工作机的完整设备 ID
+harelay-relay workers revoke DEVICE_ID   # 替换成实际 ID，撤销该机及其浏览器转发权限
+```
+
+登记记录和转发权限保存在 `~/.harelay-relay/admission.sqlite`。设置 `HARELAY_RELAY_HOME` 可以更换目录，后台服务和管理命令须使用同一目录。备份时停止 relay 后复制整个目录，或用 SQLite 在线备份。已有开放 relay 迁移到私有模式时，先升级 relay、工作机和配对网页，然后开启私有模式。给每台已有工作机签发一个码，以原系统用户和原 `HARELAY_HOME` 执行输出的命令，保留原工作机名称。这样会登记原身份，并把已有的浏览器配对同步到 relay。
+
+### 启动工作机服务并配对
+
+在工作机上，以日常使用 harness 的用户执行管理员发来的命令。确保 `harelay` 在 `PATH` 中，或将命令开头改为 `"$HOME/.local/bin/harelay"`。看到 `initialized` 后启动工作机。
 
 每台工作机只选一种启动方式。使用 systemd 时执行下面的命令。手动通过 SSH 启动可跳到「用 nohup 在后台运行工作机」。
 
@@ -117,6 +147,15 @@ journalctl --user -u harelay-agent.service -n 30 --no-pager
 在网页和工作机上完成第 3 节的确认即可。若日志中的 `harnesses:` 缺少预期工具，用 `command -v claude`、`command -v codex` 或 `command -v kiro-cli` 找到安装目录。将该目录加入 `harelay-agent.service` 的 `Environment=PATH=…`，执行 `systemctl --user daemon-reload` 和 `systemctl --user restart harelay-agent.service`。有自定义 `HARELAY_HOME` 时也要在此服务中设置它。
 
 需要开机后自动运行且退出 SSH 后继续服务时，在相应主机执行 `loginctl enable-linger "$(id -un)"`（可能需要管理员权限）。升级时保留工作机的 `~/.harelay` 和 harness 自身的配置、历史目录，重新构建并安装二进制，在会话空闲时重启对应服务。
+
+### 用 nohup 在后台运行私有 relay
+
+采用 nohup 部署时，在 relay 主机替换域名后执行。运行管理命令时使用同一系统用户。重启服务器后需重新执行启动命令。
+
+```sh
+HARELAY_PRIVATE=1 HARELAY_PUBLIC_URL=wss://relay.example.com/ws \
+  nohup "$HOME/.local/bin/harelay-relay" >> "$HOME/harelay-relay.log" 2>&1 < /dev/null &
+```
 
 ### 用 nohup 在后台运行工作机
 
@@ -168,6 +207,8 @@ bun run test
 代码按角色放在 `packages/relay`、`packages/agent`、`packages/web`。设备身份、加密协议和 relay 客户端在 `packages/protocol`。
 
 ## 安全模型
+
+- 私有模式要求工作机持码登记。浏览器扫码后只能联系此次配对的临时连接，工作机终端确认并同步配对后才能转发常规消息。`harelay unpair` 同时撤销本地配对和私有 relay 上这台工作机到该浏览器的权限。relay 暂时不可用时，工作机会在下次连接时同步，也可在网络恢复后运行 `harelay init` 重试。
 
 - 工作机和浏览器通过 Ed25519 身份验证，配对后的应用消息端到端加密。relay 可以看到设备 ID、通信时间与大小，也可以丢弃或延迟消息。协议没有前向保密性，设备私钥泄露会影响历史密文。
 - 浏览器从托管网页的主机加载客户端代码，因此需要信任网页发布者。工作机私钥、已配对设备及项目记录保存在工作机状态目录中，备份时请保护其访问权限。
