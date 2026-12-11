@@ -107,6 +107,24 @@ test("command and file approvals answer accept / decline back to the server", as
   expect(await collect(s)).toEqual([{ k: "text_delta", text: { decision: "decline" } as any }, { k: "turn_end", status: "completed" }]);
 });
 
+test("Codex automation tool calls present their arguments and honor a denied approval", async () => {
+  const a = fake({ ...newThread, "turn/start": [
+    { reply: { turn: { id: "u1" } } },
+    { request: { method: "mcpServer/elicitation/request", params: {
+      threadId: "$params.threadId", serverName: "harelay_automation", mode: "form",
+      requestedSchema: {type:"object",properties:{}},
+      _meta: {codex_approval_kind:"mcp_tool_call",tool_name:"define_task",tool_params:{name:"weekly",prompt:"check tests"}},
+    } } }, N("item/agentMessage/delta", {delta:"$answer.result"}), done(),
+  ] });
+  const s = await a.start({cwd:"/work",automation:{command:"harelay",args:[]}});
+  s.send("schedule");
+  const [ev] = await collect(s, e => e.length === 1);
+  if (ev.k !== "approval_request") throw Error("missing approval");
+  expect(ev).toMatchObject({tool:"harelay_automation/define_task",kind:"other",input:{name:"weekly",prompt:"check tests"}});
+  s.respondApproval(ev.approvalId,"deny");
+  expect((await collect(s))[0]).toEqual({k:"text_delta",text:{action:"decline",content:null,_meta:null} as any});
+});
+
 test("unsupported server requests get -32601 and an error event", async () => {
   const a = fake({
     ...newThread,

@@ -18,6 +18,9 @@ import { MessageQueue } from "./message-queue";
 import { Workspace } from "./workspace";
 import { loadConfig, loadIdentity, loadPeers, peersStamp, type Config, type Peer } from "./store";
 
+import { Automations, AutomationScheduler } from "./automations";
+declare const HARELAY_STANDALONE: boolean;
+
 const MAX_BOX = 1024 * 1024 - 4096;
 
 export class Agent {
@@ -29,6 +32,8 @@ export class Agent {
   private push: BrowserPush;
   private history: HistorySearch;
   private queue: MessageQueue;
+  private tasks: Automations;
+  private scheduler: AutomationScheduler;
   private crypto: PeerCrypto;
   private relay: RelayClient;
   private peers: Peer[] = [];
@@ -48,16 +53,20 @@ export class Agent {
     this.history = new HistorySearch(home);
     this.workspace = new Workspace({ home, registry: this.registry });
     const realHome = realpathSync(home);
+    this.tasks = new Automations(home);
+    const cli = typeof HARELAY_STANDALONE !== "undefined" && HARELAY_STANDALONE ? [] : [join(import.meta.dir, "cli.ts")];
     this.sessions = new SessionManager({
       adapters, broadcast: (m) => this.broadcast(m), registry: this.registry, timeouts, forbiddenRoots: [home],
       isAllowedInside: (p) => { const id = botHomeId(realHome, p); return this.registry.bots().some((b) => b.id === id); },
+      automationServer: sid => ({command: process.execPath, args: [...cli,"automation-mcp",realHome,sid]}),
       resolveInstructions: (rec) => (rec.botId ? this.registry.bots().find((b) => b.id === rec.botId)?.instructions : undefined),
       onAttention: notice => this.push.notify(notice),
-      onArchive: sid => this.queue.discardSession(sid),
-      onRecord: (sid,ev) => this.history.record(sid,ev),
+      onArchive: sid => { this.queue.discardSession(sid); this.scheduler.archive(sid); },
+      onRecord: (sid,ev) => { this.scheduler.record(sid,ev); this.history.record(sid,ev); },
       onStateChange: sid => { this.indexChanged(); this.queue.schedule(sid); },
       onError: (e) => this.log(`broadcast failed: ${e instanceof Error ? e.message : String(e)}`),
     });
+    this.scheduler = new AutomationScheduler(this.tasks, this.sessions, this.log);
     this.queue = new MessageQueue(home, {
       state: sid => this.sessions.state(sid), paired: id => this.isPeer(id),
       send: (sid,text,images) => this.sessions.send(sid,text,images), changed: () => this.indexChanged(),
@@ -82,21 +91,27 @@ export class Agent {
 
   /** Resolves once authenticated with the relay; keeps reconnecting afterwards. */
   start(): Promise<void> {
+    this.scheduler.start();
     this.queue.start();
     this.relay.start();
     return this.relay.online();
   }
 
-  async stop(): Promise<void> {
+  private stopping?: Promise<void>;
+  stop(): Promise<void> { return this.stopping ??= this.shutdown(); }
+
+  private async shutdown(): Promise<void> {
     clearTimeout(this.indexTimer);
     this.indexTimer = undefined;
     this.relay.stop();
+    await this.scheduler.stop();
     await this.queue.stop();
     this.registry.flush();
     await this.sessions.closeAll();
     clearTimeout(this.indexTimer); // closeAll's state changes must not send a notice after the relay is gone
     this.indexTimer = undefined;
     this.registry.flush();
+    this.tasks.close();
     for (const a of this.adapters) {
       try { await a.shutdown?.(); } catch (e) { this.log(`${a.name} shutdown failed: ${e instanceof Error ? e.message : String(e)}`); }
     }
@@ -241,7 +256,7 @@ export class Agent {
     const reply = (r: AgentToPhone) => this.send(from, r);
     switch (m.t) {
       case "hello": {
-        const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, push: this.push.settings(from), workerQueue: true, handoff: true, historySearch: true, harnesses: await this.sessions.harnesses() };
+        const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, push: this.push.settings(from), automations: true, workerQueue: true, handoff: true, historySearch: true, harnesses: await this.sessions.harnesses() };
         if (!m.includeIndex) return reply({ ...info, liveSessions: this.sessionIndex() });
         const index = this.index();
         const indexTag = createHash("sha256").update(JSON.stringify(index)).digest("base64url");
@@ -303,6 +318,13 @@ export class Agent {
       case "session_update":
         await this.sessions.update(m.sid, { title: m.title, archived: m.archived, model: m.model, approval: m.approval });
         return reply({ t: "index", reqId: m.reqId, index: this.index() });
+      case "automation_list":
+      case "automation_action": {
+        const sid = checkId(m.sid);
+        if (!this.sessions.state(sid)) throw new HarelayError("no_session","会话不存在");
+        if (m.t === "automation_action") this.tasks.action(sid,m.name,m.action);
+        return reply({t:"automations",reqId:m.reqId,tasks:this.tasks.list(sid)});
+      }
       case "search_history":
         return reply({t:"search_hits", reqId:m.reqId, ...await this.history.search(this.registry.sessions(),this.adapters,m.query,m.offset,m.before)});
       case "history_open": {

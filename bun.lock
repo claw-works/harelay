@@ -17,6 +17,7 @@
       "dependencies": {
         "@anthropic-ai/claude-agent-sdk": "^0.3.337",
         "@harelay/protocol": "workspace:*",
+        "@modelcontextprotocol/sdk": "^1.32.2",
         "qrcode-terminal": "^0.12.0",
         "web-push": "^4.0.0",
       },

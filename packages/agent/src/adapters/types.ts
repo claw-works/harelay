@@ -3,12 +3,15 @@ import type { ApprovalLevel, ChatImage, Decision, HarnessEvent, ModelInfo, Sessi
 /** Model and approval level of a session; model undefined = the harness's own default. */
 export interface SessionConfig { model?: string; approval?: ApprovalLevel }
 
+export interface AutomationServer { command: string; args: string[] }
+export type HarnessStart = { cwd: string; resumeId?: string; instructions?: string; automation?: AutomationServer } & SessionConfig;
+
 export interface HarnessAdapter {
   readonly name: string;
   available(): Promise<boolean>;
   listSessions(cwd?: string): Promise<SessionInfo[]>;
   readHistory?(cwd: string, resumeId: string): Promise<HarnessEvent[]>;
-  start(opts: { cwd: string; resumeId?: string; instructions?: string } & SessionConfig): Promise<HarnessSession>;
+  start(opts: HarnessStart): Promise<HarnessSession>;
   /** Models the user can pick; [] when unknown. */
   models?(): Promise<ModelInfo[]>;
   /** Releases child processes; called by Agent.stop() after sessions are closed. */

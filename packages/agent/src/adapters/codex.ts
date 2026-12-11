@@ -5,7 +5,7 @@ import { childEnv } from "../util/env";
 import { RpcError, StdioRpc } from "../util/jsonrpc";
 import { mapCodexHistory, mapCodexNotification } from "./codex-map";
 import type { CommandExecutionRequestApprovalParams, FileChangeRequestApprovalParams, Thread } from "./codex-types";
-import type { HarnessAdapter, HarnessSession, SessionConfig } from "./types";
+import type { HarnessAdapter, HarnessSession, HarnessStart, SessionConfig } from "./types";
 
 /** TurnStartParams overrides: yolo runs unsandboxed without asking. They stick to the thread, hence SAFE to undo one. */
 const YOLO = { approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } };
@@ -51,19 +51,20 @@ export class CodexAdapter implements HarnessAdapter {
     return mapCodexHistory(read.thread);
   }
 
-  async start(opts: { cwd: string; resumeId?: string; instructions?: string } & SessionConfig): Promise<HarnessSession> {
+  async start(opts: HarnessStart): Promise<HarnessSession> {
     const config = { model: opts.model, approval: opts.approval };
     const rpc = await this.ensure();
     // Also on resume: a thread created elsewhere may carry a looser policy or an automatic reviewer.
     const safety = { approvalPolicy: "on-request", sandbox: "workspace-write", approvalsReviewer: "user" };
     // developerInstructions is added to the developer message (baseInstructions would replace Codex's base prompt).
+    const tools = opts.automation ? { config: { "mcp_servers.harelay_automation": {...opts.automation} } } : {};
     const dev = opts.instructions ? { developerInstructions: opts.instructions } : {};
     if (!opts.resumeId) {
-      const r = await rpc.request("thread/start", { cwd: opts.cwd, ...safety, ...dev });
-      return this.register(new CodexSession(rpc, r.thread.id, this.sessions, opts.cwd, config));
+      const r = await rpc.request("thread/start", { cwd: opts.cwd, ...safety, ...tools, ...dev });
+      return this.register(new CodexSession(rpc, r.thread.id, this.sessions, opts.cwd, config, !!opts.automation));
     }
-    const r = await rpc.request("thread/resume", { threadId: opts.resumeId, cwd: opts.cwd, ...safety, ...dev });
-    const s = new CodexSession(rpc, r?.thread?.id ?? opts.resumeId, this.sessions, opts.cwd, config);
+    const r = await rpc.request("thread/resume", { threadId: opts.resumeId, cwd: opts.cwd, ...safety, ...tools, ...dev });
+    const s = new CodexSession(rpc, r?.thread?.id ?? opts.resumeId, this.sessions, opts.cwd, config, !!opts.automation);
     try {
       for (const ev of await this.readHistory(opts.cwd, s.threadId)) s.events.push(ev);
     } catch (e) {
@@ -115,6 +116,13 @@ export class CodexAdapter implements HarnessAdapter {
 
   private async onRequest(method: string, params: any): Promise<unknown> {
     const s = typeof params?.threadId === "string" ? this.sessions.get(params.threadId) : undefined;
+    if (method === "mcpServer/elicitation/request" && s?.automation && params.serverName === "harelay_automation"
+      && params.mode === "form" && params._meta?.codex_approval_kind === "mcp_tool_call"
+      && params.requestedSchema?.type === "object" && !Object.keys(params.requestedSchema.properties ?? {}).length
+      && ["define_task","list_tasks","run_task","delete_task"].includes(params._meta.tool_name)) {
+      const action = await s.askAutomation(params._meta.tool_name,params._meta.tool_params);
+      return { action, content: action === "accept" ? {} : null, _meta: null };
+    }
     if (!APPROVALS.has(method)) {
       s?.events.push({ k: "error", message: `Codex 请求了 harelay 不支持的操作：${method}，已拒绝` });
       throw new RpcError(-32601, "not supported by harelay");
@@ -146,7 +154,7 @@ class CodexSession implements HarnessSession {
   /** The open turn was started with the yolo policy. */
   private turnYolo = false;
 
-  constructor(readonly rpc: StdioRpc, readonly threadId: string, private registry: Map<string, CodexSession>, private cwd: string, private config: SessionConfig) {
+  constructor(readonly rpc: StdioRpc, readonly threadId: string, private registry: Map<string, CodexSession>, private cwd: string, private config: SessionConfig, readonly automation: boolean) {
     this.resumeId = Promise.resolve(threadId);
   }
 
@@ -171,6 +179,15 @@ class CodexSession implements HarnessSession {
     if (ev.error && ev.error === this.lastError) ev = { k: "turn_end", status: ev.status }; // already shown as an error event
     this.lastError = undefined;
     this.events.push(ev);
+  }
+
+  askAutomation(name: string, input: unknown): Promise<Answer> {
+    const approvalId = crypto.randomUUID();
+    const tool = `harelay_automation/${name}`;
+    return new Promise(resolve => {
+      this.pending.set(approvalId,resolve);
+      this.events.push({k:"approval_request",approvalId,tool,input,kind:name === "list_tasks" ? "read" : "other",key:tool});
+    });
   }
 
   askApproval(method: string, params: any): Promise<Answer> {

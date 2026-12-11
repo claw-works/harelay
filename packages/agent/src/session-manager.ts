@@ -6,7 +6,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import type {
   AgentToPhone, ApprovalKind, ApprovalLevel, ChatImage, Decision, HarnessEvent, IndexSession, ModelInfo, PendingApproval, SeqEvent, SessionRecord, SessionState,
 } from "@harelay/protocol";
-import type { HarnessAdapter, HarnessSession } from "./adapters/types";
+import type { AutomationServer, HarnessAdapter, HarnessSession } from "./adapters/types";
 import { clampEvent } from "./clamp";
 import { HarelayError, withTimeout } from "./errors";
 import { clashesWithHome, realpathPlain } from "./paths";
@@ -53,6 +53,7 @@ export interface SessionManagerOptions {
   /** Gets the realpath of a cwd inside a forbidden root; true lets it through (e.g. a registered bot's home). */
   isAllowedInside?: (realCwd: string) => boolean;
   /** Bot persona for a session; called whenever its harness is (re)started. */
+  automationServer?: (sid: string) => AutomationServer;
   resolveInstructions?: (rec: SessionRecord) => string | undefined;
   /** An idle session's harness is closed (back to dormant) after this long. */
   idleMs?: number;
@@ -76,6 +77,7 @@ export class SessionManager {
   private timeouts: { startMs: number; listMs: number; availableMs: number };
   private forbiddenRoots: string[];
   private isAllowedInside?: (realCwd: string) => boolean;
+  private automationServer?: SessionManagerOptions["automationServer"];
   private resolveInstructions?: (rec: SessionRecord) => string | undefined;
   private idleMs: number;
   private onAttention?: SessionManagerOptions["onAttention"];
@@ -94,6 +96,7 @@ export class SessionManager {
     this.timeouts = { startMs: 90_000, listMs: 15_000, availableMs: 5_000, ...o.timeouts };
     this.forbiddenRoots = o.forbiddenRoots ?? [];
     this.isAllowedInside = o.isAllowedInside;
+    this.automationServer = o.automationServer;
     this.resolveInstructions = o.resolveInstructions;
     this.idleMs = o.idleMs ?? 30 * 60_000;
     this.onAttention = o.onAttention;
@@ -238,7 +241,7 @@ export class SessionManager {
 
   private launch(a: HarnessAdapter, rec: SessionRecord, cwd: string, instructions = this.resolveInstructions?.(rec)): Promise<HarnessSession> {
     return withTimeout(
-      a.start({ cwd, resumeId: rec.resumeId, instructions, model: rec.model, approval: rec.approval }), this.timeouts.startMs, "harness_unavailable", `${a.name} did not start in time`,
+      a.start({ cwd, ...(this.automationServer && { automation: this.automationServer(rec.id) }), resumeId: rec.resumeId, instructions, model: rec.model, approval: rec.approval }), this.timeouts.startMs, "harness_unavailable", `${a.name} did not start in time`,
       (late) => void Promise.resolve(late.close()).catch(() => {}), // don't leave an orphan process behind
     );
   }

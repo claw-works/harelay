@@ -4,7 +4,7 @@ import { AsyncQueue } from "../util/async-queue";
 import { childEnv } from "../util/env";
 import { RpcError, StdioRpc } from "../util/jsonrpc";
 import { acpKind, acpModels, mapAcpUpdate, stopReasonToTurnEnd, str, type AcpModels } from "./acp-map";
-import type { HarnessAdapter, HarnessSession, SessionConfig } from "./types";
+import type { HarnessAdapter, HarnessSession, HarnessStart, SessionConfig } from "./types";
 
 type Json = any;
 type Conn = { rpc: StdioRpc; caps: Json };
@@ -50,21 +50,22 @@ export class AcpAdapter implements HarnessAdapter {
 
   async models(): Promise<ModelInfo[]> { return this.modelList; }
 
-  async start(opts: { cwd: string; resumeId?: string; instructions?: string } & SessionConfig): Promise<HarnessSession> {
+  async start(opts: HarnessStart): Promise<HarnessSession> {
     const { rpc, caps } = await this.conn();
+    const mcpServers = opts.automation ? [{ name: "harelay_automation", ...opts.automation, env: [] }] : [];
     if (opts.resumeId) {
       if (!caps.loadSession) throw new HarelayError("resume_unsupported", `${this.name} cannot resume sessions`);
       // Registered before the call so the history replayed as session/update lands in this session first.
       // Instructions too: a session created but never prompted has no persona in its history yet.
       const s = this.add(opts.resumeId, rpc, caps, opts.cwd, opts.instructions);
       try {
-        return await this.withModels(s, await rpc.request("session/load", { sessionId: opts.resumeId, cwd: opts.cwd, mcpServers: [] }), opts.model);
+        return await this.withModels(s, await rpc.request("session/load", { sessionId: opts.resumeId, cwd: opts.cwd, mcpServers }), opts.model);
       } catch (e) {
         if (this.sessions.get(opts.resumeId) === s) this.sessions.delete(opts.resumeId);
         throw e;
       }
     }
-    const r = await rpc.request("session/new", { cwd: opts.cwd, mcpServers: [] });
+    const r = await rpc.request("session/new", { cwd: opts.cwd, mcpServers });
     // ACP's field is sessionId; Kiro also echoes it as _meta.id, accepted in case an agent only sends that.
     const id = str(r?.sessionId) ?? str(r?._meta?.id);
     if (!id) throw new Error(`${this.name}: session/new returned no sessionId`);

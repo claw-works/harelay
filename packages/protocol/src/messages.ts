@@ -69,7 +69,21 @@ export type WsRoot = { project: string } | { bot: string };
 export interface FsEntry { name: string; kind: "file" | "dir" | "link"; size?: number }
 export interface GitEntry { path: string; status: string } // "M" "A" "D" "R" "??" etc., path relative to root
 
+export interface AutomationTask {
+  name: string;
+  prompt: string;
+  startAt: number | null;
+  everyMinutes: number | null;
+  nextAt: number | null;
+  queued: number;
+  status: "ready" | "running" | "completed" | "interrupted" | "failed";
+  lastAt: number | null;
+  detail: string;
+}
+
 export type PhoneToAgent =
+  | { t: "automation_list"; reqId: string; sid: string }
+  | { t: "automation_action"; reqId: string; sid: string; name: string; action: "run" | "delete" }
   | { t: "pair_request"; token: string; name: string }
   | { t: "hello"; reqId: string; includeIndex?: boolean; knownIndex?: string }
   | { t: "set_push"; reqId: string; subscription: BrowserPushSubscription | null; renewIf?: string }
@@ -113,12 +127,13 @@ export type ErrorCode =
   | "forbidden" | "conflict" | "too_large" | "not_git";
 
 export type AgentToPhone =
+  | { t: "automations"; reqId: string; tasks: AutomationTask[] }
   | { t: "pair_ok"; agentName: string }
   | { t: "search_hits"; reqId: string; hits: HistoryHit[]; unavailable: number; next?: number; before?: number }
   | { t: "history_opened"; reqId: string; session: IndexSession }
   | { t: "message_text"; reqId: string; text: string; truncated: boolean }
   | { t: "handoff_text"; reqId: string; text: string }
-  | { t: "agent_info"; reqId: string; agentName: string; push?: PushSettings; workerQueue?: boolean; historySearch?: boolean; handoff?: boolean; harnesses: string[]; liveSessions: LiveSession[]; indexTag?: string; index?: Index }
+  | { t: "agent_info"; reqId: string; agentName: string; push?: PushSettings; automations?: boolean; workerQueue?: boolean; historySearch?: boolean; handoff?: boolean; harnesses: string[]; liveSessions: LiveSession[]; indexTag?: string; index?: Index }
   | { t: "projects"; reqId: string; items: { path: string; lastUsed?: number }[] }
   | { t: "sessions"; reqId: string; harness: string; items: SessionInfo[] }
   | { t: "session_started"; reqId: string; sid: string; harness: string; cwd: string; resumeId?: string }

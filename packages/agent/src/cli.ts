@@ -42,6 +42,12 @@ if (relayFlag) {
 const home = homeDir();
 
 switch (cmd) {
+  case "automation-mcp": {
+    if (rest.length !== 2 || !rest[0] || !/^[\w-]{1,128}$/.test(rest[1])) die("expected automation-mcp <worker-home> <session-id>");
+    const { serveAutomationTools } = await import("./automation-mcp");
+    await serveAutomationTools(rest[0],rest[1]);
+    break;
+  }
   case "init": {
     const identity = ensureIdentity(home);
     const prev = existsSync(join(home, "config.json")) ? loadConfig(home) : defaultConfig();

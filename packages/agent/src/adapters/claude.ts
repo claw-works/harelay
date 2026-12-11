@@ -7,7 +7,7 @@ import { withTimeout } from "../errors";
 import { AsyncQueue } from "../util/async-queue";
 import { childEnv } from "../util/env";
 import { claudeKind, mapHistoryMessage, mapSdkMessage } from "./claude-map";
-import type { HarnessAdapter, HarnessSession, SessionConfig } from "./types";
+import type { HarnessAdapter, HarnessSession, HarnessStart, SessionConfig } from "./types";
 
 export interface ClaudeOptions { executable?: string } // config.claude.executable; default: the CLI bundled with the SDK
 export interface ClaudeDeps { query?: typeof query; listSessions?: typeof listSessions; getSessionMessages?: typeof getSessionMessages; modelsTimeoutMs?: number } // test injection
@@ -64,7 +64,7 @@ export class ClaudeAdapter implements HarnessAdapter {
     return (await (await this.sdk()).getSessionMessages(resumeId, {dir:cwd})).flatMap(mapHistoryMessage);
   }
 
-  async start({ cwd, resumeId, instructions, model, approval }: { cwd: string; resumeId?: string; instructions?: string } & SessionConfig): Promise<HarnessSession> {
+  async start({ cwd, resumeId, instructions, model, approval, automation }: HarnessStart): Promise<HarnessSession> {
     const sdk = await this.sdk();
     const history: HarnessEvent[] = [];
     if (resumeId) {
@@ -75,6 +75,7 @@ export class ClaudeAdapter implements HarnessAdapter {
       }
     }
     return new ClaudeSession(sdk.query, {
+      ...(automation && { mcpServers: { harelay_automation: automation } }),
       cwd, resume: resumeId, env: childEnv(), includePartialMessages: true, permissionMode: mode(approval),
       // Only when asked for: it is what lets the session enter bypassPermissions at all.
       ...(approval === "yolo" ? { allowDangerouslySkipPermissions: true } : {}),
