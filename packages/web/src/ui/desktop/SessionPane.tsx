@@ -50,7 +50,7 @@ export function SessionPane(props: { agentId: string; sid: string; showAgent?: b
 
 /** Shown when no tab is open: the latest sessions and a way to start one. */
 export function EmptyPane(props: { agent: AgentView }) {
-  const recent = agentSessions(props.agent).sort((x, y) => y.updatedAt - x.updatedAt).slice(0, 5);
+  const recent = agentSessions(props.agent).filter(s => !s.automation).sort((x, y) => y.updatedAt - x.updatedAt).slice(0, 5);
   return (
     <div class="dk-pane dk-empty">
       <div class="dk-empty-in">

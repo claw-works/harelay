@@ -82,7 +82,7 @@ export function DesktopApp({ all }: { all: boolean }) {
       <Sidebar agent={a} hidden={!side} all={all} />
       <main class="dk-main">
         <TabBar side={side} onToggleSide={() => showSide(!side)} right={right} onToggleRight={() => setRightOpen(!right)} />
-        {!tab ? (all ? <div class="dk-pane dk-empty">选择一个会话或 Bot</div> : <EmptyPane agent={a} />)
+        {!tab ? (all ? <div class="dk-pane dk-empty">选择会话、Bot 或自动化任务</div> : <EmptyPane agent={a} />)
           : tab.kind === "session" ? <SessionPane key={tabKey(tab)} agentId={tab.agentId} sid={tab.sid} showAgent={all} />
           : tab.kind === "file" ? <FilePane key={tabKey(tab)} agentId={tab.agentId} root={tab.root} path={tab.path} />
           : <DiffPane key={tabKey(tab)} agentId={tab.agentId} root={tab.root} path={tab.path} />}

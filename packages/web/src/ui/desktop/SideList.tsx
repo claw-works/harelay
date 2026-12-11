@@ -1,9 +1,11 @@
+import { Section } from "../Section";
 import { useEffect, useState } from "preact/hooks";
 import type { Bot, Project } from "@harelay/protocol";
 import { getNet, run, store } from "../../app";
 import { filterSessions, relativeTime, sideGroups } from "../../lib/desktop";
 import { longPress } from "../../lib/mobile";
 import { agentReady, baseName, sessionKey, sessionTitle, type AgentView, type SessionView } from "../../lib/store";
+import { Automations } from "../Automations";
 import { agentStatus } from "../parts";
 import { openMenu, openMenuAt, sheet, type MenuItem } from "./ContextMenu";
 import { BotAvatar, HarnessIcon, Icon, StatusIcon } from "./icons";
@@ -90,22 +92,6 @@ function More(props: { title: string; items: () => MenuItem[]; touch: boolean })
   );
 }
 
-export function Section(props: { title: string; count?: number; tone?: string; onAdd?: () => void; addLabel?: string; collapsed?: boolean; onToggle?: () => void }) {
-  return (
-    <div class={`dk-sec ${props.tone ?? ""}`}>
-      {props.onToggle ? (
-        <button class="dk-sec-t" aria-expanded={!props.collapsed} onClick={props.onToggle}>
-          {props.title}{props.count !== undefined && <span class="n">{props.count}</span>}
-          <span class={`dk-caret ${props.collapsed ? "shut" : ""}`}><Icon name="chevron" size={12} /></span>
-        </button>
-      ) : (
-        <span class="dk-sec-t">{props.title}{props.count !== undefined && <span class="n">{props.count}</span>}</span>
-      )}
-      {props.onAdd && <button class="dk-icon sm" aria-label={props.addLabel} title={props.addLabel} onClick={props.onAdd}><Icon name="plus" size={13} /></button>}
-    </div>
-  );
-}
-
 /** `inProject`: listed under its project, which then need not be repeated. */
 export function SessionRow(props: { a: AgentView; s: SessionView; active: boolean; inProject?: boolean; showAgent?: boolean; touch: boolean }) {
   const { a, s, touch } = props;
@@ -174,7 +160,7 @@ export function SideList(props: { a: AgentView; activeSid?: string; touch?: bool
   const [shut, setShut] = useState(loadShut);
   useRelativeTimes();
 
-  const all = agentSessions(a);
+  const all = agentSessions(a).filter(s => !s.automation);
   const query = store.search.value.trim().toLowerCase();
   const searching = !!query;
   const shown = filterSessions(all, { search: store.search.value, projects: a.projects, bots: a.bots });
@@ -233,13 +219,14 @@ export function SideList(props: { a: AgentView; activeSid?: string; touch?: bool
         return <BotRow key={b.id} a={a} bot={b} alert={alert} active={main} touch={touch} />;
       })}
 
+      <Automations agents={[a]} query={query} />
       {groups.other.length > 0 && (
         <div role="group" aria-label="其它目录">
           <Section title="其它目录" count={groups.other.length} collapsed={isShut(OTHER)} onToggle={() => toggle(OTHER)} />
           {!isShut(OTHER) && groups.other.map((s) => row(s))}
         </div>
       )}
-      {searching && !shown.length && !projects.length && !bots.length && <div class="dk-hint">没有匹配的会话、项目或 Bot</div>}
+      {searching && !shown.length && !projects.length && !bots.length && !a.tasks?.some(t => t.name.toLowerCase().includes(query)) && <div class="dk-hint">没有匹配的会话、项目或 Bot</div>}
     </>
   );
 }

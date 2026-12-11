@@ -1,8 +1,10 @@
 import { useState } from "preact/hooks";
 import { store } from "../app";
 import { sessionKey, sessionTitle, type AgentView } from "../lib/store";
+import { Automations } from "./Automations";
 import { WorkspaceSearch } from "./HistorySearch";
-import { BotRow, Section, SessionRow, useRelativeTimes } from "./desktop/SideList";
+import { Section } from "./Section";
+import { BotRow, SessionRow, useRelativeTimes } from "./desktop/SideList";
 import { dialog, workspaceSessions } from "./desktop/state";
 
 /** The same indexes as each machine's sidebar, with the owner kept on every row and action. */
@@ -16,7 +18,7 @@ export function AllWorkspaces({ agent, touch = false }: { agent: AgentView; touc
   const matches = (...fields: (string | undefined)[]) => !query || fields.some(f => f?.toLowerCase().includes(query));
   const bots = agents.flatMap(a => a.bots.map(bot => ({ agent: a, bot })));
   const mainChats = new Set(bots.filter(({ bot }) => bot.mainSessionId).map(({ agent, bot }) => sessionKey(agent.id, bot.mainSessionId!)));
-  const sessions = workspaceSessions(agents);
+  const sessions = workspaceSessions(agents).filter(s => !s.automation);
   const approvals = new Set(sessions.filter(s => s.botId && s.state === "waiting_approval").map(s => sessionKey(s.agentId, s.botId!)));
   const shownBots = bots.filter(({ agent, bot }) => matches(agent.name, bot.name, bot.harness))
     .sort((x, y) => x.bot.name.localeCompare(y.bot.name) || x.agent.name.localeCompare(y.agent.name));
@@ -42,6 +44,7 @@ export function AllWorkspaces({ agent, touch = false }: { agent: AgentView; touc
         {!shownBots.length && <div class="dk-hint">{query ? "没有匹配的 Bot" : waiting ? "正在加载 Bot…" : "暂无 Bot"}</div>}
         {botLimit < shownBots.length && <button class="dk-row show-more" onClick={() => setBotLimit(botLimit + 12)}>显示更多 Bot</button>}
       </section>
+      <Automations agents={agents} query={query} />
       <section aria-label="会话">
         <Section title="会话" count={shownSessions.length} />
         {shownSessions.slice(0, sessionLimit).map(s => {

@@ -335,7 +335,7 @@ export class Agent {
       case "task_create": {
         const project = this.project(m.projectId);
         this.sessions.adapter(m.harness);
-        this.tasks.define("web-" + crypto.randomUUID(), m, Date.now(), {
+        this.tasks.define("web-" + checkId(m.creationId), m, Date.now(), {
           cwd: project.path, projectId: project.id, harness: m.harness,
         });
         this.indexChanged();

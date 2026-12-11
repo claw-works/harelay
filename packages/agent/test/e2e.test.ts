@@ -7,6 +7,7 @@ import { createRelay } from "@harelay/relay";
 import { runPairing } from "../src/pair";
 import { loadPeers, saveConfig, saveIdentity, savePeers } from "../src/store";
 import { Agent } from "../src/agent";
+import { Automations } from "../src/automations";
 import { Registry } from "../src/registry";
 import { FakeAdapter } from "../src/adapters/fake";
 import type { HarnessAdapter } from "../src/adapters/types";
@@ -725,3 +726,38 @@ test("start_session inherits the bot's model only on the bot's own harness (the 
   await p.request(agentId, { t: "start_session", harness: "fake", botId });
   expect(fake.started.at(-1)).toMatchObject({ model: "fake-small", approval: "read" });
 });
+
+test("automations survive creator archival, resume only their own harness and deliver durable inbox results", async () => {
+  const p = await phone();
+  const {home, agentId, agent} = await pairedAgent(p, "automations");
+  const {sid} = await agent.sessions.start("fake", PROJ, {model: "fake-small"});
+  const db = new Automations(home);
+  try {
+    for (const name of ["first", "second"]) {
+      db.define(sid, {name, prompt: `result for ${name}`});
+      db.action(sid, name, "run");
+    }
+    await agent.sessions.update(sid, {archived: true});
+    const waitForResults = async (count: number) => {
+      const deadline = Date.now() + 6000;
+      while (db.receipts().length < count && Date.now() < deadline) await Bun.sleep(25);
+      expect(db.receipts()).toHaveLength(count);
+    };
+    await waitForResults(2);
+    const [first, second] = db.catalog();
+    const native = [sid, first.id, second.id].map(id => agent.registry.session(id)?.resumeId);
+    expect(native.every(Boolean)).toBe(true);
+    expect(new Set(native).size).toBe(3);
+    expect(agent.registry.session(first.id)).toMatchObject({automation:true, model:"fake-small", cwd:PROJ});
+    await agent.stop();
+    const {fake} = await bootAgent(home);
+    await p.request(agentId, {t:"task_action", id:first.id, action:"run"});
+    await waitForResults(3);
+    expect(fake.started.map(call => call.resumeId)).toEqual([native[1]]);
+    const result = db.receipts()[0];
+    expect(result).toMatchObject({taskId:first.id, status:"completed"});
+    expect(await p.request(agentId, {t:"task_action", id:first.id, action:"delete"})).toMatchObject({t:"index", index:{tasks:[{id:second.id}]}});
+    expect(await p.request(agentId, {t:"task_result", id:result.id})).toMatchObject({t:"task_output", body:"echo: [自动化 · first]\nresult for first"});
+    expect(p.inbox.some(isEvent(sid, ev => ev.k === "user_text"))).toBe(false);
+  } finally { db.close(); }
+}, 15000);

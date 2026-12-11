@@ -287,7 +287,7 @@ export class Net {
     const a = this.store.agents.peek()[agentId];
     if (!this.opts.cache || !a?.confirmed || !this.agentRelay.has(agentId)) return;
     const { tabs, active } = this.store.tabsByAgent.peek()[agentId] ?? { tabs: [], active: -1 };
-    saveCache(this.opts.cache, agentId, { indexTag: a.indexTag, index: { projects: a.projects, bots: a.bots, sessions: a.live }, openTabs: tabs, activeTab: tabs[active] ? tabKey(tabs[active]) : null });
+    saveCache(this.opts.cache, agentId, { indexTag: a.indexTag, index: { projects: a.projects, bots: a.bots, sessions: a.live, tasks: a.tasks, results: a.results }, openTabs: tabs, activeTab: tabs[active] ? tabKey(tabs[active]) : null });
   }
 
   private debounce(key: string, ms: number, fn: () => void) {
@@ -307,6 +307,12 @@ export class Net {
     this.takeIndex(agentId, index);
   }
 
+  createTask(agentId: DeviceId, task: Omit<Extract<Req, { t: "task_create" }>, "t">) {
+    return this.indexRequest(agentId, { t: "task_create", ...task });
+  }
+  actOnTask(agentId: DeviceId, id: string, action: "run" | "delete") {
+    return this.indexRequest(agentId, { t: "task_action", id, action });
+  }
   addProject(agentId: DeviceId, path: string, name?: string, color?: string, create?: boolean) { return this.indexRequest(agentId, { t: "project_add", path, name, color, create }); }
   updateProject(agentId: DeviceId, id: string, p: { name?: string; color?: string }) { return this.indexRequest(agentId, { t: "project_update", id, ...p }); }
   removeProject(agentId: DeviceId, id: string) { return this.indexRequest(agentId, { t: "project_remove", id }); }

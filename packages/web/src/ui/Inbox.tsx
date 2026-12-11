@@ -1,13 +1,16 @@
 import { signal } from "@preact/signals";
 import { useEffect, useState } from "preact/hooks";
-import type { IndexSession } from "@harelay/protocol";
-import { store } from "../app";
+import type { IndexSession, TaskReceipt } from "@harelay/protocol";
+import { getNet, store } from "../app";
 import { receivedNotices, type ReceivedNotice } from "../lib/notification-history";
 import { agentReady, baseName, type AgentView } from "../lib/store";
 import { navigate } from "../router";
 import { Icon } from "./desktop/icons";
 import { openSession, wide } from "./desktop/state";
 import { PushSettings } from "./PushSettings";
+import { taskStatus } from "./Automations";
+import { Dialog, useAction } from "./desktop/dialogs/Dialog";
+import { Markdown } from "../lib/markdown";
 import { Bar, Link } from "./parts";
 
 export const approvalFocus = signal<{ agentId: string; sid: string; id: string } | null>(null);
@@ -16,6 +19,7 @@ interface Message {
   key: string;
   agent: AgentView;
   session?: IndexSession;
+  result?: TaskReceipt;
   approvalId?: string;
   title: string;
   detail?: string;
@@ -42,7 +46,12 @@ function approvals(agents: AgentView[]): Message[] {
     .sort((a, b) => b.at - a.at);
 }
 
-function notifications(agents: AgentView[], pending: Message[], history: ReceivedNotice[]): Message[] {
+function notifications(
+  agents: AgentView[],
+  pending: Message[],
+  history: ReceivedNotice[],
+  older: Record<string, TaskReceipt[]>,
+): Message[] {
   const rows: Message[] = [];
   const latestFailures = new Set<string>();
   for (const n of history) {
@@ -53,7 +62,9 @@ function notifications(agents: AgentView[], pending: Message[], history: Receive
       n.kind === "approval" &&
       pending.some(
         (p) =>
-          p.agent.id === agent.id && p.session?.sid === n.sid && (!p.approvalId || p.approvalId === n.approvalId),
+          p.agent.id === agent.id &&
+          p.session?.sid === n.sid &&
+          (!p.approvalId || p.approvalId === n.approvalId),
       )
     )
       continue;
@@ -69,10 +80,20 @@ function notifications(agents: AgentView[], pending: Message[], history: Receive
       detail: latest ? session?.lastFailure : undefined,
     });
   }
-  for (const agent of agents)
+  for (const agent of agents) {
+    const results = new Map([...(agent.results ?? []), ...(older[agent.id] ?? [])].map((r) => [r.id, r]));
+    for (const result of results.values())
+      rows.push({
+        key: `${agent.id}/result/${result.id}`,
+        agent,
+        at: result.at,
+        title: `${result.name} · ${taskStatus[result.status]}`,
+        detail: result.preview,
+        result,
+      });
     for (const session of agent.live) {
       const key = agent.id + "/" + session.sid;
-      if (session.lastFailure && !latestFailures.has(key))
+      if (!session.automation && session.lastFailure && !latestFailures.has(key))
         rows.push({
           key,
           agent,
@@ -82,10 +103,12 @@ function notifications(agents: AgentView[], pending: Message[], history: Receive
           at: session.updatedAt,
         });
     }
+  }
   return rows.sort((a, b) => b.at - a.at);
 }
 
 function MessageRow({ message: m }: { message: Message }) {
+  const [reading, setReading] = useState(false);
   const s = m.session;
   const project = s && (m.agent.projects.find((p) => p.id === s.projectId)?.name ?? baseName(s.cwd));
   const content = (
@@ -105,6 +128,15 @@ function MessageRow({ message: m }: { message: Message }) {
       <small>{[m.agent.name, project, s?.title].filter(Boolean).join(" · ")}</small>
     </>
   );
+  if (m.result)
+    return (
+      <>
+        <button class="work-result message-row" onClick={() => setReading(true)}>
+          {content}
+        </button>
+        {reading && <ResultDialog agent={m.agent} result={m.result} onClose={() => setReading(false)} />}
+      </>
+    );
   if (!s) return <div class="work-result message-row">{content}</div>;
   return (
     <button
@@ -121,17 +153,91 @@ function MessageRow({ message: m }: { message: Message }) {
   );
 }
 
+function ResultDialog({
+  agent,
+  result,
+  onClose,
+}: {
+  agent: AgentView;
+  result: TaskReceipt;
+  onClose: () => void;
+}) {
+  const [body, setBody] = useState<string>(),
+    [error, setError] = useState("");
+  const online = agentReady(agent);
+  useEffect(() => {
+    let current = true;
+    if (online)
+      void getNet()
+        .request(agent.id, { t: "task_result", id: result.id })
+        .then((r) => {
+          if (r.t !== "task_output") throw Error("工作机没有返回执行结果");
+          if (current) {
+            setBody(r.body);
+            setError("");
+          }
+        })
+        .catch((e) => {
+          if (current) setError(String(e));
+        });
+    return () => {
+      current = false;
+    };
+  }, [agent.id, result.id, online]);
+  return (
+    <Dialog
+      title={result.name}
+      wide
+      onClose={onClose}
+      footer={
+        <button class="dk-btn ghost" onClick={onClose} type="button">
+          关闭
+        </button>
+      }
+    >
+      <small class="sub">
+        {agent.name} · {taskStatus[result.status]} · {new Date(result.at).toLocaleString()}
+      </small>
+      {body === undefined && !error && (
+        <small role="status">{online ? "正在读取执行结果…" : "工作机离线，显示缓存摘要"}</small>
+      )}
+      {error && (
+        <div class="dk-err" role="alert">
+          {error}
+        </div>
+      )}
+      <Markdown text={body ?? result.preview} />
+    </Dialog>
+  );
+}
+
+function readKey(agent: AgentView) {
+  return `harelay.results.read.${agent.id}.${agent.pairedAt}`;
+}
+function unread(agent: AgentView) {
+  let last = 0;
+  try {
+    last = Number(localStorage.getItem(readKey(agent))) || 0;
+  } catch {}
+  return (agent.results ?? []).filter((r) => r.id > last).length;
+}
+
 export function InboxLink({ compact = false }: { compact?: boolean }) {
-  const count = approvals(Object.values(store.agents.value)).length;
+  const agents = Object.values(store.agents.value);
+  const count = approvals(agents).length + agents.reduce((sum, a) => sum + unread(a), 0);
   return (
     <Link href="/inbox" label="消息" class={compact ? "inbox-link compact" : "inbox-link"}>
       <Icon name="bell" size={17} />
-      {!compact && "消息"}{count > 0 && <b aria-label={`${count} 项待审批`}>{count}</b>}
+      {!compact && "消息"}
+      {count > 0 && <b aria-label={`${count} 条消息`}>{count}</b>}
     </Link>
   );
 }
 
 export function Inbox() {
+  const [older, setOlder] = useState<Record<string, TaskReceipt[]>>({});
+  const [exhausted, setExhausted] = useState<Record<string, boolean>>({});
+  const { go, busy, err } = useAction();
   const [history, setHistory] = useState<ReceivedNotice[]>([]);
   useEffect(() => {
     let revision = 0;
@@ -156,9 +262,27 @@ export function Inbox() {
     };
   }, []);
   const agents = Object.values(store.agents.value);
+  const latest = agents.map((a) => `${a.id}/${a.results?.[0]?.id ?? 0}`).join(",");
+  useEffect(() => {
+    try {
+      for (const agent of agents)
+        if (agent.results?.length) localStorage.setItem(readKey(agent), String(agent.results[0].id));
+    } catch {
+      /* Reading notifications also works without browser storage. */
+    }
+  }, [latest]);
+  const more = (a: AgentView) =>
+    void go(async () => {
+      const before = (older[a.id]?.at(-1) ?? a.results?.at(-1))?.id;
+      if (!before) return;
+      const r = await getNet().request(a.id, { t: "task_results", before });
+      if (r.t !== "task_receipts") throw Error("无法读取通知");
+      setOlder((prev) => ({ ...prev, [a.id]: [...(prev[a.id] ?? []), ...r.results] }));
+      if (r.results.length < 20) setExhausted((prev) => ({ ...prev, [a.id]: true }));
+    });
   const offline = agents.filter((a) => !agentReady(a));
   const pending = approvals(agents),
-    notices = notifications(agents, pending, history);
+    notices = notifications(agents, pending, history, older);
   return (
     <>
       <Bar title="消息" back="/" />
@@ -178,6 +302,18 @@ export function Inbox() {
               <MessageRow message={m} key={m.key} />
             ))}
           </section>
+        )}
+        {agents
+          .filter((a) => agentReady(a) && a.results?.length === 20 && !exhausted[a.id])
+          .map((a) => (
+            <button key={a.id} class="ghost" disabled={busy} onClick={() => more(a)}>
+              查看更早结果 · {a.name}
+            </button>
+          ))}
+        {err && (
+          <p role="alert" class="dk-err">
+            {err}
+          </p>
         )}
         {!pending.length && !notices.length && <p class="empty">暂无消息</p>}
         {!!offline.length && <p class="sub wrap">等待工作机更新：{offline.map((a) => a.name).join("、")}</p>}

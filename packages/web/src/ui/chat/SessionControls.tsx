@@ -88,15 +88,16 @@ export function SessionControls(props: { agentId: string; sid: string }) {
   };
   return (
     <div class="session-actions" ref={anchor}>
-      <button class="dk-icon" ref={trigger} aria-label="会话操作" title="会话操作" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="gear" size={19} /></button>
+      <button class="dk-icon" ref={trigger} aria-label="会话操作" title="会话操作" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="sliders" size={19} /></button>
       {open && <div class="session-actions-panel" role="group" aria-label="会话操作">
-      <label>模型
-      <ModelSelect agentId={agentId} harness={s.harness} value={sending?.model ?? s.model ?? ""} disabled={off} onChange={(model) => void update({ model })} />
-      </label>
-      <label>审批模式<LevelSelect value={sending?.approval ?? s.approval ?? "normal"} disabled={off} onChange={(approval) => void update({ approval })} />
-      </label>
-      {root && <button class="ghost" disabled={off} onClick={() => { setOpen(false); setReview(true); }}>改动</button>}
-      {a?.handoff && <button class="ghost" disabled={off} onClick={() => { setOpen(false); setHandoff(true); }}>交接</button>}
+        <label>模型
+          <ModelSelect agentId={agentId} harness={s.harness} value={sending?.model ?? s.model ?? ""} disabled={off} onChange={(model) => void update({ model })} />
+        </label>
+        <label>审批模式
+          <LevelSelect value={sending?.approval ?? s.approval ?? "normal"} disabled={off} onChange={(approval) => void update({ approval })} />
+        </label>
+        {root && <button class="ghost" disabled={off} onClick={() => { setOpen(false); setReview(true); }}>改动</button>}
+        {a?.handoff && <button class="ghost" disabled={off} onClick={() => { setOpen(false); setHandoff(true); }}>交接</button>}
       </div>}
       {review && root && createPortal(<Review session={s} root={root} onClose={() => setReview(false)} />, document.body)}
       {handoff && createPortal(<Handoff session={s} onClose={() => setHandoff(false)} />, document.body)}

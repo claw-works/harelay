@@ -27,6 +27,7 @@ export function Home() {
   const current = store.agents.value[store.activeAgentId.value ?? ""];
   const indexed = query ? new Set(agents.flatMap(a => a.live.map(s => sessionKey(a.id,s.sid)))) : null;
   const sessions = Object.values(store.sessions.value)
+    .filter(s => !s.automation)
     .filter(s => indexed ? indexed.has(sessionKey(s.agentId,s.sid)) && sessionTitle(s).toLowerCase().includes(query)
       : s.state !== "dead" && s.state !== "dormant" && store.agents.value[s.agentId]?.reachable)
     .sort((a, b) => Number(b.state === "waiting_approval") - Number(a.state === "waiting_approval"));
@@ -72,7 +73,7 @@ export function Home() {
             </Link>}
             {visibleAgents.map((a) => {
               const st = agentStatus(a);
-              const live = Object.values(store.sessions.value).filter((s) => s.agentId === a.id && s.state !== "dead").length;
+              const live = Object.values(store.sessions.value).filter((s) => !s.automation && s.agentId === a.id && s.state !== "dead").length;
               return (
                 <Link class="row" href={`/m/${encodeURIComponent(a.id)}`} key={a.id}>
                   <span class={`dot ${st.cls}`} />

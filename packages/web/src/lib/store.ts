@@ -12,6 +12,8 @@ export interface AgentView extends SavedAgent {
   push?: Extract<AgentToPhone, {t:"agent_info"}>["push"];
   workerQueue?: boolean;
   automations?: boolean;
+  tasks?: Index["tasks"];
+  results?: Index["results"];
   historySearch?: boolean;
   handoff?: boolean;
   harnesses: string[];
@@ -29,6 +31,7 @@ export interface AgentView extends SavedAgent {
 }
 
 export interface SessionView {
+  automation?: true;
   agentId: DeviceId;
   sid: string;
   harness: string;
@@ -124,7 +127,7 @@ export function createStore() {
 
   /** Changes only with what session lists show, not with every streamed event: lists subscribe to this and `peek()` sessions. */
   const sessionsListKey = computed(() => Object.values(sessions.value)
-    .map((s) => [s.agentId, s.sid, s.state, sessionTitle(s), s.updatedAt, s.projectId, s.botId, s.cwd, s.harness, s.resumeId, s.model, s.approval].join("\u0000"))
+    .map((s) => [s.agentId, s.sid, s.state, s.automation, sessionTitle(s), s.updatedAt, s.projectId, s.botId, s.cwd, s.harness, s.resumeId, s.model, s.approval].join("\u0000"))
     .join("\u0001"));
 
   // desktop UI state: tabs are kept per computer, the signals below show the active computer's
@@ -167,7 +170,7 @@ export function createStore() {
   const atEpoch = (s: SessionView, epoch: string | undefined): SessionView =>
     epoch !== undefined && epoch !== s.epoch ? resetTranscript({ ...s, epoch }) : s;
 
-  type Meta = { sid: string; harness: string; cwd: string; state?: SessionState; resumeId?: string; title?: string; projectId?: string; botId?: string; epoch?: string; updatedAt?: number; model?: string; approval?: ApprovalLevel };
+  type Meta = { automation?: true; sid: string; harness: string; cwd: string; state?: SessionState; resumeId?: string; title?: string; projectId?: string; botId?: string; epoch?: string; updatedAt?: number; model?: string; approval?: ApprovalLevel };
   /** Creates the session view if missing and refreshes its metadata. */
   const ensureSession = (agentId: DeviceId, l: Meta) => {
     const old = sessions.value[sessionKey(agentId, l.sid)];
@@ -175,7 +178,7 @@ export function createStore() {
     const state = l.state ?? s?.state ?? "idle";
     putSession({
       agentId, sid: l.sid, harness: l.harness, cwd: l.cwd, state,
-      title: l.title ?? s?.title ?? DEFAULT_TITLE,
+      automation: l.automation ?? s?.automation, title: l.title ?? s?.title ?? DEFAULT_TITLE,
       projectId: l.projectId ?? s?.projectId, botId: l.botId ?? s?.botId,
       updatedAt: l.updatedAt ?? s?.updatedAt ?? Date.now(),
       // the index says them always (absent = default); a bare start reply keeps what we had
@@ -310,7 +313,7 @@ export function createStore() {
 
     /** The agent's index replaces projects, bots and session metadata; `cached` ones are shown but not confirmed. */
     applyIndex(id: DeviceId, index: Index, cached = false, indexTag?: string): string[] {
-      patchAgent(id, { indexTag, projects: index.projects, bots: index.bots, live: index.sessions, ...(cached ? {} : { reachable: true, confirmed: true }) });
+      patchAgent(id, { indexTag, tasks: index.tasks, results: index.results, projects: index.projects, bots: index.bots, live: index.sessions, ...(cached ? {} : { reachable: true, confirmed: true }) });
       return applySessions(id, index.sessions);
     },
 
