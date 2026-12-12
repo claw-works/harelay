@@ -11,6 +11,10 @@ import type { HarnessAdapter, HarnessSession, HarnessStart, SessionConfig } from
 const YOLO = { approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } };
 const SAFE = { approvalPolicy: "on-request", sandboxPolicy: { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false } };
 
+const HARELAY_TOOL_READ = new Set(["list_tasks", "group_search", "project_search"]);
+const HARELAY_TOOLS = new Set([...HARELAY_TOOL_READ, "define_task", "run_task", "delete_task", "send_images", "prepare_transfer",
+  "group_delegate", "group_note", "group_question", "group_share_file", "group_fetch_file", "project_note"]);
+
 const APPROVALS = new Set(["item/commandExecution/requestApproval", "item/fileChange/requestApproval"]);
 
 /** Drives Codex through one shared `codex app-server` process; each harelay session is one Codex thread. */
@@ -119,7 +123,7 @@ export class CodexAdapter implements HarnessAdapter {
     if (method === "mcpServer/elicitation/request" && s?.automation && params.serverName === "harelay_automation"
       && params.mode === "form" && params._meta?.codex_approval_kind === "mcp_tool_call"
       && params.requestedSchema?.type === "object" && !Object.keys(params.requestedSchema.properties ?? {}).length
-      && ["define_task","list_tasks","run_task","delete_task","send_images","prepare_transfer"].includes(params._meta.tool_name)) {
+      && HARELAY_TOOLS.has(params._meta.tool_name)) {
       const action = await s.askAutomation(params._meta.tool_name,params._meta.tool_params);
       return { action, content: action === "accept" ? {} : null, _meta: null };
     }
@@ -186,7 +190,7 @@ class CodexSession implements HarnessSession {
     const tool = `harelay_automation/${name}`;
     return new Promise(resolve => {
       this.pending.set(approvalId,resolve);
-      this.events.push({k:"approval_request",approvalId,tool,input,kind:name === "list_tasks" ? "read" : "other",key:tool});
+      this.events.push({k:"approval_request",approvalId,tool,input,kind:HARELAY_TOOL_READ.has(name) ? "read" : "other",key:tool});
     });
   }
 
