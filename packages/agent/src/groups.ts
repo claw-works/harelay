@@ -357,16 +357,25 @@ export class GroupRoom {
     groupId(p.question);
     groupText(p.request, 256);
     const job = this.rows("WHERE id=? AND target=?", [p.job, member.id])[0];
-    if (!job || job.state !== "running") return;
+    if (!job || (!p.resolved && job.state !== "running")) return;
     this.db
       .transaction(() => {
         if (p.resolved) {
-          const known = this.db.run(
-            "UPDATE permissions SET settled=1,decision=? WHERE question=? AND job=? AND member=? AND request=? AND settled=0",
-            [p.resolved, p.question, p.job, member.id, p.request],
-          );
-          if (known.changes)
-            this.db.run("UPDATE entries SET state='completed' WHERE id=? AND state='open'", [p.question]);
+          if (p.resolved !== "allow" && p.resolved !== "deny") throw conflict("未知的审批结果");
+          const known = this.db
+            .query<{ decision: string | null }, [string, string, string, string]>(
+              "SELECT decision FROM permissions WHERE question=? AND job=? AND member=? AND request=?",
+            )
+            .get(p.question, p.job, member.id, p.request);
+          if (!known) return;
+          if (known.decision !== p.resolved) {
+            const text = p.resolved === "allow" ? "成员会话已允许本次工具调用。" : "成员会话已拒绝本次工具调用。";
+            this.post(member.worker, member.id, { id: crypto.randomUUID(), kind: "note", parent: p.question, text });
+          }
+          this.db.run("UPDATE permissions SET settled=1,decision=? WHERE question=?", [p.resolved, p.question]);
+          this.db.run("UPDATE entries SET state='completed' WHERE id=? AND state IN ('open','interrupted')", [
+            p.question,
+          ]);
           return;
         }
         this.post(member.worker, member.id, {

@@ -51,7 +51,7 @@ export class GroupWorkerStore {
         throw new HarelayError("conflict", "成员编号已使用");
       return;
     }
-    this.db
+    return this.db
       .transaction(() => {
         const stale = this.db
           .query<Binding, [string, string, string]>("SELECT * FROM bindings WHERE host=? AND room=? AND bot=?")
@@ -65,6 +65,7 @@ export class GroupWorkerStore {
           m.project,
           crypto.randomUUID(),
         ]);
+        return stale;
       })
       .immediate();
   }

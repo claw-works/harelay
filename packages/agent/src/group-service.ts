@@ -323,6 +323,7 @@ export class GroupService {
         pending?.delete(e.approvalId);
       }
     }
+    if (e.k === "error") turn.text = (turn.text + "\n" + e.message).trim().slice(-6000);
     if (e.k === "text_delta") turn.delta = (turn.delta + e.text).slice(-6000);
     if (e.k === "text") {
       turn.text = (turn.text + "\n" + e.text).trim().slice(-6000);
@@ -347,9 +348,10 @@ export class GroupService {
     )
       throw new HarelayError("bad_request", "请在成员所在工作机选择已登记的 Bot 和项目");
   }
-  private bind(host: string, room: string, m: GroupMember) {
+  private async bind(host: string, room: string, m: GroupMember) {
     this.checkMember(m);
-    this.worker.bind(host, room, m);
+    const stale = this.worker.bind(host, room, m);
+    if (stale && this.active.has(stale.sid)) await this.o.sessions.interrupt(stale.sid);
   }
   async request(from: string, m: GroupRequest): Promise<Reply> {
     const ok = { t: "ok" as const, reqId: m.reqId };
@@ -360,7 +362,8 @@ export class GroupService {
         if (Array.isArray(m.info?.members))
           for (const member of m.info.members) if (member?.worker === this.id) this.checkMember(member);
         const room = this.catalog.create(m.info);
-        for (const member of room.info.members) if (member.worker === this.id) this.bind(this.id, room.info.id, member);
+        for (const member of room.info.members)
+          if (member.worker === this.id) await this.bind(this.id, room.info.id, member);
         if (room.info.members.some((member) => member.worker !== this.id)) await this.syncRoutes();
         this.o.changed();
         return ok;
@@ -372,7 +375,7 @@ export class GroupService {
             this.worker.remove(b);
             if (this.active.has(b.sid)) await this.o.sessions.interrupt(b.sid);
           }
-        } else this.bind(m.host, m.group, m.member);
+        } else await this.bind(m.host, m.group, m.member);
         if (m.host !== this.id) await this.syncRoutes();
         this.tick();
         return ok;
