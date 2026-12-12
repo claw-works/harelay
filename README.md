@@ -1,6 +1,6 @@
 # harelay
 
-在手机或电脑浏览器里使用工作机上的 Claude Code、Codex 和 Kiro。**Relay server** 提供网页并转发加密消息，**工作机 agent** 在本地项目目录中运行编码工具（harness）。两个进程可以部署在同一台服务器，也可以分开部署。工作机只需能连出到 relay。
+在手机或电脑浏览器里使用工作机上的 Claude Code、Codex、Kiro 和 Pi。**Relay server** 提供网页并转发加密消息，**工作机 agent** 在本地项目目录中运行编码工具（harness）。两个进程可以部署在同一台服务器，也可以分开部署。工作机只需能连出到 relay。
 
 ## 1. 启动 relay server
 
@@ -254,6 +254,35 @@ kill "$(cat "${HARELAY_HOME:-$HOME/.harelay}/agent.pid")" && rm "${HARELAY_HOME:
 ```
 
 `projects` 中的目录会出现在「添加项目」的候选列表。源码版 Claude 默认使用 Agent SDK 附带的 CLI，可执行文件版默认从 `PATH` 找 `claude`。`claude.executable` 可以指定其他路径。Codex 使用 `codex app-server`，Kiro 使用 `kiro-cli acp`。自定义 ACP 名称须避开 `claude`、`codex` 和 `fake`。
+
+### 在工作机使用 Pi 和 Amazon Bedrock
+
+工作机需要 Node.js 22.19 或更高版本。在运行 agent 的系统用户下安装 Pi，确保服务的 `PATH` 包含 `node` 和 `pi` 所在目录，然后重启 agent。已有 `config.acp.pi` 的工作机继续使用原来的 ACP 配置。
+
+```sh
+npm install --global --prefix "$HOME/.local" @earendil-works/pi-coding-agent@1.10.0
+"$HOME/.local/bin/pi" --version
+```
+
+Pi 使用工作机上的 AWS 凭据。可在 Pi 终端运行 `/login`，选择 Amazon Bedrock 和已有的 AWS profile，也可在工作机服务环境中设置 `AWS_PROFILE`、`AWS_REGION`。EC2 实例角色可以通过 AWS SDK 的默认凭据链提供短期凭据。以下命令用默认 profile、美国东部区域和 Sonnet 4.6 做一次实际调用，可换成已授权的 profile、区域及模型 ID。
+
+```sh
+AWS_PROFILE=default AWS_REGION=us-east-1 pi --no-session --no-tools \
+  --provider amazon-bedrock --model us.anthropic.claude-sonnet-4-6 -p 'Reply with OK.'
+```
+
+在网页「新建会话」中选择 `pi` 和带有 **Bedrock** 标识的模型。会话中可通过「会话操作 → 模型」切换，Bot 和自动化也能使用 Pi。模型菜单来自工作机的 Pi 模型目录，实际调用权限由 AWS IAM 决定。提示 `bedrock:InvokeModelWithResponseStream` 被拒绝时，请核对当前调用身份对所选模型或推理配置及其路由目标的权限。
+
+要让命令行和网页的「默认」使用同一模型，可在 `~/.pi/agent/settings.json` 里合并以下两项。网页里单独切换某个会话的模型只影响那个会话。
+
+```json
+{
+  "defaultProvider": "amazon-bedrock",
+  "defaultModel": "us.anthropic.claude-sonnet-4-6"
+}
+```
+
+选「项目 ⋯ → 续接外部会话 → pi」可继续相同目录中的 Pi 终端会话。网页使用 Pi 的内置工具、harelay 的会话 MCP 工具和 harelay 的审批设置。适配器从工作机安装的 npm 包加载 Pi SDK。需要指定安装位置时可设置 `config.json` 的 `pi.executable` 为该包的 `pi` 命令路径。
 
 ## 开发和测试
 
