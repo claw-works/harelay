@@ -147,6 +147,15 @@ export function groupMail(net: Net, store: Store) {
       wake();
       channel?.postMessage("changed");
     },
+    async retry(id: string) {
+      const item = (await items()).find(item=>item.id===id);
+      if (!item?.error) return;
+      delete item.error;
+      await access(owner,s=>s.put(item));
+      await publish();
+      wake();
+      channel?.postMessage("changed");
+    },
     async discard(id: string) {
       await access(owner, (s) => s.delete(id));
       await publish();

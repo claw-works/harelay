@@ -1,6 +1,6 @@
 import type { GroupInfo, GroupMember } from "@harelay/protocol";
 import { useState } from "preact/hooks";
-import { getNet, store } from "../app";
+import { banner, getNet, store } from "../app";
 import { agentReady, type AgentView } from "../lib/store";
 import { navigate } from "../router";
 import { Bar } from "./parts";
@@ -29,6 +29,7 @@ function MemberPicker({
   const project = a?.projects.find((p) => p.id === projectId) ?? a?.projects[0];
   return (
     <div class="group-picker">
+      <p class="sub">托管机已配对的浏览器可以给成员分配任务，并处理群任务的单次工具审批。</p>
       <label>
         成员工作机
         <select value={a?.id ?? ""} onChange={(e) => setWorker(e.currentTarget.value)}>
@@ -99,7 +100,6 @@ export function CreateGroup({ initial }: { initial: string }) {
     try {
       for (const member of members) await bind(host.id, id, member);
     } catch (e) {
-      const { banner } = await import("../app");
       banner.value = { tone: "error", text: "群已创建。请在群成员里重新连接离线的工作机。" + String(e) };
     }
     navigate(roomPath(host.id, id), true);

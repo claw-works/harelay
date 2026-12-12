@@ -1,5 +1,5 @@
 import type { GroupEntry, GroupKind, GroupPost, GroupResponse, GroupState } from "@harelay/protocol";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { getGroupMail, getNet, store } from "../app";
 import { getGroupFile, MAX_GROUP_FILE, waitingPosts } from "../lib/group-mail";
 import { agentReady, type AgentView } from "../lib/store";
@@ -8,6 +8,7 @@ import { Markdown } from "../lib/markdown";
 import { WorkspaceSection } from "./Section";
 import { Bar, Banner, Link } from "./parts";
 import { GroupMembers, roomPath } from "./GroupMembers";
+import { useViewportFrame } from "./useViewportFrame";
 import { useAction } from "./desktop/dialogs/Dialog";
 import { openSession, wide } from "./desktop/state";
 
@@ -80,6 +81,16 @@ export function GroupPage({ host, group }: { host: string; group: string }) {
   const { busy, err, go } = useAction();
   const input = useRef<HTMLTextAreaElement>(null),
     upload = useRef<HTMLInputElement>(null);
+  const frame = useViewportFrame(),
+    thread = useRef<HTMLElement>(null),
+    follow = useRef(true);
+  const lastSeq = page?.entries.at(-1)?.seq;
+  useLayoutEffect(() => {
+    const el = thread.current;
+    if (!el || !page) return;
+    if (before && lastSeq === before - 1) el.scrollTop = el.scrollHeight;
+    else if (!before && !search && follow.current) el.scrollTop = el.scrollHeight;
+  }, [lastSeq, before, search]);
   const rev = a?.groups?.find((g) => g.id === group)?.revision;
   useEffect(() => {
     if (!online) return;
@@ -130,6 +141,7 @@ export function GroupPage({ host, group }: { host: string; group: string }) {
       if (mention.length > 1 && !target) throw Error("群里有同名 Bot，请选择接收成员");
       post.target = target || mention[0]?.id || page.info.lead;
     }
+    follow.current = true;
     await getGroupMail().send(host, group, post, file);
     update("");
     setQuestion(undefined);
@@ -144,6 +156,16 @@ export function GroupPage({ host, group }: { host: string; group: string }) {
     input.current?.focus();
   };
   const memberName = (id: string) => page?.info.members.find((m) => m.id === id)?.name ?? "已离群的 Bot";
+  const permission = (e: GroupEntry, permit: "allow" | "deny") =>
+    void go(async () => {
+      const text = permit === "allow" ? "允许本次工具调用" : "拒绝本次工具调用";
+      await getNet().request(host, {
+        t: "group_post",
+        group,
+        post: { id: crypto.randomUUID(), kind: "decision", parent: e.id, text, permit },
+      });
+      setRefresh((n) => n + 1);
+    });
   const openRun = (e: GroupEntry) =>
     void go(async () => {
       const worker = page?.info.members.find((m) => m.id === e.target)?.worker;
@@ -157,7 +179,7 @@ export function GroupPage({ host, group }: { host: string; group: string }) {
   const queued = waitingPosts.value.filter((p) => p.host === host && p.group === group);
   const title = page?.info.name || a?.groups?.find((g) => g.id === group)?.name || "群";
   return (
-    <div class="group-page">
+    <div class="group-page" ref={frame}>
       <Bar title={title} back="/">
         <span class="sub">{a?.name}</span>
       </Bar>
@@ -191,8 +213,17 @@ export function GroupPage({ host, group }: { host: string; group: string }) {
                     </small>
                     <p>{e.text}</p>
                     {e.kind === "question" && (
-                      <button class="ghost" onClick={() => resolve(e)}>
-                        答复
+                      <button
+                        class="ghost"
+                        onClick={() => {
+                          if (e.permission) {
+                            setSearch("");
+                            setQuery("");
+                            setBefore(e.seq + 1);
+                          } else resolve(e);
+                        }}
+                      >
+                        {e.permission ? "查看工具审批" : "答复"}
                       </button>
                     )}
                     {e.sid && (
@@ -204,7 +235,15 @@ export function GroupPage({ host, group }: { host: string; group: string }) {
                 ))}
                 <GroupMembers host={a} info={page.info} />
               </aside>
-              <section class="group-thread" aria-label="群记录">
+              <section
+                class="group-thread"
+                aria-label="群记录"
+                ref={thread}
+                onScroll={(e) => {
+                  const el = e.currentTarget;
+                  follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+                }}
+              >
                 <form
                   class="group-search"
                   onSubmit={(e) => {
@@ -247,7 +286,7 @@ export function GroupPage({ host, group }: { host: string; group: string }) {
                 {page.entries.map((e) => (
                   <article key={e.id} class="group-entry">
                     <header>
-                      <strong>{e.author === "human" ? "操作者" : memberName(e.author)}</strong>
+                      <strong>{e.author === "human" ? "操作者" : e.authorName || memberName(e.author)}</strong>
                       <span>
                         {kinds[e.kind]}
                         {e.target ? " · @" + memberName(e.target) : ""}
@@ -257,7 +296,19 @@ export function GroupPage({ host, group }: { host: string; group: string }) {
                         #{e.seq} · {new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                       </small>
                     </header>
-                    <Markdown text={e.text} />
+                    {Boolean(e.sourceSeq) && (
+                      <button
+                        class="ghost"
+                        onClick={() => {
+                          setQuery("");
+                          setSearch("");
+                          setBefore(e.sourceSeq! + 1);
+                        }}
+                      >
+                        来源 #{e.sourceSeq}
+                      </button>
+                    )}
+                    {e.permission ? <pre class="group-permission">{e.text}</pre> : <Markdown text={e.text} />}
                     {e.file && (
                       <button
                         class="ghost"
@@ -267,10 +318,22 @@ export function GroupPage({ host, group }: { host: string; group: string }) {
                         下载 {e.file.name}
                       </button>
                     )}
-                    {e.kind === "question" && e.state === "open" && (
-                      <button class="ghost" onClick={() => resolve(e)}>
-                        答复
-                      </button>
+                    {Boolean(e.permission) && e.state === "open" ? (
+                      <div class="group-actions">
+                        <button class="dk-btn" disabled={!online || busy} onClick={() => permission(e, "allow")}>
+                          允许一次
+                        </button>
+                        <button class="ghost" disabled={!online || busy} onClick={() => permission(e, "deny")}>
+                          拒绝
+                        </button>
+                      </div>
+                    ) : (
+                      e.kind === "question" &&
+                      e.state === "open" && (
+                        <button class="ghost" onClick={() => resolve(e)}>
+                          答复
+                        </button>
+                      )
                     )}
                     {e.sid && (
                       <button class="ghost" onClick={() => openRun(e)}>
@@ -286,6 +349,9 @@ export function GroupPage({ host, group }: { host: string; group: string }) {
                     {p.error && (
                       <>
                         <p role="alert">{p.error}</p>
+                        <button class="ghost" onClick={() => void go(() => getGroupMail().retry(p.id))}>
+                          重试发送
+                        </button>
                         <button class="ghost" onClick={() => void go(() => getGroupMail().discard(p.id))}>
                           移除
                         </button>

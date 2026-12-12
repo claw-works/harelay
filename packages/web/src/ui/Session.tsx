@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "preact/hooks";
+import { useViewportFrame } from "./useViewportFrame";
 import { navigate } from "../router";
 import { getNet, run, store } from "../app";
 import { sessionKey, sessionTitle } from "../lib/store";
@@ -14,25 +14,7 @@ export function Session(props: { agentId: string; sid: string }) {
   const a = store.agents.value[agentId];
   useSessionSync(agentId, sid);
 
-  const frame = useRef<HTMLDivElement>(null);
-  const loaded = !!s && !!a;
-  useLayoutEffect(() => {
-    const el = frame.current, viewport = window.visualViewport;
-    if (!el || !viewport) return;
-    // Some mobile browsers pan or shrink only the visual viewport when the IME opens.
-    const fit = () => {
-      el.style.height = viewport.scale === 1 ? `${viewport.height}px` : "";
-      el.style.top = viewport.scale === 1 ? `${viewport.offsetTop}px` : "";
-    };
-    fit();
-    viewport.addEventListener("resize", fit);
-    viewport.addEventListener("scroll", fit);
-    return () => {
-      viewport.removeEventListener("resize", fit);
-      viewport.removeEventListener("scroll", fit);
-    };
-  }, [loaded]);
-
+  const frame = useViewportFrame(!!s && !!a);
   if (!s || !a) {
     return (<><Bar title="会话" back={history.state?.fromAll ? "/all" : "/"} /><Banner /><main><SessionPlaceholder agentId={agentId} /></main></>);
   }
