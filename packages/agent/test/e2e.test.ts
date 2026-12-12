@@ -1031,3 +1031,24 @@ test("project notes are shared by sessions on one registered project and preserv
   expect(await b.tool("project_search","arm64")).toMatchObject([{id:note.id,session:a.sid}]);
   expect(await c.tool("project_search","arm64")).toEqual([]);
 });
+
+test("cancelling a group assignment before a disconnected worker returns never starts a harness", async () => {
+  const p=await phone(), host=await pairedAgent(p,"group-cancel-host"), remote=await pairedAgent(p,"group-cancel-worker");
+  const project=remote.agent.registry.addProject({path:PROJ});
+  const bot=remote.agent.registry.addBot({name:"Builder",avatar:"B",color:"#123456",harness:"fake",instructions:""},["fake"]);
+  const member={id:crypto.randomUUID(),bot:bot.id,project:project.id,name:bot.name,worker:remote.agentId};
+  const group=crypto.randomUUID(), job=crypto.randomUUID();
+  await p.request(host.agentId,{t:"group_create",info:{id:group,name:"Build",members:[member],lead:member.id}});
+  await p.request(host.agentId,{t:"group_post",group,post:{id:job,kind:"task",text:"build"}});
+  await p.request(host.agentId,{t:"group_cancel",group,job});
+  await p.request(remote.agentId,{t:"group_bind",group,host:host.agentId,member});
+  for(let i=0;i<50;i++){
+    const page=await p.request(host.agentId,{t:"group_read",group});
+    if(page.t==="group_page" && page.entries[0].state==="interrupted"){
+      expect(remote.fake.started).toHaveLength(0);
+      return;
+    }
+    await Bun.sleep(150);
+  }
+  throw Error("worker did not acknowledge cancellation");
+},12000);

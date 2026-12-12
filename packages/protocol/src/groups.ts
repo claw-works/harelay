@@ -13,7 +13,7 @@ export interface GroupInfo {
   members: GroupMember[];
 }
 export type GroupKind = "message" | "task" | "note" | "decision" | "question" | "reply";
-export type GroupState = "queued" | "running" | "completed" | "failed" | "interrupted" | "open";
+export type GroupState = "queued" | "running" | "stopping" | "completed" | "failed" | "interrupted" | "open";
 export interface GroupPost {
   id: string;
   kind: GroupKind;
@@ -59,6 +59,7 @@ export type GroupRequest =
       before?: number;
       search?: string;
     }
+  | { t: "group_cancel"; reqId: string; group: string; job: string }
   | { t: "group_post"; reqId: string; group: string; post: GroupPost }
   | {
       t: "group_file";

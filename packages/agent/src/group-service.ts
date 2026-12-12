@@ -26,6 +26,7 @@ type Wire = Exchange &
         t: "work";
         job?: { id: string; text: string };
         ack?: string;
+        cancel?: string;
         permission?: { question: string; job: string; request: string; decision: "allow" | "deny" };
         opId?: string;
         answer?: unknown;
@@ -176,12 +177,14 @@ export class GroupService {
           }
         }
         if (m.op?.post || m.op?.approval) this.o.changed();
-        const job = m.receipt?.state === "running" ? undefined : room.next(member.id);
+        const cancel = room.cancellation(member.id);
+        const job = cancel || m.receipt?.state === "running" ? undefined : room.next(member.id);
         this.send(from, {
           t: "work",
           room: m.room,
           member: m.member,
           ack,
+          cancel,
           permission: room.permissionReply(member.id),
           opId: m.op?.id,
           answer,
@@ -192,8 +195,16 @@ export class GroupService {
         if (!b || b.host !== from || b.room !== m.room) return;
         const permit = m.permission,
           turn = this.active.get(b.sid);
+        if (m.cancel) {
+          const id = groupId(m.cancel);
+          if (turn?.id === id)
+            void this.o.sessions.interrupt(b.sid).catch((e) => this.o.log("group interrupt: " + String(e)));
+          else if (!this.worker.seen(b.member, id))
+            this.worker.record(b, id, "interrupted", "工作机已取消待执行任务。");
+        }
         if (
           permit &&
+          permit.job !== m.cancel &&
           turn?.id === permit.job &&
           this.approvals.get(b.sid)?.get(permit.request) === permit.question &&
           (permit.decision === "allow" || permit.decision === "deny")
@@ -268,6 +279,7 @@ export class GroupService {
       if (state === "running" || state === "waiting_approval") return;
       await this.o.sessions.send(b.sid, job.text, [], () => {
         if (!this.running || !this.worker.binding(b.member)) throw Error("成员已移除或工作机正在停止");
+        if (this.worker.seen(b.member, job.id)) throw Error("任务已处理");
         this.worker.record(b, job.id, "running");
         this.active.set(b.sid, {
           b,
@@ -381,6 +393,10 @@ export class GroupService {
         this.o.changed();
         return ok;
       }
+      case "group_cancel":
+        this.catalog.get(m.group).cancel(from, m.job);
+        this.o.changed();
+        return ok;
       case "group_post": {
         if (!["message", "task", "note", "decision"].includes(m.post.kind))
           throw new HarelayError("bad_request", "无效的发言类型");

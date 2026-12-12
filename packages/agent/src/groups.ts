@@ -134,9 +134,10 @@ export class GroupRoom {
             ...info,
             members: info.members.filter((x) => x.id !== m.id),
           });
-          this.db.run("UPDATE entries SET state='interrupted' WHERE target=? AND state IN ('running','queued')", [
-            m.id,
-          ]);
+          this.db.run(
+            "UPDATE entries SET state='interrupted' WHERE target=? AND state IN ('running','queued','stopping')",
+            [m.id],
+          );
           this.db.run("UPDATE entries SET state='interrupted' WHERE author=? AND state='open'", [m.id]);
           this.db.run("UPDATE permissions SET settled=1 WHERE member=?", [m.id]);
         })
@@ -181,7 +182,7 @@ export class GroupRoom {
       ]);
     else rows = this.rows("WHERE " + visible + "seq<? ORDER BY seq DESC LIMIT ?", [before, PAGE + 1]);
     const open = this.rows(
-      "WHERE state IN ('open','running','queued') ORDER BY (state='open') DESC,seq LIMIT 32",
+      "WHERE state IN ('open','running','queued','stopping') ORDER BY (state='open') DESC,seq LIMIT 32",
       [],
     ).map((r) => ({ ...r, text: r.text.slice(0, 220) }));
     return {
@@ -262,6 +263,29 @@ export class GroupRoom {
       })
       .immediate();
   }
+  cancel(device: string, job: string) {
+    this.db
+      .transaction(() => {
+        const entry = this.rows("WHERE id=?", [groupId(job)])[0];
+        if (!entry?.target) throw conflict("找不到可停止的任务");
+        if (entry.state !== "running" && entry.state !== "queued") return;
+        this.db.run("UPDATE entries SET state='stopping' WHERE id=?", [job]);
+        this.post(device, "human", {
+          id: crypto.randomUUID(),
+          kind: "note",
+          parent: job,
+          text: "已请求停止本项任务。",
+        });
+      })
+      .immediate();
+  }
+  cancellation(member: string) {
+    return this.db
+      .query<{ id: string }, [string]>(
+        "SELECT id FROM entries WHERE target=? AND state='stopping' ORDER BY seq LIMIT 1",
+      )
+      .get(member)?.id;
+  }
   next(member: string) {
     const item = this.rows("WHERE target=? AND state IN ('queued','running') ORDER BY seq LIMIT 1", [member])[0];
     if (!item) return;
@@ -303,8 +327,8 @@ export class GroupRoom {
     return this.db
       .transaction(() => {
         const updated = this.db.run(
-          "UPDATE entries SET state=?,sid=coalesce(?,sid) WHERE id=? AND target=? AND state IN ('queued','running') AND state!=?",
-          [state, sid ?? null, groupId(id), member.id, state],
+          "UPDATE entries SET state=?,sid=coalesce(?,sid) WHERE id=? AND target=? AND (state IN ('queued','running') OR (state='stopping' AND ?!='running')) AND state!=?",
+          [state, sid ?? null, groupId(id), member.id, state, state],
         );
         if (!updated.changes || state === "running") return !!updated.changes;
         this.db.run(

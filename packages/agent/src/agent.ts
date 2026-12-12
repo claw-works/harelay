@@ -72,7 +72,7 @@ export class Agent {
       onAttention: notice => {
         if (notice.kind !== "failure" || !this.registry.session(notice.sid)?.automation) this.push.notify(notice);
       },
-      onArchive: sid => { this.queue.discardSession(sid); this.scheduler.archive(sid); },
+      onArchive: sid => { this.groups?.record(sid,{k:"turn_end",status:"interrupted"}); this.queue.discardSession(sid); this.scheduler.archive(sid); },
       onRecord: (sid,ev) => { this.groups?.record(sid,ev); this.queue.transfers.record(sid,ev); this.scheduler.record(sid,ev); this.history.record(sid,ev); },
       onStateChange: sid => { this.indexChanged(); this.queue.schedule(sid); },
       onError: (e) => this.log(`broadcast failed: ${e instanceof Error ? e.message : String(e)}`),
@@ -314,7 +314,7 @@ export class Agent {
   private async handle(from: DeviceId, m: PhoneToAgent): Promise<void> {
     const reply = (r: AgentToPhone) => this.send(from, r);
     switch (m.t) {
-      case "group_list": case "group_read": case "group_member": case "group_post": case "group_bind": case "group_create": case "group_file":
+      case "group_cancel": case "group_list": case "group_read": case "group_member": case "group_post": case "group_bind": case "group_create": case "group_file":
         return reply(await this.groups.request(from,m));
       case "hello": {
         const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, push: this.push.settings(from), automations: true, workerQueue: true, groups: true, handoff: true, transfers: true, transferNewSession: true, historySearch: true, harnesses: await this.sessions.harnesses() };

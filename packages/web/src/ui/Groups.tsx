@@ -24,6 +24,7 @@ const kinds: Record<GroupKind, string> = {
 const states: Record<GroupState, string> = {
   queued: "待接手",
   running: "执行中",
+  stopping: "等待工作机停止",
   completed: "已完成",
   interrupted: "已中断",
   failed: "失败",
@@ -224,6 +225,20 @@ export function GroupPage({ host, group }: { host: string; group: string }) {
                         }}
                       >
                         {e.permission ? "查看工具审批" : "答复"}
+                      </button>
+                    )}
+                    {(e.state === "running" || e.state === "queued") && (
+                      <button
+                        class="ghost"
+                        disabled={!online || busy}
+                        onClick={() =>
+                          void go(async () => {
+                            await getNet().request(host, { t: "group_cancel", group, job: e.id });
+                            setRefresh((v) => v + 1);
+                          })
+                        }
+                      >
+                        停止任务
                       </button>
                     )}
                     {e.sid && (

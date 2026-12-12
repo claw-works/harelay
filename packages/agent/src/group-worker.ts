@@ -80,7 +80,7 @@ export class GroupWorkerStore {
   latest(member: string) {
     return this.db
       .query<GroupResult, [string]>(
-        "SELECT id,state,text,sid FROM runs WHERE member=? AND acked=0 ORDER BY rowid LIMIT 1",
+        "SELECT id,state,text,sid FROM runs WHERE member=? AND acked=0 ORDER BY (state='running'),rowid LIMIT 1",
       )
       .get(member);
   }
