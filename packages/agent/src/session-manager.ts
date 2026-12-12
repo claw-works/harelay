@@ -138,8 +138,17 @@ export class SessionManager {
   async models(harness: string): Promise<ModelInfo[]> {
     const a = this.adapter(harness);
     const list = await withTimeout(Promise.resolve(a.models?.() ?? []), this.timeouts.listMs, "harness_unavailable", "").catch(() => []);
-    return (Array.isArray(list) ? list : []).filter((m) => typeof m?.id === "string" && m.id && m.id.length <= 200).slice(0, 200)
-      .map((m) => ({ id: m.id, name: typeof m.name === "string" && m.name ? m.name.slice(0, 200) : m.id }));
+    const models: ModelInfo[] = [];
+    let bytes = 0;
+    for (const m of Array.isArray(list) ? list : []) {
+      if (typeof m?.id !== "string" || !m.id || m.id.length > 200) continue;
+      const model = {id:m.id, name:typeof m.name === "string" && m.name ? m.name.slice(0,200) : m.id};
+      bytes += Buffer.byteLength(JSON.stringify(model)) + 1;
+      if (bytes > 192 * 1024) break;
+      models.push(model);
+      if (models.length === 512) break;
+    }
+    return models;
   }
 
   adapter(name: string): HarnessAdapter {
