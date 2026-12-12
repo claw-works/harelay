@@ -933,3 +933,38 @@ test("cross-worker transfer pins a commit and returns only the delegated turn, e
   expect(reconnected.fake.started).toHaveLength(0);
 
 });
+
+test("group work survives closing the browser, uses its own Bot session, and delivers one result", async () => {
+  const phone1=await phone(), host=await pairedAgent(phone1,"group-host"), remote=await pairedAgent(phone1,"group-bot");
+  const project=remote.agent.registry.addProject({path:PROJ});
+  const bot=remote.agent.registry.addBot({name:"Tester",avatar:"🐇",color:"#123456",harness:"fake",instructions:"Report tests"},["fake"]);
+  const member={id:crypto.randomUUID(),bot:bot.id,project:project.id,name:bot.name,worker:remote.agentId};
+  const group=crypto.randomUUID(), info={id:group,name:"Compatibility",lead:member.id,members:[member]};
+  expect(await phone1.request(host.agentId,{t:"group_create",info})).toMatchObject({t:"ok"});
+  const post={id:crypto.randomUUID(),text:"Check the project",kind:"task" as const};
+  for(let i=0;i<2;i++) expect(await phone1.request(host.agentId,{t:"group_post",group,post})).toMatchObject({t:"ok"});
+  expect(await phone1.request(remote.agentId,{t:"group_bind",host:host.agentId,group,member})).toMatchObject({t:"ok"});
+  phone1.stop();
+  await Bun.sleep(6800);
+  await phone1.connect();
+  const page=await phone1.request(host.agentId,{t:"group_read",group});
+  if(page.t!=="group_page")throw Error(JSON.stringify(page));
+  expect(page.entries.map(e=>[e.kind,e.state])).toEqual([["task","completed"],["reply",null]]);
+  expect(page.entries[1].text).toContain("Check the project");
+  const record=remote.agent.registry.session(page.entries[0].sid!);
+  expect(record).toMatchObject({groupMember:member.id,botId:bot.id,projectId:project.id});
+  expect(remote.fake.started).toHaveLength(1);
+  expect(await phone1.request(host.agentId,{t:"group_read",group,search:"project"})).toMatchObject({entries:[{id:post.id},{kind:"reply"}]});
+  const mcp=new Client({name:"group-tools",version:"1"});
+  try {
+    await mcp.connect(new StdioClientTransport((remote.fake.started[0] as HarnessStart).automation!));
+    const result=await mcp.callTool({name:"group_question",arguments:{text:"Publish these results?"}});
+    expect(result.isError).toBeFalsy();
+    const pending=await phone1.request(host.agentId,{t:"group_read",group});
+    if(pending.t!=="group_page")throw Error("missing question");
+    const question=pending.open.find(e=>e.kind==="question")!;
+    const answer={id:crypto.randomUUID(),kind:"decision" as const,parent:question.id,text:"Publish tomorrow"};
+    expect(await phone1.request(host.agentId,{t:"group_post",group,post:answer})).toMatchObject({t:"ok"});
+    expect(await phone1.request(host.agentId,{t:"group_post",group,post:{...answer,id:crypto.randomUUID()}})).toMatchObject({code:"conflict"});
+  }finally{await mcp.close();}
+},25000);

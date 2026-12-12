@@ -17,6 +17,8 @@ import { getTransferDraft } from "./transfer-draft";
 import { checkTransfer } from "./transfers";
 import { handoffText } from "./handoff";
 import { MessageQueue } from "./message-queue";
+import { GroupService } from "./group-service";
+import { syncAdmission } from "./enrollment";
 import { Workspace } from "./workspace";
 import { loadConfig, loadIdentity, loadPeers, peersStamp, type Config, type Peer } from "./store";
 
@@ -34,6 +36,7 @@ export class Agent {
   private push: BrowserPush;
   private history: HistorySearch;
   private queue: MessageQueue;
+  private groups: GroupService;
   private tasks: Automations;
   private scheduler: AutomationScheduler;
   private crypto: PeerCrypto;
@@ -67,7 +70,7 @@ export class Agent {
         if (notice.kind !== "failure" || !this.registry.session(notice.sid)?.automation) this.push.notify(notice);
       },
       onArchive: sid => { this.queue.discardSession(sid); this.scheduler.archive(sid); },
-      onRecord: (sid,ev) => { this.queue.transfers.record(sid,ev); this.scheduler.record(sid,ev); this.history.record(sid,ev); },
+      onRecord: (sid,ev) => { this.groups?.record(sid,ev); this.queue.transfers.record(sid,ev); this.scheduler.record(sid,ev); this.history.record(sid,ev); },
       onStateChange: sid => { this.indexChanged(); this.queue.schedule(sid); },
       onError: (e) => this.log(`broadcast failed: ${e instanceof Error ? e.message : String(e)}`),
     });
@@ -77,12 +80,18 @@ export class Agent {
       state: sid => this.sessions.state(sid), paired: id => this.isPeer(id),
       send: (sid,text,images,onDispatch) => this.sessions.send(sid,text,images,onDispatch), changed: () => this.indexChanged(),
     });
+    this.groups = new GroupService({
+      home,identity:id,registry:this.registry,workspace:this.workspace,sessions:this.sessions,log:this.log,
+      send:(to,box)=>{ this.relay.send(to,box,"group_env"); }, changed:()=>this.indexChanged(),
+      routes:()=>syncAdmission(home,this.config.relay,id,undefined,this.config.privateRelay??false,()=>this.groups.peers()).then(()=>{}),
+    });
     this.registry.onChange(() => this.indexChanged());
     this.relay = new RelayClient({
       url: this.config.relay,
       identity: id,
       requirePrivate: this.config.privateRelay,
-      admission: () => ({ peers: loadPeers(home).map(p => p.id) }),
+      admission: () => ({ peers: loadPeers(home).map(p => p.id), groupPeers:this.groups.peers() }),
+      onGroupEnvelope: (from,box)=>this.groups.envelope(from,box),
       onEnvelope: (from, box) => this.onEnvelope(from, box),
       onPeerOffline: (to) => this.subscribers.delete(to),
       onStatus: (s) => {
@@ -97,6 +106,7 @@ export class Agent {
 
   /** Resolves once authenticated with the relay; keeps reconnecting afterwards. */
   start(): Promise<void> {
+    this.groups.start();
     this.scheduler.start();
     this.tasksChanged(false);
     this.queue.start();
@@ -110,6 +120,7 @@ export class Agent {
   private async shutdown(): Promise<void> {
     clearTimeout(this.indexTimer);
     this.indexTimer = undefined;
+    await this.groups.stop();
     this.relay.stop();
     await this.scheduler.stop();
     await this.queue.stop();
@@ -119,6 +130,7 @@ export class Agent {
     this.indexTimer = undefined;
     this.registry.flush();
     this.tasks.close();
+    this.groups.close();
     for (const a of this.adapters) {
       try { await a.shutdown?.(); } catch (e) { this.log(`${a.name} shutdown failed: ${e instanceof Error ? e.message : String(e)}`); }
     }
@@ -182,7 +194,7 @@ export class Agent {
   }
 
   private index(): Index {
-    return { projects: this.registry.projects().map((p) => ({ ...p, branch: branch(p.path) })), bots: this.registry.bots(), sessions: this.sessionIndex(), tasks: this.tasks.catalog(), results: this.tasks.receipts() };
+    return { groups:this.groups.list(), projects: this.registry.projects().map((p) => ({ ...p, branch: branch(p.path) })), bots: this.registry.bots(), sessions: this.sessionIndex(), tasks: this.tasks.catalog(), results: this.tasks.receipts() };
   }
 
   /** Most recently updated first, at most 300 and ~512 KiB, so the reply fits one relay frame (1 MiB after sealing and base64). */
@@ -299,8 +311,10 @@ export class Agent {
   private async handle(from: DeviceId, m: PhoneToAgent): Promise<void> {
     const reply = (r: AgentToPhone) => this.send(from, r);
     switch (m.t) {
+      case "group_list": case "group_read": case "group_member": case "group_post": case "group_bind": case "group_create": case "group_file":
+        return reply(await this.groups.request(from,m));
       case "hello": {
-        const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, push: this.push.settings(from), automations: true, workerQueue: true, handoff: true, transfers: true, transferNewSession: true, historySearch: true, harnesses: await this.sessions.harnesses() };
+        const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, push: this.push.settings(from), automations: true, workerQueue: true, groups: true, handoff: true, transfers: true, transferNewSession: true, historySearch: true, harnesses: await this.sessions.harnesses() };
         if (!m.includeIndex) return reply({ ...info, liveSessions: this.sessionIndex() });
         const index = this.index();
         const indexTag = createHash("sha256").update(JSON.stringify(index)).digest("base64url");

@@ -16,6 +16,8 @@ export interface AgentView extends SavedAgent {
   results?: Index["results"];
   historySearch?: boolean;
   handoff?: boolean;
+  groupsEnabled?: boolean;
+  groups?: Index["groups"];
   transfers?: boolean;
   transferNewSession?: boolean;
   harnesses: string[];
@@ -309,13 +311,13 @@ export function createStore() {
       if (current) patchAgent(id, {push:{publicKey:current.publicKey, enabled}});
     },
     applyAgentInfo(id: DeviceId, info: AgentInfo, withSessions = true): string[] {
-      patchAgent(id, { name: info.agentName, push: info.push, harnesses: info.harnesses, automations: info.automations === true, workerQueue: info.workerQueue === true, historySearch: info.historySearch === true, handoff: info.handoff === true, transfers: info.transfers === true, transferNewSession: info.transferNewSession === true, reachable: true, ...(withSessions ? { live: info.liveSessions } : {}) });
+      patchAgent(id, { name: info.agentName, push: info.push, harnesses: info.harnesses, automations: info.automations === true, workerQueue: info.workerQueue === true, historySearch: info.historySearch === true, handoff: info.handoff === true, groupsEnabled: info.groups === true, transfers: info.transfers === true, transferNewSession: info.transferNewSession === true, reachable: true, ...(withSessions ? { live: info.liveSessions } : {}) });
       return withSessions ? applySessions(id, info.liveSessions) : [];
     },
 
     /** The agent's index replaces projects, bots and session metadata; `cached` ones are shown but not confirmed. */
     applyIndex(id: DeviceId, index: Index, cached = false, indexTag?: string): string[] {
-      patchAgent(id, { indexTag, tasks: index.tasks, results: index.results, projects: index.projects, bots: index.bots, live: index.sessions, ...(cached ? {} : { reachable: true, confirmed: true }) });
+      patchAgent(id, { indexTag, groups: index.groups, tasks: index.tasks, results: index.results, projects: index.projects, bots: index.bots, live: index.sessions, ...(cached ? {} : { reachable: true, confirmed: true }) });
       return applySessions(id, index.sessions);
     },
 

@@ -49,13 +49,13 @@ export type HarnessEvent =
 
 export interface Project { id: string; name: string; path: string; color: string; createdAt: number }
 export interface Bot { id: string; name: string; avatar: string; color: string; harness: string; instructions: string; mainSessionId?: string; createdAt: number; model?: string; approval?: ApprovalLevel }
-export interface SessionRecord { automation?: true; id: string; harness: string; cwd: string; projectId?: string; botId?: string; title: string; titleLocked?: boolean; lastFailure?: string; handoffId?: string; resumeId?: string; createdAt: number; updatedAt: number; archived?: boolean; model?: string; approval?: ApprovalLevel }
+export interface SessionRecord { groupMember?: string; automation?: true; id: string; harness: string; cwd: string; projectId?: string; botId?: string; title: string; titleLocked?: boolean; lastFailure?: string; handoffId?: string; resumeId?: string; createdAt: number; updatedAt: number; archived?: boolean; model?: string; approval?: ApprovalLevel }
 /** On the wire a session is always identified by `sid`. */
 /** `epoch` names the agent's event ring for the session: fixed for the agent process, new after an agent restart (seqs restart too). */
 export interface HistoryHit { sid: string; id: number; title: string; role: "user" | "assistant"; snippet: string }
 export interface QueueEntry { id: string; text: string; imageCount: number; state: "waiting" | "sending" | "failed"; error: string }
 export type IndexSession = Omit<SessionRecord, "id"> & { sid: string; queue?: QueueEntry[]; approvals?: { id: string; tool: string; summary: string }[]; state: SessionState; lastSeq: number; epoch: string };
-export interface Index { tasks?: TaskSummary[]; results?: TaskReceipt[]; projects: (Project & { branch?: string })[]; bots: Bot[]; sessions: IndexSession[] }
+export interface Index { groups?: {id:string;name:string;pending:number;revision:number}[]; tasks?: TaskSummary[]; results?: TaskReceipt[]; projects: (Project & { branch?: string })[]; bots: Bot[]; sessions: IndexSession[] }
 
 export interface BrowserPushSubscription { endpoint: string; keys: { p256dh: string; auth: string } }
 export interface PushSettings { publicKey: string; enabled: boolean; binding?: string }
@@ -107,7 +107,7 @@ export interface TransferReceipt {
 }
 export type TransferCard = Omit<Transfer, "text"> & TransferReceipt;
 
-export type PhoneToAgent =
+export type PhoneToAgent = import("./groups").GroupRequest
   | { t: "transfer_template"; reqId: string; sid: string; id: string }
   | { t: "transfer_save" | "transfer_receive"; reqId: string; transfer: Transfer }
   | { t: "transfer_status" | "transfer_draft" | "transfer_new_session"; reqId: string; id: string }
@@ -165,7 +165,7 @@ export type ErrorCode =
   | "session_dead" | "no_approval" | "resume_unsupported" | "resume_failed" | "not_found" | "pair_rejected" | "internal"
   | "forbidden" | "conflict" | "too_large" | "not_git";
 
-export type AgentToPhone =
+export type AgentToPhone = import("./groups").GroupResponse
   | { t: "transfer_template_details"; reqId: string; draft: TransferDraft }
   | { t: "transfer_cards"; reqId: string; cards: TransferCard[]; more: boolean }
   | { t: "transfer_details"; reqId: string; transfer: Transfer; receipt?: TransferReceipt }
@@ -180,7 +180,7 @@ export type AgentToPhone =
   | { t: "history_opened"; reqId: string; session: IndexSession }
   | { t: "message_text"; reqId: string; text: string; truncated: boolean }
   | { t: "handoff_text"; reqId: string; text: string; commit?: string; dirty?: boolean }
-  | { t: "agent_info"; reqId: string; agentName: string; push?: PushSettings; automations?: boolean; workerQueue?: boolean; historySearch?: boolean; handoff?: boolean; transfers?: boolean; transferNewSession?: boolean; harnesses: string[]; liveSessions: LiveSession[]; indexTag?: string; index?: Index }
+  | { t: "agent_info"; reqId: string; agentName: string; push?: PushSettings; automations?: boolean; workerQueue?: boolean; historySearch?: boolean; handoff?: boolean; groups?: boolean; transfers?: boolean; transferNewSession?: boolean; harnesses: string[]; liveSessions: LiveSession[]; indexTag?: string; index?: Index }
   | { t: "projects"; reqId: string; items: { path: string; lastUsed?: number }[] }
   | { t: "sessions"; reqId: string; harness: string; items: SessionInfo[] }
   | { t: "session_started"; reqId: string; sid: string; harness: string; cwd: string; resumeId?: string }

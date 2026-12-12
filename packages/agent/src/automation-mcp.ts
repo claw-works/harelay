@@ -6,6 +6,19 @@ import { readInboxImages } from "./inbox-images";
 import { prepareTransfer } from "./transfer-draft";
 import { Automations } from "./automations";
 
+import { GroupWorkerStore } from "./group-worker";
+import { groupText, groupId } from "./groups";
+
+const groupTools:Tool[] = [
+  {name:"group_delegate",description:"Delegate a concrete part of your current group assignment to one other enrolled Bot. Include acceptance criteria. The named member ID comes from the group roster.",
+    inputSchema:{type:"object",properties:{member:{type:"string"},text:{type:"string"}},required:["member","text"],additionalProperties:false}},
+  ...[
+    ["group_question","Ask the human to make a decision. State the options and your recommendation. The answer returns to this group session."],
+    ["group_note","Save a shared fact or conclusion with its scope and source. Cite a group message number when available."],
+    ["group_search","Find earlier group messages, decisions and notes by text."],
+  ].map(([name,description]):Tool=>({name,description,inputSchema:{type:"object",properties:{text:{type:"string"}},required:["text"],additionalProperties:false}})),
+];
+
 const name = { type: "string", description: "A task name unique within this conversation." } as const;
 const named: Tool["inputSchema"] = {
   type: "object",
@@ -84,11 +97,20 @@ const sendImages: Tool = {
 /** The launching worker fixes the home and session; neither is a tool argument. */
 export async function serveAutomationTools(home: string, sid: string, cwd?: string) {
   const db = new Automations(home);
+  const groupWorker = new GroupWorkerStore(home);
   const server = new Server({ name: "harelay-automation", version: "1.0.0" }, { capabilities: { tools: {} } });
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: cwd ? [...tools, sendImages] : tools }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...tools,...(cwd?[sendImages]:[]),...(groupWorker.forSession(sid)?groupTools:[])] }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     const args = params.arguments ?? {};
     try {
+      if(groupTools.some(t=>t.name===params.name)) {
+        const text=groupText(args.text as string,params.name==="group_search"?200:6000);
+        const kind=params.name==="group_delegate"?"task":params.name==="group_note"?"note":"question";
+        const command=params.name==="group_search"?{search:text}:{post:{id:"",text,kind:kind as "task"|"note"|"question",
+          ...(kind==="task" && {target:groupId(args.member as string)})}};
+        const result=await groupWorker.answer(groupWorker.enqueue(sid,command));
+        return {isError:!!result.error,content:[{type:"text",text:JSON.stringify(result)}]};
+      }
       switch (params.name) {
         case "prepare_transfer": {
           const draft = await prepareTransfer(home,sid,cwd,args);
@@ -134,6 +156,6 @@ export async function serveAutomationTools(home: string, sid: string, cwd?: stri
       return { isError: true, content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }] };
     }
   });
-  server.onclose = () => db.close();
+  server.onclose = () => {groupWorker.db.close();db.close();};
   await server.connect(new StdioServerTransport());
 }

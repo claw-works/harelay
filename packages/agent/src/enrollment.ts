@@ -2,7 +2,7 @@ import { RelayClient, safeAdmissionUrl, type Identity } from "@harelay/protocol"
 import { loadPeers } from "./store";
 
 /** Private relays acknowledge enrollment and the current peer list before init saves its config. */
-export async function syncAdmission(home: string, url: string, identity: Identity, code?: string, requirePrivate = true) {
+export async function syncAdmission(home: string, url: string, identity: Identity, code?: string, requirePrivate = true, groupPeers?: () => string[]) {
   const secure = safeAdmissionUrl(url);
   const requireSecure = () => {
     if (!secure) throw new Error("private admission requires wss:// (ws:// is allowed on loopback)");
@@ -12,7 +12,7 @@ export async function syncAdmission(home: string, url: string, identity: Identit
     url, identity, requirePrivate, onEnvelope: () => {},
     admission: () => {
       requireSecure();
-      return { code, peers: loadPeers(home).map(p => p.id) };
+      return groupPeers ? { groupPeers: groupPeers() } : { code, peers: loadPeers(home).map(p => p.id) };
     },
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -24,6 +24,7 @@ export async function syncAdmission(home: string, url: string, identity: Identit
         timer = setTimeout(() => reject(new Error("relay connection timed out")), 15_000);
       }),
     ]);
+    if (groupPeers && !relay.groupRouting) throw Error("请更新 relay 以启用跨工作机群聊");
     return relay.privateMode;
   } finally {
     clearTimeout(timer);

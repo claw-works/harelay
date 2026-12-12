@@ -57,6 +57,7 @@ export function cleanIndex(x: any): Index | null {
   if (!x || !Array.isArray(x.projects) || !Array.isArray(x.bots) || !Array.isArray(x.sessions)) return null;
   const str = (v: unknown) => typeof v === "string";
   return {
+    ...(Array.isArray(x.groups) && {groups: x.groups.filter((g:any)=>g && str(g.id) && str(g.name) && Number.isSafeInteger(g.pending))}),
     ...(Array.isArray(x.tasks) && {tasks: x.tasks.filter((t: any) => t && str(t.id) && str(t.name) && str(t.status))}),
     ...(Array.isArray(x.results) && {results: x.results.filter((r: any) => r && Number.isSafeInteger(r.id) && Number.isFinite(r.at) && str(r.taskId) && str(r.name) && str(r.preview) && str(r.status))}),
     projects: x.projects.filter((p: any) => p && str(p.id) && str(p.name) && str(p.path)),
