@@ -6,10 +6,12 @@ import { readInboxImages } from "./inbox-images";
 import { prepareTransfer } from "./transfer-draft";
 import { Automations } from "./automations";
 
+import { groupFileTools, groupFileTool } from "./group-tools";
 import { GroupWorkerStore } from "./group-worker";
 import { groupText, groupId } from "./groups";
 
 const groupTools:Tool[] = [
+  ...groupFileTools,
   {name:"group_delegate",description:"Delegate a concrete part of your current group assignment to one other enrolled Bot. Include acceptance criteria. The named member ID comes from the group roster.",
     inputSchema:{type:"object",properties:{member:{type:"string"},text:{type:"string"}},required:["member","text"],additionalProperties:false}},
   ...[
@@ -103,6 +105,10 @@ export async function serveAutomationTools(home: string, sid: string, cwd?: stri
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     const args = params.arguments ?? {};
     try {
+      if(groupFileTools.some(t=>t.name===params.name) && cwd && groupWorker.forSession(sid)) {
+        const result=await groupFileTool(groupWorker,sid,cwd,params.name,args);
+        return {isError:!!result.error,content:[{type:"text",text:JSON.stringify(result)}]};
+      }
       if(groupTools.some(t=>t.name===params.name)) {
         const text=groupText(args.text as string,params.name==="group_search"?200:6000);
         const kind=params.name==="group_delegate"?"task":params.name==="group_note"?"note":"question";

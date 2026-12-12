@@ -968,3 +968,45 @@ test("group work survives closing the browser, uses its own Bot session, and del
     expect(await phone1.request(host.agentId,{t:"group_post",group,post:{...answer,id:crypto.randomUUID()}})).toMatchObject({code:"conflict"});
   }finally{await mcp.close();}
 },25000);
+
+test("two browsers of the host can settle a remote group tool approval only once", async () => {
+  const browser = await phone(), other = await phone();
+  const host = await pairedAgent(browser, "group-host-approvals", home => {
+    savePeers(home, [...loadPeers(home), {id:other.id,name:"second browser",pairedAt:Date.now()}]);
+  });
+  const remote = await pairedAgent(browser, "group-worker-approvals");
+  const start = remote.fake.start.bind(remote.fake);
+  remote.fake.start = async opts => {
+    const session = await start(opts);
+    const send = session.send.bind(session);
+    session.send = () => send("approve verify-build");
+    return session;
+  };
+  const project=remote.agent.registry.addProject({path:PROJ});
+  const bot=remote.agent.registry.addBot({name:"Tester",avatar:"🐇",color:"#123456",harness:"fake",instructions:"",approval:"normal"},["fake"]);
+  const member={id:crypto.randomUUID(),bot:bot.id,project:project.id,name:bot.name,worker:remote.agentId};
+  const group=crypto.randomUUID(), info={id:group,name:"Approvals",lead:member.id,members:[member]};
+  await browser.request(host.agentId,{t:"group_create",info});
+  await browser.request(remote.agentId,{t:"group_bind",host:host.agentId,group,member});
+  await browser.request(host.agentId,{t:"group_post",group,post:{id:crypto.randomUUID(),text:"Run a check",kind:"task"}});
+  const waitEntry = async (check: (e: import("@harelay/protocol").GroupEntry)=>boolean) => {
+    for (let i=0;i<65;i++) {
+      const page=await other.request(host.agentId,{t:"group_read",group});
+      if (page.t!=="group_page") throw Error(JSON.stringify(page));
+      const entry=page.entries.find(check);
+      if(entry)return entry;
+      await Bun.sleep(200);
+    }
+    throw Error("group entry timed out");
+  };
+  const approval=await waitEntry(e=>!!e.permission && e.state==="open");
+  expect(approval.text).toContain("verify-build");
+  const respond=(p:PhoneSim,permit:"allow"|"deny")=>p.request(host.agentId,{t:"group_post",group,post:{
+    id:crypto.randomUUID(),kind:"decision",text:permit,parent:approval.id,permit,
+  }});
+  expect(await respond(other,"allow")).toMatchObject({t:"ok"});
+  expect(await respond(browser,"deny")).toMatchObject({code:"conflict"});
+  const complete=await waitEntry(e=>e.kind==="task" && e.state==="completed");
+  await browser.waitFor(isEvent(complete.sid!,ev=>ev.k==="tool_result" && ev.ok));
+  expect(remote.fake.started).toHaveLength(1);
+},30000);

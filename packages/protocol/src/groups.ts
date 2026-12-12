@@ -12,22 +12,24 @@ export interface GroupInfo {
   lead: string;
   members: GroupMember[];
 }
-export type GroupKind =
-  "message" | "task" | "note" | "decision" | "question" | "reply";
-export type GroupState =
-  "queued" | "running" | "completed" | "failed" | "interrupted" | "open";
+export type GroupKind = "message" | "task" | "note" | "decision" | "question" | "reply";
+export type GroupState = "queued" | "running" | "completed" | "failed" | "interrupted" | "open";
 export interface GroupPost {
   id: string;
   kind: GroupKind;
   text: string;
   target?: string;
   parent?: string;
+  permit?: "allow" | "deny";
   file?: { hash: string; name: string; size: number };
 }
 export interface GroupEntry extends GroupPost {
   seq: number;
   at: number;
   author: string;
+  authorName?: string;
+  sourceSeq?: number;
+  permission?: number;
   device: string;
   state: GroupState | null;
   sid: string | null;

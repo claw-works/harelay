@@ -1,11 +1,6 @@
 import { openPrivateDatabase } from "./store";
-import { groupId, groupText, memberInfo } from "./groups";
-import {
-  publicKeyOf,
-  type GroupMember,
-  type GroupPost,
-  type GroupState,
-} from "@harelay/protocol";
+import { groupId, memberInfo } from "./groups";
+import { publicKeyOf, type GroupMember, type GroupPost, type GroupState } from "@harelay/protocol";
 import { HarelayError } from "./errors";
 
 export interface Binding {
@@ -22,7 +17,13 @@ export interface GroupResult {
   text: string;
   sid: string;
 }
-export type GroupOperation = { id: string; post?: GroupPost; search?: string };
+export type GroupOperation = {
+  id: string;
+  post?: GroupPost;
+  search?: string;
+  approval?: { job: string; question: string; request: string; text: string; resolved?: "allow" | "deny" };
+  chunk?: { hash: string; offset: number; size?: number; data?: string };
+};
 export class GroupWorkerStore {
   readonly db;
   constructor(home: string) {
@@ -43,37 +44,35 @@ export class GroupWorkerStore {
   bind(host: string, room: string, m: GroupMember) {
     memberInfo(m);
     groupId(room);
-    if (typeof host !== "string" || !publicKeyOf(host))
-      throw new HarelayError("bad_request", "托管机身份无效");
+    if (typeof host !== "string" || !publicKeyOf(host)) throw new HarelayError("bad_request", "托管机身份无效");
     const old = this.binding(m.id);
     if (old) {
-      if (
-        old.host !== host ||
-        old.room !== room ||
-        old.bot !== m.bot ||
-        old.project !== m.project
-      )
+      if (old.host !== host || old.room !== room || old.bot !== m.bot || old.project !== m.project)
         throw new HarelayError("conflict", "成员编号已使用");
       return;
     }
-    this.db.run("INSERT INTO bindings VALUES(?,?,?,?,?,?)", [
-      m.id,
-      room,
-      host,
-      m.bot,
-      m.project,
-      crypto.randomUUID(),
-    ]);
+    this.db
+      .transaction(() => {
+        const stale = this.db
+          .query<Binding, [string, string, string]>("SELECT * FROM bindings WHERE host=? AND room=? AND bot=?")
+          .get(host, room, m.bot);
+        if (stale) this.remove(stale);
+        this.db.run("INSERT INTO bindings VALUES(?,?,?,?,?,?)", [
+          m.id,
+          room,
+          host,
+          m.bot,
+          m.project,
+          crypto.randomUUID(),
+        ]);
+      })
+      .immediate();
   }
   binding(member: string) {
-    return this.db
-      .query<Binding, [string]>("SELECT * FROM bindings WHERE member=?")
-      .get(member);
+    return this.db.query<Binding, [string]>("SELECT * FROM bindings WHERE member=?").get(member);
   }
   forSession(sid: string) {
-    return this.db
-      .query<Binding, [string]>("SELECT * FROM bindings WHERE sid=?")
-      .get(sid);
+    return this.db.query<Binding, [string]>("SELECT * FROM bindings WHERE sid=?").get(sid);
   }
   all() {
     return this.db.query<Binding, []>("SELECT * FROM bindings").all();
@@ -90,32 +89,22 @@ export class GroupWorkerStore {
     if (!b) throw new HarelayError("forbidden", "此会话未加入群");
     const id = crypto.randomUUID();
     const parent = this.db
-      .query<{ id: string }, [string]>(
-        "SELECT id FROM runs WHERE sid=? AND state='running'",
-      )
+      .query<{ id: string }, [string]>("SELECT id FROM runs WHERE sid=? AND state='running'")
       .get(sid)?.id;
-    const op: GroupOperation = cmd.post
-      ? { id, post: { ...cmd.post, id, parent } }
-      : { id, search: cmd.search };
-    this.db.run("DELETE FROM operations WHERE answer IS NOT NULL AND at<?", [
-      Date.now() - 7 * 86400000,
-    ]);
-    this.db.run("INSERT INTO operations VALUES(?,?,?,NULL,?)", [
-      id,
-      b.member,
-      JSON.stringify(op),
-      Date.now(),
-    ]);
+    const op: GroupOperation = cmd.post ? { id, post: { ...cmd.post, id, parent } } : { ...cmd, id };
+    this.db.run("DELETE FROM operations WHERE answer IS NOT NULL AND at<?", [Date.now() - 7 * 86400000]);
+    this.db.run("INSERT INTO operations VALUES(?,?,?,NULL,?)", [id, b.member, JSON.stringify(op), Date.now()]);
     return id;
   }
   async answer(id: string) {
     for (let i = 0; i < 80; i++) {
       const row = this.db
-        .query<{ answer: string | null }, [string]>(
-          "SELECT answer FROM operations WHERE id=?",
-        )
+        .query<{ answer: string | null }, [string]>("SELECT answer FROM operations WHERE id=?")
         .get(id);
-      if (row?.answer) return JSON.parse(row.answer);
+      if (row?.answer) {
+        this.db.run("DELETE FROM operations WHERE id=?", [id]);
+        return JSON.parse(row.answer);
+      }
       await Bun.sleep(250);
     }
     return { status: "待托管机确认", id };
@@ -129,19 +118,20 @@ export class GroupWorkerStore {
     return row ? JSON.parse(row.command) : undefined;
   }
   operationReply(member: string, id: string, answer: unknown) {
-    this.db.run(
-      "UPDATE operations SET answer=? WHERE member=? AND id=? AND answer IS NULL",
-      [JSON.stringify(answer), member, id],
-    );
+    return this.db.run("UPDATE operations SET answer=?,command='{}' WHERE member=? AND id=? AND answer IS NULL", [
+      JSON.stringify(answer),
+      member,
+      id,
+    ]).changes;
   }
   remove(b: Binding) {
     this.db
       .transaction(() => {
         this.db.run("DELETE FROM bindings WHERE member=?", [b.member]);
-        this.db.run(
-          "UPDATE operations SET answer=? WHERE member=? AND answer IS NULL",
-          [JSON.stringify({ error: "已离群" }), b.member],
-        );
+        this.db.run("UPDATE operations SET answer=? WHERE member=? AND answer IS NULL", [
+          JSON.stringify({ error: "已离群" }),
+          b.member,
+        ]);
       })
       .immediate();
   }
@@ -153,14 +143,9 @@ export class GroupWorkerStore {
     );
   }
   ack(member: string, id: string) {
-    this.db.run(
-      "UPDATE runs SET acked=1 WHERE member=? AND id=? AND state!='running'",
-      [member, id],
-    );
+    this.db.run("UPDATE runs SET acked=1 WHERE member=? AND id=? AND state!='running'", [member, id]);
   }
   seen(member: string, id: string) {
-    return !!this.db
-      .query("SELECT 1 FROM runs WHERE member=? AND id=?")
-      .get(member, id);
+    return !!this.db.query("SELECT 1 FROM runs WHERE member=? AND id=?").get(member, id);
   }
 }

@@ -9,12 +9,7 @@ import {
   type Identity,
 } from "@harelay/protocol";
 import { GroupCatalog, groupId, groupText } from "./groups";
-import {
-  GroupWorkerStore,
-  type Binding,
-  type GroupOperation,
-  type GroupResult,
-} from "./group-worker";
+import { GroupWorkerStore, type Binding, type GroupOperation, type GroupResult } from "./group-worker";
 import { HarelayError } from "./errors";
 import type { Registry } from "./registry";
 import type { SessionManager } from "./session-manager";
@@ -31,6 +26,7 @@ type Wire = Exchange &
         t: "work";
         job?: { id: string; text: string };
         ack?: string;
+        permission?: { question: string; job: string; request: string; decision: "allow" | "deny" };
         opId?: string;
         answer?: unknown;
       }
@@ -54,10 +50,8 @@ export class GroupService {
   private sender: PeerCrypto;
   private receiver: PeerCrypto;
   private timer?: ReturnType<typeof setInterval>;
-  private active = new Map<
-    string,
-    { b: Binding; id: string; cwd: string; text: string; delta: string }
-  >();
+  private active = new Map<string, { b: Binding; id: string; cwd: string; text: string; delta: string }>();
+  private approvals = new Map<string, Map<string, string>>();
   private launching = new Map<string, Promise<void>>();
   private locked = new Set<string>();
   private routeSync?: Promise<void>;
@@ -72,8 +66,7 @@ export class GroupService {
   }
   peers() {
     const hosts = this.worker.all().map((b) => b.host);
-    for (const r of this.catalog.rooms.values())
-      hosts.push(...r.info.members.map((m) => m.worker));
+    for (const r of this.catalog.rooms.values()) hosts.push(...r.info.members.map((m) => m.worker));
     return [...new Set(hosts.filter((id) => id !== this.id))].sort();
   }
   list() {
@@ -111,9 +104,13 @@ export class GroupService {
     this.worker.db.close();
     this.catalog.close();
   }
+  private pollCursor = 0;
   private tick() {
     if (!this.running) return;
-    for (const b of this.worker.all()) {
+    const bindings = this.worker.all();
+    const count = Math.min(48, bindings.length);
+    for (let n = 0; n < count; n++) {
+      const b = bindings[(this.pollCursor + n) % bindings.length];
       const receipt = this.worker.latest(b.member) ?? undefined,
         op = this.worker.operation(b.member);
       this.send(b.host, {
@@ -124,6 +121,7 @@ export class GroupService {
         op,
       });
     }
+    this.pollCursor = bindings.length ? (this.pollCursor + count) % bindings.length : 0;
   }
   private send(to: string, m: Wire) {
     if (to === this.id) {
@@ -150,37 +148,41 @@ export class GroupService {
         let ack: string | undefined, answer: unknown;
         if (m.receipt) {
           const r = m.receipt;
-          if (room.receipt(member, r.id, r.state, r.text, r.sid))
-            this.o.changed();
+          if (room.receipt(member, r.id, r.state, r.text, r.sid)) this.o.changed();
           if (r.state !== "running") ack = r.id;
         }
         if (m.op) {
           try {
             groupId(m.op.id);
-            if (m.op.post) {
+            if (m.op.approval) {
+              room.permission(member, m.op.approval);
+              answer = { saved: true };
+            } else if (m.op.post) {
               const p = m.op.post;
-              if (!["task", "note", "question"].includes(p.kind))
-                throw Error("群工具操作无效");
+              if (!["task", "note", "question"].includes(p.kind)) throw Error("群工具操作无效");
               if (m.op.id !== p.id) throw Error("群工具操作编号不一致");
               room.post(from, member.id, p);
               answer = { saved: p.id };
+            } else if (m.op.chunk) {
+              const c = m.op.chunk;
+              answer = { data: room.chunk(c.hash, c.offset, c.data, c.size) };
             } else
               answer = room
-                .page(undefined, groupText(m.op.search!, 200))
+                .page(undefined, groupText(m.op.search!, 200), true)
                 .entries.slice(-8)
-                .map((e) => ({ seq: e.seq, text: e.text.slice(0, 1600) }));
+                .map((e) => ({ seq: e.seq, text: e.text.slice(0, 1600), file: e.file }));
           } catch (e) {
             answer = { error: String(e) };
           }
         }
-        if (m.op?.post) this.o.changed();
-        const job =
-          m.receipt?.state === "running" ? undefined : room.next(member.id);
+        if (m.op?.post || m.op?.approval) this.o.changed();
+        const job = m.receipt?.state === "running" ? undefined : room.next(member.id);
         this.send(from, {
           t: "work",
           room: m.room,
           member: m.member,
           ack,
+          permission: room.permissionReply(member.id),
           opId: m.op?.id,
           answer,
           job,
@@ -188,15 +190,33 @@ export class GroupService {
       } else if (m.t === "work") {
         const b = this.worker.binding(m.member);
         if (!b || b.host !== from || b.room !== m.room) return;
+        const permit = m.permission,
+          turn = this.active.get(b.sid);
+        if (
+          permit &&
+          turn?.id === permit.job &&
+          this.approvals.get(b.sid)?.get(permit.request) === permit.question &&
+          (permit.decision === "allow" || permit.decision === "deny")
+        ) {
+          try {
+            this.o.sessions.approve(b.sid, permit.request, permit.decision);
+          } catch (e) {
+            if (!(e instanceof HarelayError && e.code === "no_approval")) throw e;
+          }
+        }
         if (m.ack) this.worker.ack(b.member, groupId(m.ack));
-        if (m.opId)
-          this.worker.operationReply(
-            b.member,
-            groupId(m.opId),
-            m.answer ?? null,
-          );
-        if (!m.job || this.launching.has(b.member) || this.active.has(b.sid))
-          return;
+        const confirmed = m.opId && this.worker.operationReply(b.member, groupId(m.opId), m.answer ?? null);
+        const nextOp = confirmed && this.worker.operation(b.member);
+        if (nextOp) {
+          this.send(b.host, {
+            t: "poll",
+            room: b.room,
+            member: b.member,
+            receipt: this.worker.latest(b.member) ?? undefined,
+            op: nextOp,
+          });
+        }
+        if (!m.job || this.launching.has(b.member) || this.active.has(b.sid)) return;
         const job = m.job;
         groupId(job.id);
         groupText(job.text, 64000);
@@ -247,8 +267,7 @@ export class GroupService {
       const state = this.o.sessions.state(b.sid);
       if (state === "running" || state === "waiting_approval") return;
       await this.o.sessions.send(b.sid, job.text, [], () => {
-        if (!this.running || !this.worker.binding(b.member))
-          throw Error("成员已移除或工作机正在停止");
+        if (!this.running || !this.worker.binding(b.member)) throw Error("成员已移除或工作机正在停止");
         this.worker.record(b, job.id, "running");
         this.active.set(b.sid, {
           b,
@@ -259,31 +278,52 @@ export class GroupService {
         });
       });
     } catch (e) {
-      if (!(e instanceof HarelayError && e.code === "busy"))
-        this.worker.record(b, job.id, "failed", String(e));
+      if (!(e instanceof HarelayError && e.code === "busy")) this.worker.record(b, job.id, "failed", String(e));
     } finally {
-      if (previousLock && cwd && !this.active.has(b.sid))
-        this.locked.delete(cwd);
+      if (previousLock && cwd && !this.active.has(b.sid)) this.locked.delete(cwd);
     }
   }
   record(sid: string, e: HarnessEvent) {
     const turn = this.active.get(sid);
     if (!turn) return;
+    if (e.k === "approval_request" && this.worker.binding(turn.b.member)) {
+      // Only publish a grantable request when the complete tool input fits the review card.
+      const detail = [e.tool, e.reason, JSON.stringify(e.input)].filter(Boolean).join("\n");
+      if (detail.length <= 4800 && e.approvalId.length <= 256) {
+        const question = crypto.randomUUID(),
+          pending = this.approvals.get(sid) ?? new Map<string, string>();
+        pending.set(e.approvalId, question);
+        this.approvals.set(sid, pending);
+        this.worker.enqueue(sid, { approval: { job: turn.id, request: e.approvalId, question, text: detail } });
+      } else {
+        this.worker.enqueue(sid, {
+          post: { id: "", kind: "note", text: "工具审批内容较长，请打开成员会话查看完整请求并处理。" },
+        });
+      }
+    }
+    if (e.k === "approval_resolved") {
+      const pending = this.approvals.get(sid),
+        question = pending?.get(e.approvalId);
+      if (question && this.worker.binding(turn.b.member)) {
+        this.worker.enqueue(sid, {
+          approval: { job: turn.id, request: e.approvalId, question, text: "", resolved: e.decision },
+        });
+        pending?.delete(e.approvalId);
+      }
+    }
     if (e.k === "text_delta") turn.delta = (turn.delta + e.text).slice(-6000);
     if (e.k === "text") {
       turn.text = (turn.text + "\n" + e.text).trim().slice(-6000);
       turn.delta = "";
     }
-    if (e.k !== "turn_end" && !(e.k === "session_state" && e.state === "dead"))
-      return;
+    if (e.k !== "turn_end" && !(e.k === "session_state" && e.state === "dead")) return;
     this.worker.record(
       turn.b,
       turn.id,
       e.k === "turn_end" ? e.status : "failed",
-      [turn.text, turn.delta, e.k === "turn_end" ? e.error : "会话已关闭"]
-        .filter(Boolean)
-        .join("\n"),
+      [turn.text, turn.delta, e.k === "turn_end" ? e.error : "会话已关闭"].filter(Boolean).join("\n"),
     );
+    this.approvals.delete(sid);
     this.active.delete(sid);
     this.locked.delete(turn.cwd);
   }
@@ -293,10 +333,7 @@ export class GroupService {
       !this.o.registry.bots().some((b) => b.id === m.bot) ||
       !this.o.registry.projects().some((p) => p.id === m.project)
     )
-      throw new HarelayError(
-        "bad_request",
-        "请在成员所在工作机选择已登记的 Bot 和项目",
-      );
+      throw new HarelayError("bad_request", "请在成员所在工作机选择已登记的 Bot 和项目");
   }
   private bind(host: string, room: string, m: GroupMember) {
     this.checkMember(m);
@@ -309,14 +346,10 @@ export class GroupService {
         return { t: "group_catalog", reqId: m.reqId, groups: this.list() };
       case "group_create": {
         if (Array.isArray(m.info?.members))
-          for (const member of m.info.members)
-            if (member?.worker === this.id) this.checkMember(member);
+          for (const member of m.info.members) if (member?.worker === this.id) this.checkMember(member);
         const room = this.catalog.create(m.info);
-        for (const member of room.info.members)
-          if (member.worker === this.id)
-            this.bind(this.id, room.info.id, member);
-        if (room.info.members.some((member) => member.worker !== this.id))
-          await this.syncRoutes();
+        for (const member of room.info.members) if (member.worker === this.id) this.bind(this.id, room.info.id, member);
+        if (room.info.members.some((member) => member.worker !== this.id)) await this.syncRoutes();
         this.o.changed();
         return ok;
       }
@@ -333,8 +366,7 @@ export class GroupService {
         return ok;
       }
       case "group_member": {
-        if (m.action === "add" && m.member?.worker === this.id)
-          this.checkMember(m.member);
+        if (m.action === "add" && m.member?.worker === this.id) this.checkMember(m.member);
         const r = this.catalog.get(m.group);
         r.change(m.member, m.action);
         if (m.member.worker === this.id && m.action !== "lead") {
@@ -367,9 +399,7 @@ export class GroupService {
         return {
           t: "group_chunk",
           reqId: m.reqId,
-          data: this.catalog
-            .get(m.group)
-            .chunk(m.hash, m.offset, m.data, m.size),
+          data: this.catalog.get(m.group).chunk(m.hash, m.offset, m.data, m.size),
         };
     }
   }
