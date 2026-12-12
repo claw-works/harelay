@@ -100,20 +100,22 @@ export function createRelay(opts: RelayOptions = {}) {
           if (!set) devices.set(m.deviceId, (set = new Set()));
           if (set.size >= o.maxSocketsPerDevice) set.values().next().value!.close(1008, "replaced");
           set.add(ws);
-          return send(ws, { t: "auth_ok", private: privateRouting ? true : undefined });
+          return send(ws, { t: "auth_ok", groupRouting: true, private: privateRouting ? true : undefined });
         }
 
         if (privateRouting && !privateRouting.active(ws.data.deviceId, ws.data.scope)) return ws.close(1008, "access denied");
         if (m.t === "ping") return send(ws, { t: "pong" });
-        if (m.t !== "env" || typeof m.to !== "string" || typeof m.box !== "string") {
+        if ((m.t !== "env" && m.t !== "group_env") || typeof m.to !== "string" || typeof m.box !== "string") {
           return send(ws, { t: "error", message: "bad frame" });
         }
         const targets = devices.get(m.to);
         if (!targets?.size) return send(ws, { t: "peer_offline", to: m.to });
-        const out = JSON.stringify({ t: "env", from: ws.data.deviceId, box: m.box } satisfies RelayToClient);
+        const out = JSON.stringify({ t: m.t, from: ws.data.deviceId, box: m.box } satisfies RelayToClient);
         let delivered = false;
         for (const target of targets) {
-          if (privateRouting && !privateRouting.canRoute(ws.data.deviceId, m.to, ws.data.scope, target.data.scope)) continue;
+          if (m.t === "group_env") {
+            if (ws.data.scope || target.data.scope || (opts.admission && !opts.admission.groupLinked(ws.data.deviceId, m.to))) continue;
+          } else if (privateRouting && !privateRouting.canRoute(ws.data.deviceId, m.to, ws.data.scope, target.data.scope)) continue;
           target.send(out);
           delivered = true;
         }

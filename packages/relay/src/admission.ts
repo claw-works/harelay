@@ -25,6 +25,9 @@ export class Admission {
         PRIMARY KEY(worker, client)
       );
       CREATE INDEX IF NOT EXISTS peers_by_client ON peers(client);
+      CREATE TABLE IF NOT EXISTS group_routes (
+        worker TEXT REFERENCES workers(id) ON DELETE CASCADE, other TEXT NOT NULL, PRIMARY KEY(worker,other)
+      );
       CREATE TABLE IF NOT EXISTS codes (
         hash TEXT PRIMARY KEY, expires INTEGER NOT NULL, used_by TEXT REFERENCES workers(id) ON DELETE CASCADE
       );
@@ -60,6 +63,15 @@ export class Admission {
   linked(a: string, b: string) {
     return !!this.db.query("SELECT 1 FROM peers WHERE (worker = ? AND client = ?) OR (worker = ? AND client = ?)").get(a, b, b, a);
   }
+  groupLinked(a: string, b: string) {
+    return !!this.db.query("SELECT 1 FROM group_routes a JOIN group_routes b ON b.other=a.worker AND b.worker=a.other WHERE a.worker=? AND a.other=?").get(a,b);
+  }
+  replaceGroupRoutes(id: string, others: string[]) {
+    this.db.transaction(() => {
+      this.db.run("DELETE FROM group_routes WHERE worker=?", [id]);
+      for (const other of others) this.db.run("INSERT OR IGNORE INTO group_routes VALUES (?,?)", [id,other]);
+    }).immediate();
+  }
   replacePeers(id: string, peers: string[]) {
     this.db.transaction(() => {
       this.db.run("DELETE FROM peers WHERE worker = ?", [id]);
@@ -70,7 +82,10 @@ export class Admission {
   revoke(id: string) {
     return this.db.transaction(() => {
       const changed = this.db.run("DELETE FROM workers WHERE id = ?", [id]).changes;
-      if (changed) this.db.run("DELETE FROM peers WHERE client = ?", [id]);
+      if (changed) {
+        this.db.run("DELETE FROM peers WHERE client = ?", [id]);
+        this.db.run("DELETE FROM group_routes WHERE other = ?", [id]);
+      }
       return changed > 0;
     }).immediate();
   }

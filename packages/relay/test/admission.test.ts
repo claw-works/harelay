@@ -28,3 +28,18 @@ test("single-use registration survives restarts, lost replies, expiry and revoca
     } finally { reopened.close(); }
   } finally { first.close(); second.close(); rmSync(home, { recursive: true }); }
 });
+
+test("group routes require both workers and never grant browser access", () => {
+  const home = mkdtempSync(join(tmpdir(), "harelay-group-route-"));
+  const db = new Admission(home);
+  try {
+    for (const worker of ["host", "member"]) db.redeem(db.createCode().code, worker);
+    db.replaceGroupRoutes("host", ["member"]);
+    expect(db.groupLinked("host", "member")).toBe(false);
+    db.replaceGroupRoutes("member", ["host"]);
+    expect(db.groupLinked("host", "member")).toBe(true);
+    expect(db.linked("host", "member")).toBe(false);
+    db.revoke("host");
+    expect(db.groupLinked("host", "member")).toBe(false);
+  } finally { db.close(); rmSync(home, { recursive: true }); }
+});

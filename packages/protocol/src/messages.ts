@@ -5,20 +5,21 @@ import type { DeviceId } from "./identity";
 export interface RelayAdmission {
   code?: string;
   peers?: DeviceId[];
+  groupPeers?: DeviceId[];
   pairWindow?: { route: string; exp: number };
   pairWith?: { worker: DeviceId; route: string };
 }
 
 export type ClientToRelay =
   | { t: "auth"; deviceId: DeviceId; sig: string; admission?: RelayAdmission }
-  | { t: "env"; to: DeviceId; box: string }
+  | { t: "env" | "group_env"; to: DeviceId; box: string }
   | { t: "ping" };
 
 export type RelayToClient =
   | { t: "challenge"; nonce: string; private?: true }
-  | { t: "auth_ok"; private?: true }
+  | { t: "auth_ok"; private?: true; groupRouting?: true }
   | { t: "auth_denied" }
-  | { t: "env"; from: DeviceId; box: string }
+  | { t: "env" | "group_env"; from: DeviceId; box: string }
   | { t: "peer_offline"; to: DeviceId }
   | { t: "pong" }
   | { t: "error"; message: string };

@@ -32,14 +32,20 @@ export class PrivateRouting {
       return { role: "candidate", window: w };
     }
     if (args.peers !== undefined && (!Array.isArray(args.peers) || args.peers.some(p => typeof p !== "string" || !publicKeyOf(p)))) return false;
+    if (args.groupPeers !== undefined && (!Array.isArray(args.groupPeers) || args.groupPeers.length > 1024 ||
+        args.groupPeers.some(p => typeof p !== "string" || p === id || !publicKeyOf(p)))) return false;
     const w = args.pairWindow;
     if (w !== undefined && (!w || !routeValid(w.route) || !Number.isSafeInteger(w.exp) || w.exp <= Date.now() || this.windows.has(w.route))) return false;
-    if (args.peers !== undefined && (this.workerRevisions.get(id) ?? 0) > challengedAt) return "retry";
+    if ((args.peers !== undefined || args.groupPeers !== undefined) && (this.workerRevisions.get(id) ?? 0) > challengedAt) return "retry";
     if (args.code !== undefined && !this.db.redeem(args.code, id)) return false;
-    if (w || args.peers !== undefined) {
+    if (w || args.peers !== undefined || args.groupPeers !== undefined) {
       if (!this.db.isWorker(id)) return false;
       if (args.peers !== undefined) {
         this.db.replacePeers(id, args.peers);
+        this.workerRevisions.set(id, ++this.revision);
+      }
+      if (args.groupPeers !== undefined) {
+        this.db.replaceGroupRoutes(id, args.groupPeers);
         this.workerRevisions.set(id, ++this.revision);
       }
       if (w) {

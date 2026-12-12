@@ -9,6 +9,7 @@ export interface RelayClientOptions {
   requirePrivate?: boolean;
   identity: Identity;
   onEnvelope: (from: DeviceId, box: string) => void;
+  onGroupEnvelope?: (from: DeviceId, box: string) => void;
   onPeerOffline?: (to: DeviceId) => void;
   onStatus?: (s: RelayStatus) => void;
   maxBackoffMs?: number;
@@ -21,6 +22,7 @@ export interface RelayClientOptions {
 /** Authenticated relay connection with exponential-backoff reconnect (1s -> maxBackoffMs). */
 export class RelayClient {
   privateMode = false;
+  groupRouting = false;
   private authError?: Error;
   readonly deviceId: DeviceId;
   status: RelayStatus = "offline";
@@ -63,9 +65,9 @@ export class RelayClient {
   }
 
   /** Returns false when not online; the message is dropped, callers resync on reconnect. */
-  send(to: DeviceId, box: string): boolean {
+  send(to: DeviceId, box: string, frame: "env" | "group_env" = "env"): boolean {
     if (this.status !== "online" || !this.ws) return false;
-    this.ws.send(JSON.stringify({ t: "env", to, box } satisfies ClientToRelay));
+    this.ws.send(JSON.stringify({ t: frame, to, box } satisfies ClientToRelay));
     return true;
   }
 
@@ -145,6 +147,7 @@ export class RelayClient {
           return this.deny("Relay 拒绝接入，请检查接入码、工作机授权或配对链接。");
         } else if (m.t === "auth_ok") {
           if (this.o.requirePrivate && m.private !== true) return this.deny("relay did not confirm private admission");
+          this.groupRouting = m.groupRouting === true;
           this.attempt = 0;
           this.setStatus("online");
           this.startHeartbeat(ws);
@@ -153,6 +156,8 @@ export class RelayClient {
           this.pongTimer = null;
         } else if (m.t === "env" && typeof m.from === "string" && typeof m.box === "string") {
           this.o.onEnvelope(m.from, m.box);
+        } else if (m.t === "group_env" && typeof m.from === "string" && typeof m.box === "string") {
+          this.o.onGroupEnvelope?.(m.from, m.box);
         } else if (m.t === "peer_offline" && typeof m.to === "string") {
           this.o.onPeerOffline?.(m.to);
         }
