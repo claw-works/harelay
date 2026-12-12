@@ -1,4 +1,4 @@
-Icons from LobeHub/lobe-icons
+Claude, Codex and Kiro icons from LobeHub/lobe-icons
 https://github.com/lobehub/lobe-icons/tree/7b99c6da401e58a966f9f6f3373b000be01b14ba/packages/static-svg/icons
 
 MIT License
@@ -22,3 +22,5 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Pi project mark from https://pi.dev/favicon.svg (https://github.com/earendil-works/pi).
