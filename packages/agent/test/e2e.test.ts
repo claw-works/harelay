@@ -1010,3 +1010,24 @@ test("two browsers of the host can settle a remote group tool approval only once
   await browser.waitFor(isEvent(complete.sid!,ev=>ev.k==="tool_result" && ev.ok));
   expect(remote.fake.started).toHaveLength(1);
 },30000);
+
+test("project notes are shared by sessions on one registered project and preserve the source", async () => {
+  const p = await phone(), {agent, fake} = await pairedAgent(p,"project-notes");
+  const project = agent.registry.addProject({path:PROJ});
+  const other = agent.registry.addProject({path:realpathSync(mkdtempSync(join(tmpdir(),"harelay-private-notes-")))});
+  const run=async (root: typeof project) => {
+    const {sid}=await agent.sessions.start("fake",root.path,{projectId:root.id});
+    const mcp=new Client({name:"notes-test",version:"1"});
+    await mcp.connect(new StdioClientTransport((fake.started.at(-1) as HarnessStart).automation!));
+    cleanup.push(()=>mcp.close());
+    return {sid, async tool(name:string,text:string) {
+      const result=await mcp.callTool({name,arguments:{text}});
+      if(result.isError)throw Error(JSON.stringify(result.content));
+      return JSON.parse((result.content as {text:string}[])[0].text);
+    }};
+  };
+  const a=await run(project), b=await run(project), c=await run(other);
+  const note=await a.tool("project_note","Build the macOS release on an arm64 worker");
+  expect(await b.tool("project_search","arm64")).toMatchObject([{id:note.id,session:a.sid}]);
+  expect(await c.tool("project_search","arm64")).toEqual([]);
+});

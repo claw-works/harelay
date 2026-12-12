@@ -6,6 +6,7 @@ import { readInboxImages } from "./inbox-images";
 import { prepareTransfer } from "./transfer-draft";
 import { Automations } from "./automations";
 
+import { ProjectNotebook, projectNoteTools } from "./project-notes";
 import { groupFileTools, groupFileTool } from "./group-tools";
 import { GroupWorkerStore } from "./group-worker";
 import { groupText, groupId } from "./groups";
@@ -97,14 +98,20 @@ const sendImages: Tool = {
 };
 
 /** The launching worker fixes the home and session; neither is a tool argument. */
-export async function serveAutomationTools(home: string, sid: string, cwd?: string) {
+export async function serveAutomationTools(home: string, sid: string, cwd?: string, projectId?: string) {
   const db = new Automations(home);
   const groupWorker = new GroupWorkerStore(home);
+  let notebook: ProjectNotebook | undefined;
   const server = new Server({ name: "harelay-automation", version: "1.0.0" }, { capabilities: { tools: {} } });
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...tools,...(cwd?[sendImages]:[]),...(groupWorker.forSession(sid)?groupTools:[])] }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...tools,...(projectId?projectNoteTools:[]),...(cwd?[sendImages]:[]),...(groupWorker.forSession(sid)?groupTools:[])] }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     const args = params.arguments ?? {};
     try {
+      if(projectId && projectNoteTools.some(t => t.name === params.name)) {
+        notebook ??= new ProjectNotebook(home);
+        const result = notebook.use(projectId,sid,params.name,args.text);
+        return {content:[{type:"text",text:JSON.stringify(result)}]};
+      }
       if(groupFileTools.some(t=>t.name===params.name) && cwd && groupWorker.forSession(sid)) {
         const result=await groupFileTool(groupWorker,sid,cwd,params.name,args);
         return {isError:!!result.error,content:[{type:"text",text:JSON.stringify(result)}]};
@@ -162,6 +169,6 @@ export async function serveAutomationTools(home: string, sid: string, cwd?: stri
       return { isError: true, content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }] };
     }
   });
-  server.onclose = () => {groupWorker.db.close();db.close();};
+  server.onclose = () => {notebook?.close(); groupWorker.db.close();db.close();};
   await server.connect(new StdioServerTransport());
 }

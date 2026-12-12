@@ -53,7 +53,7 @@ export interface SessionManagerOptions {
   /** Gets the realpath of a cwd inside a forbidden root; true lets it through (e.g. a registered bot's home). */
   isAllowedInside?: (realCwd: string) => boolean;
   /** Bot persona for a session; called whenever its harness is (re)started. */
-  automationServer?: (sid: string, cwd: string) => AutomationServer;
+  automationServer?: (sid: string, cwd: string, projectId?: string) => AutomationServer;
   resolveInstructions?: (rec: SessionRecord) => string | undefined;
   /** An idle session's harness is closed (back to dormant) after this long. */
   idleMs?: number;
@@ -253,7 +253,7 @@ export class SessionManager {
 
   private launch(a: HarnessAdapter, rec: SessionRecord, cwd: string, instructions = this.resolveInstructions?.(rec)): Promise<HarnessSession> {
     return withTimeout(
-      a.start({ cwd, ...(this.automationServer && { automation: this.automationServer(rec.id, cwd) }), resumeId: rec.resumeId, instructions, model: rec.model, approval: rec.approval }), this.timeouts.startMs, "harness_unavailable", `${a.name} did not start in time`,
+      a.start({ cwd, ...(this.automationServer && { automation: this.automationServer(rec.id, cwd, rec.projectId) }), resumeId: rec.resumeId, instructions, model: rec.model, approval: rec.approval }), this.timeouts.startMs, "harness_unavailable", `${a.name} did not start in time`,
       (late) => void Promise.resolve(late.close()).catch(() => {}), // don't leave an orphan process behind
     );
   }

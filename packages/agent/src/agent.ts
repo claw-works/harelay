@@ -64,7 +64,10 @@ export class Agent {
     this.sessions = new SessionManager({
       adapters, broadcast: (m) => this.broadcast(m), registry: this.registry, timeouts, forbiddenRoots: [home],
       isAllowedInside: (p) => { const id = botHomeId(realHome, p); return this.registry.bots().some((b) => b.id === id); },
-      automationServer: (sid, cwd) => ({command: process.execPath, args: [...cli,"automation-mcp",realHome,sid,cwd]}),
+      automationServer: (sid, cwd, projectId) => {
+        const project = this.registry.projects().find(p => projectId ? p.id === projectId : p.path === cwd);
+        return {command: process.execPath, args: [...cli, "automation-mcp", realHome, sid, cwd, ...(project ? [project.id] : [])]};
+      },
       resolveInstructions: (rec) => (rec.botId ? this.registry.bots().find((b) => b.id === rec.botId)?.instructions : undefined),
       onAttention: notice => {
         if (notice.kind !== "failure" || !this.registry.session(notice.sid)?.automation) this.push.notify(notice);
