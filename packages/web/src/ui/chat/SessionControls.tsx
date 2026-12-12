@@ -1,7 +1,7 @@
 import { createPortal } from "preact/compat";
 import { Review } from "./Review";
 import { Icon } from "../desktop/icons";
-import { preparedTransfer } from "../../lib/transfers";
+import { preparedTransfer, transferHistorySession } from "../../lib/transfers";
 import { PreparedTransfer, TransferDialog } from "./Transfer";
 import { Handoff } from "./Handoff";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -103,6 +103,7 @@ export function SessionControls(props: { agentId: string; sid: string }) {
         </label>
         {root && <button class="ghost" disabled={off} onClick={() => { setOpen(false); setReview(true); }}>改动</button>}
         {a?.handoff && <button class="ghost" disabled={off} onClick={() => { setOpen(false); setTransfer(true); }}>跨工作机转交</button>}
+        {a?.transfers && <button class="ghost" disabled={off} onClick={() => { setOpen(false); transferHistorySession.value = sessionKey(agentId, sid); }}>转交记录</button>}
         {a?.handoff && <button class="ghost" disabled={off} onClick={() => { setOpen(false); setHandoff(true); }}>交接</button>}
       </div>}
       {review && root && createPortal(<Review session={s} root={root} onClose={() => setReview(false)} />, document.body)}

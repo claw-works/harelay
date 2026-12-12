@@ -3,6 +3,7 @@ import type { Transfer, TransferReceipt } from "@harelay/protocol";
 import { RequestError, type Net } from "./net";
 
 export const transferChanged = signal(0);
+export const transferHistorySession = signal<string | null>(null);
 export const transferLabels: Record<TransferReceipt["state"], string> = {
   pending: "待接收",
   queued: "已接收 · 排队中",

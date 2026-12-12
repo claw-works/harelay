@@ -154,7 +154,7 @@ export function Transcript(props: { agentId: string; sid: string }) {
         row.kind === "tools"
           ? <ToolGroupView key={row.key} group={row} renderItem={renderItem} />
           : renderItem(row))}
-      {!page && <TransferCards key={agentId + sid} agentId={agentId} sid={sid} />}
+      <TransferCards key={sessionKey(agentId, sid)} agentId={agentId} sid={sid} showInline={!page} />
       {waking && <div class="notice waking" role="status">正在唤醒 {s.harness}…</div>}
       {!waking && s.state === "running" && <div class="notice working" role="status">正在工作<span class="dots" aria-hidden="true" /></div>}
     </div>
