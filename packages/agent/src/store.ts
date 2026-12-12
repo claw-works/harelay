@@ -7,6 +7,7 @@ import { generateIdentity, identityFromJson, identityToJson, type Identity, type
 export interface Config {
   relay: string; name: string; projects: string[];
   privateRelay?: boolean;
+  pi?: { executable?: string };
   claude?: { executable?: string };
   acp?: Record<string, { command: string; args?: string[] }>;
 }

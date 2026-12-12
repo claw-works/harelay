@@ -4,6 +4,7 @@ import { AcpAdapter } from "./acp";
 import { ClaudeAdapter } from "./claude";
 import { CodexAdapter } from "./codex";
 import { FakeAdapter } from "./fake";
+import { PiAdapter } from "./pi";
 import { KiroAdapter } from "./kiro";
 import type { HarnessAdapter } from "./types";
 
@@ -30,6 +31,7 @@ export function buildAdapters(config: Config, env: Record<string, string | undef
     const kiro = name === "kiro" && basename(c.command) === "kiro-cli" && c.args?.length === 1 && c.args[0] === "acp";
     list.push(kiro ? new KiroAdapter(c.command) : new AcpAdapter(name, c));
   }
+  if (!("pi" in acp)) list.push(new PiAdapter(config.pi?.executable));
   if (env.HARELAY_FAKE === "1") list.push(new FakeAdapter());
   return list;
 }

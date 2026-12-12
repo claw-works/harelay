@@ -59,7 +59,7 @@ function realOrNull(p: string): string | null {
 }
 
 /** Segments that configure git or a harness: writing there is as good as running a command. */
-const CONFIG_DIRS = new Set([".git", ".claude", ".kiro", ".codex", ".amazonq"]);
+const CONFIG_DIRS = new Set([".git", ".pi", ".claude", ".kiro", ".codex", ".amazonq"]);
 
 /**
  * For approval kinds: true when there is at least one path and every one (relative ones against dir) is inside dir
