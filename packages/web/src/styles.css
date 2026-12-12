@@ -476,3 +476,32 @@ header.bar .mb-title h1 { flex: 0 1 auto; }
 .transfer-card { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
 .transfer-card summary { cursor: pointer; }
 .transfer-result { white-space: pre-wrap; }
+
+.group-page { min-height: 100dvh; color: var(--text); }
+.group-layout, .group-form { width: min(100%, 1080px); margin: 0 auto; padding: 1rem; }
+.group-layout { display: grid; grid-template-columns: minmax(14rem, 18rem) minmax(0, 1fr); gap: 1rem 1.5rem; align-items: start; }
+.group-side { grid-row: span 2; position: sticky; top: 1rem; max-height: 85dvh; overflow-y: auto; }
+.group-side h2 { margin: 0 0 1rem; font-size: 1.1rem; }
+.group-side p, .group-entry p { overflow-wrap: anywhere; }
+.group-entry, .group-item { border-bottom: 1px solid var(--line); padding: .8rem 0; min-width: 0; overflow-wrap: anywhere; }
+.group-entry header, .group-actions, .group-search, .group-member { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.group-entry header span, .group-entry small, .group-item small { color: var(--dim); font-size: .82rem; }
+.group-entry header small { margin-left: auto; }
+.group-entry pre { max-width: 100%; overflow-x: auto; }
+.group-thread { min-width: 0; }
+.group-compose { grid-column: 2; position: sticky; bottom: 0; background: var(--bg); padding: .65rem 0 max(.65rem,env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+.group-actions + .group-actions, .group-member + .group-picker { margin-top: .55rem; }
+.group-actions textarea,.group-search input { flex: 1; min-width: 6rem; }
+.group-form { max-width: 40rem; }
+.group-form fieldset,.group-members fieldset { border: 0; min-width: 0; padding: 0; margin: 0; }
+.group-form label,.group-picker label { display: grid; gap: .35rem; margin: .65rem 0; }
+.group-picker, .group-members { padding: .65rem 0; border-top: 1px solid var(--line); }
+.group-member { margin: .65rem 0; overflow-wrap: anywhere; }
+.group-member span { flex: 1 0 50%; }
+.group-members summary { cursor: pointer; }
+@media(max-width: 760px) {
+  .group-layout { display: block; padding: .75rem; }
+  .group-side { position: static; max-height: none; }
+  .group-side h2 { font-size: 1rem; }
+  .group-compose { bottom: 0; }
+}

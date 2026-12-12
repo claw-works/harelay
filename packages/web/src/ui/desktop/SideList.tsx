@@ -1,3 +1,4 @@
+import { GroupSection } from "../Groups";
 import { Section, WorkspaceSection } from "../Section";
 import { useEffect, useState } from "preact/hooks";
 import type { Bot, Project } from "@harelay/protocol";
@@ -199,6 +200,7 @@ export function SideList(props: { a: AgentView; activeSid?: string; touch?: bool
       </WorkspaceSection>
 
       <Automations agents={[a]} query={query} touch={touch} />
+      <GroupSection agents={[a]} query={query}/>
     </>
   );
 }

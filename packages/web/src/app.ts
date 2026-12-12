@@ -13,6 +13,9 @@ export const store = createStore();
 export const visibleTranscript = signal<string | null>(null);
 export const banner = signal<{ tone: "error" | "info"; text: string } | null>(null);
 
+import { groupMail } from "./lib/group-mail";
+let mail:ReturnType<typeof groupMail>;
+export const getGroupMail=()=>mail;
 let net: Net;
 export const getNet = () => net;
 let queue: Queue;
@@ -56,6 +59,7 @@ export function initApp() {
     }
   });
   net.start();
+  mail=groupMail(net,store);
 }
 
 export function rememberAgent(a: SavedAgent) { saveAgent(localStorage, a); }

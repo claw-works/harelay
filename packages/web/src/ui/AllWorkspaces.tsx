@@ -1,3 +1,4 @@
+import { GroupSection } from "./Groups";
 import { useState } from "preact/hooks";
 import { store } from "../app";
 import { sessionKey, sessionTitle, type AgentView } from "../lib/store";
@@ -52,6 +53,7 @@ export function AllWorkspaces({ agent, touch = false }: { agent: AgentView; touc
         {botLimit < shownBots.length && <button class="dk-row show-more" onClick={() => setBotLimit(botLimit + 12)}>显示更多 Bot</button>}
       </WorkspaceSection>
       <Automations agents={agents} query={query} touch={touch} />
+      <GroupSection agents={agents} query={query}/>
     </WorkspaceSearch>
   );
 }

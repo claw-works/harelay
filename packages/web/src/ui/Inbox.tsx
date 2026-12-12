@@ -230,7 +230,7 @@ function unread(agent: AgentView) {
 
 export function InboxLink({ compact = false }: { compact?: boolean }) {
   const agents = Object.values(store.agents.value);
-  const count = approvals(agents).length + agents.reduce((sum, a) => sum + unread(a), 0);
+  const count = approvals(agents).length + agents.reduce((sum, a) => sum + unread(a) + (a.groups??[]).reduce((n,g)=>n+g.pending,0), 0);
   return (
     <Link href="/inbox" label="消息" class={compact ? "inbox-link compact" : "inbox-link"}>
       <Icon name="bell" size={17} />
@@ -287,12 +287,14 @@ export function Inbox() {
       if (r.results.length < 20) setExhausted((prev) => ({ ...prev, [a.id]: true }));
     });
   const offline = agents.filter((a) => !agentReady(a));
+  const groupDecisions=agents.flatMap(a=>(a.groups??[]).filter(g=>g.pending).map(g=>({a,g})));
   const pending = approvals(agents),
     notices = notifications(agents, pending, history, older);
   return (
     <>
       <Bar title="消息" back="/" />
       <main class="work-list message-list">
+        {groupDecisions.length>0&&<section aria-label="群待决定"><h2>群待决定</h2>{groupDecisions.map(({a,g})=><Link href={"/g/"+a.id+"/"+g.id}>{g.name} · {g.pending} 项待决定</Link>)}</section>}
         {pending.length > 0 && (
           <section aria-label="待审批">
             <h2>待审批</h2>
@@ -321,7 +323,7 @@ export function Inbox() {
             {err}
           </p>
         )}
-        {!pending.length && !notices.length && <p class="empty">暂无消息</p>}
+        {!groupDecisions.length && !pending.length && !notices.length && <p class="empty">暂无消息</p>}
         {!!offline.length && <p class="sub wrap">等待工作机更新：{offline.map((a) => a.name).join("、")}</p>}
         <PushSettings agents={agents} />
       </main>

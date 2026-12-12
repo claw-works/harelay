@@ -1,3 +1,5 @@
+import { GroupPage } from "./Groups";
+import { CreateGroup } from "./GroupMembers";
 import { HistorySearchPage } from "./HistorySearch";
 import { match, path } from "../router";
 import { DesktopApp } from "./desktop/DesktopApp";
@@ -10,6 +12,9 @@ import { Session } from "./Session";
 
 export function App() {
   const p = path.value;
+  const room=match("/g/:host/:group",p),newGroup=match("/groups/new/:host",p);
+  if(room)return <GroupPage key={p} host={room.host} group={room.group}/>;
+  if(newGroup)return <CreateGroup initial={newGroup.host}/>;
   if (p === "/search") return <HistorySearchPage />;
   if (p === "/inbox") return <Inbox />;
   if (p === "/pair") return <Pair />;
