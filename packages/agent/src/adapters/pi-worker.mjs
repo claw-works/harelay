@@ -10,6 +10,7 @@ const {
   DefaultResourceLoader,
   getAgentDir,
   ModelRuntime,
+  resolveModelScopeWithDiagnostics,
   SessionManager,
   SettingsManager,
 } = await import(pathToFileURL(process.argv[1]).href);
@@ -175,6 +176,29 @@ async function start(params) {
   return { images: session.model?.input.includes("image") ?? false, id: params.resumeId };
 }
 
+async function pickerModels() {
+  const patterns = settings.getEnabledModels();
+  if (patterns?.length) {
+    const { scopedModels } = await resolveModelScopeWithDiagnostics(patterns, runtime);
+    if (scopedModels.length) return scopedModels.map(({ model }) => model);
+  }
+
+  const available = await runtime.getAvailable();
+  const models = [
+    ...new Map([...runtime.getModels("amazon-bedrock"), ...available].map((m) => [modelKey(m), m])).values(),
+  ];
+  const preferred = settings.getDefaultProvider() + "/" + settings.getDefaultModel();
+  const geo = (process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION || "").split("-")[0];
+  function rank(model) {
+    if (modelKey(model) === preferred) return 0;
+    if (model.provider !== "amazon-bedrock") return 3;
+    if (model.id.startsWith("arn:") || model.id.startsWith("global.") || (geo && model.id.startsWith(geo + ".")))
+      return 1;
+    return /^(us|eu|apac|au|jp|ca|in)\./.test(model.id) ? 4 : 2;
+  }
+  return models.sort((a, b) => rank(a) - rank(b));
+}
+
 async function command(method, p) {
   if (method === "list") {
     const rows = p.cwd ? await SessionManager.list(cwd, customDir) : await SessionManager.listAll(customDir);
@@ -194,22 +218,7 @@ async function command(method, p) {
   }
   runtime ??= await ModelRuntime.create();
   if (method === "models") {
-    const available = await runtime.getAvailable();
-    const models = [
-      ...new Map([...runtime.getModels("amazon-bedrock"), ...available].map((m) => [modelKey(m), m])).values(),
-    ];
-    // The relay model picker is bounded. Put configured defaults and local/global
-    // inference profiles ahead of profiles intended for other AWS regions.
-    const preferred = settings.getDefaultProvider() + "/" + settings.getDefaultModel();
-    const geo = (process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION || "").split("-")[0];
-    function rank(model) {
-      if (modelKey(model) === preferred) return 0;
-      if (model.provider !== "amazon-bedrock") return 3;
-      if (model.id.startsWith("arn:") || model.id.startsWith("global.") || (geo && model.id.startsWith(geo + ".")))
-        return 1;
-      return /^(us|eu|apac|au|jp|ca|in)\./.test(model.id) ? 4 : 2;
-    }
-    models.sort((a, b) => rank(a) - rank(b));
+    const models = await pickerModels();
     return models.map((m) => ({
       id: modelKey(m),
       name: m.provider === "amazon-bedrock" ? "Bedrock · " + m.id : m.name + " · " + m.provider,

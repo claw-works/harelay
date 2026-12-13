@@ -86,13 +86,17 @@ test.skipIf(!(await adapter.available()))(
           },
         }),
       );
-      writeFileSync(
-        join(agentDir, "settings.json"),
-        JSON.stringify({ defaultProvider: "fixture", defaultModel: "one" }),
-      );
+      const settingsPath = join(agentDir, "settings.json");
+      const defaults = { defaultProvider: "fixture", defaultModel: "one" };
+      writeFileSync(settingsPath, JSON.stringify(defaults));
       expect(await adapter.models()).toContainEqual(
         expect.objectContaining({ id: "amazon-bedrock/us.anthropic.claude-sonnet-4-6" }),
       );
+      writeFileSync(settingsPath, JSON.stringify({ ...defaults, enabledModels: ["fixture/two", "fixture/*"] }));
+      expect((await adapter.models()).map((m) => m.id)).toEqual(["fixture/two", "fixture/one"]);
+      writeFileSync(settingsPath, JSON.stringify({ ...defaults, enabledModels: ["retired/missing"] }));
+      expect((await adapter.models()).map((m) => m.id)).toContain("fixture/one");
+      writeFileSync(settingsPath, JSON.stringify(defaults));
       const automation = {
         command: process.execPath,
         args: [join(import.meta.dir, "../src/cli.ts"), "automation-mcp", dir, "session", cwd],

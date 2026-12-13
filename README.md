@@ -273,12 +273,16 @@ AWS_PROFILE=default AWS_REGION=us-east-1 pi --no-session --no-tools \
 
 在网页「新建会话」中选择 `pi` 和带有 **Bedrock** 标识的模型。会话中可通过「会话操作 → 模型」切换，Bot 和自动化也能使用 Pi。模型菜单来自工作机的 Pi 模型目录，实际调用权限由 AWS IAM 决定。提示 `bedrock:InvokeModelWithResponseStream` 被拒绝时，请核对当前调用身份对所选模型或推理配置及其路由目标的权限。
 
-要让命令行和网页的「默认」使用同一模型，可在 `~/.pi/agent/settings.json` 里合并以下两项。网页里单独切换某个会话的模型只影响那个会话。
+在工作机的 `~/.pi/agent/settings.json` 中可设置默认模型，也可以用 `enabledModels` 指定网页菜单中的模型及顺序。下面的例子默认使用 Global Fable 5.2，并允许切换到 Global Opus 5.5。省略 `enabledModels` 或所有条目均未匹配时，网页显示完整模型目录。单独切换某个会话的模型只影响那个会话。
 
 ```json
 {
   "defaultProvider": "amazon-bedrock",
-  "defaultModel": "us.anthropic.claude-sonnet-4-6"
+  "defaultModel": "global.anthropic.claude-fable-5-2",
+  "enabledModels": [
+    "amazon-bedrock/global.anthropic.claude-fable-5-2",
+    "amazon-bedrock/global.anthropic.claude-opus-5-5"
+  ]
 }
 ```
 
