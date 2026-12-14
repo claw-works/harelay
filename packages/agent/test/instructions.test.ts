@@ -14,7 +14,7 @@ const PREFIX = `[角色设定]\n${PERSONA}\n[/角色设定]\n\n`;
 test("claude: instructions become systemPrompt preset+append; absent otherwise", async () => {
   const calls: any[] = [];
   const none = async () => [];
-  const query = (p: any) => { calls.push(p.options); return { async *[Symbol.asyncIterator]() {}, interrupt: async () => {} }; };
+  const query = (p: any) => { calls.push(p.options); return { async *[Symbol.asyncIterator]() {}, interrupt: async () => {}, close() {} }; };
   const a = new ClaudeAdapter({}, { query: query as any, listSessions: none as any, getSessionMessages: none as any });
   await (await a.start({ cwd: "/w", instructions: PERSONA })).close();
   await (await a.start({ cwd: "/w" })).close();

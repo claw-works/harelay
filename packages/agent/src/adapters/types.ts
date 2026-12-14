@@ -12,7 +12,7 @@ export interface HarnessAdapter {
   available(): Promise<boolean>;
   listSessions(cwd?: string): Promise<SessionInfo[]>;
   readHistory?(cwd: string, resumeId: string): Promise<HarnessEvent[]>;
-  start(opts: HarnessStart): Promise<HarnessSession>;
+  start(opts: HarnessStart, startSignal?: AbortSignal): Promise<HarnessSession>;
   /** Models the user can pick; [] when unknown. */
   models?(context?: ModelContext): Promise<ModelInfo[]>;
   /** Releases child processes; called by Agent.stop() after sessions are closed. */

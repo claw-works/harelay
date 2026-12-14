@@ -384,3 +384,28 @@ test("model and approval level survive a restart and reach the harness on wake",
   await sm.send(sid, "hi");
   expect(calls[0]).toMatchObject({ model: "fake-small", approval: "trust" });
 });
+
+test("a send and an import during close share one wake after the old harness exits", async () => {
+  const adapter = new FakeAdapter(), start = adapter.start.bind(adapter);
+  let release!: () => void;
+  const closing = new Promise<void>(resolve => { release = resolve; });
+  adapter.start = async opts => {
+    const s = await start(opts);
+    const close = s.close.bind(s);
+    s.close = async () => { await closing; await close(); };
+    return s;
+  };
+  const { sm, reg } = boot(newHome(), adapter);
+  try {
+    const { sid } = await sm.start("fake", CWD);
+    const old = sm.close(sid);
+    await Bun.sleep(0);
+    const send = sm.send(sid, "again"), resume = sm.start("fake", CWD, { resumeId: reg.session(sid)!.resumeId });
+    await Bun.sleep(10);
+    expect(adapter.started).toHaveLength(1);
+    release();
+    await Promise.all([old, send, resume]);
+    expect(adapter.started).toHaveLength(2);
+    await turnDone(sm, sid);
+  } finally { release(); await sm.closeAll(); }
+});

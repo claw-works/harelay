@@ -245,6 +245,19 @@ test("resume refuses a live Claude session before spawning, then allows retry wi
   }
 });
 
+test("a timed-out resume finishing history cannot spawn another CLI", async () => {
+  const f = fake(CHAT);
+  let finish!: () => void;
+  const history = new Promise<[]>(resolve => { finish = () => resolve([]); });
+  const adapter = new ClaudeAdapter({}, { ...f.deps, getSessionMessages: () => history });
+  const abort = new AbortController();
+  const start = adapter.start({ cwd: "/work", resumeId: SID }, abort.signal);
+  abort.abort();
+  finish();
+  await expect(start).rejects.toThrow();
+  expect(f.calls).toHaveLength(0);
+});
+
 test("resume replays history before live events and passes resume", async () => {
   const f = fake(CHAT);
   const history = [

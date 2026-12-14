@@ -7,6 +7,7 @@ import { withTimeout } from "../errors";
 import { AsyncQueue } from "../util/async-queue";
 import { childEnv } from "../util/env";
 import { assertClaudeSessionAvailable } from "./claude-live";
+import { ClaudeProcessGroup } from "./claude-process";
 import { claudeKind, mapHistoryMessage, mapSdkMessage } from "./claude-map";
 import type { HarnessAdapter, HarnessSession, HarnessStart, SessionConfig } from "./types";
 
@@ -38,7 +39,8 @@ export class ClaudeAdapter implements HarnessAdapter {
   models(): Promise<ModelInfo[]> {
     this.modelList ??= (async () => {
       const input = new AsyncQueue<SDKUserMessage>(), abort = new AbortController();
-      const q = (await this.sdk()).query({ prompt: input, options: { cwd: tmpdir(), env: childEnv(), permissionMode: "default", pathToClaudeCodeExecutable: this.opts.executable, abortController: abort } });
+      const group = process.platform === "win32" ? undefined : new ClaudeProcessGroup();
+      const q = (await this.sdk()).query({ prompt: input, options: { cwd: tmpdir(), env: childEnv(), spawnClaudeCodeProcess: group?.spawn, permissionMode: "default", pathToClaudeCodeExecutable: this.opts.executable, abortController: abort } });
       try {
         const list = await withTimeout(q.supportedModels(), this.deps.modelsTimeoutMs ?? 15_000, "harness_unavailable", "Claude did not list its models in time");
         return list.map((m) => ({ id: m.value, name: m.displayName || m.value,
@@ -48,6 +50,7 @@ export class ClaudeAdapter implements HarnessAdapter {
         input.end();
         q.close();
         abort.abort();
+        await group?.close();
       }
     })();
     this.modelList.catch(() => (this.modelList = undefined));
@@ -72,7 +75,7 @@ export class ClaudeAdapter implements HarnessAdapter {
     return (await (await this.sdk()).getSessionMessages(resumeId, {dir:cwd})).flatMap(mapHistoryMessage);
   }
 
-  async start({ cwd, resumeId, instructions, model, effort, approval, automation }: HarnessStart): Promise<HarnessSession> {
+  async start({ cwd, resumeId, instructions, model, effort, approval, automation }: HarnessStart, startSignal?: AbortSignal): Promise<HarnessSession> {
     const sdk = await this.sdk();
     const history: HarnessEvent[] = [];
     if (resumeId) {
@@ -83,6 +86,7 @@ export class ClaudeAdapter implements HarnessAdapter {
       }
       await assertClaudeSessionAvailable(resumeId);
     }
+    startSignal?.throwIfAborted(); // history may finish after a timed-out resume was retried
     const session = new ClaudeSession(sdk.query, {
       ...(automation && { mcpServers: { harelay_automation: automation } }),
       cwd, resume: resumeId, env: childEnv(), includePartialMessages: true, permissionMode: mode(approval),
@@ -108,6 +112,7 @@ class ClaudeSession implements HarnessSession {
   private interrupted = false;
   private closed = false;
   private setId?: (id: string) => void;
+  private group = process.platform === "win32" ? undefined : new ClaudeProcessGroup();
   private q: Query;
   private cwd: string;
   /** The permission mode Claude is (as far as we know) in. */
@@ -119,7 +124,7 @@ class ClaudeSession implements HarnessSession {
     // Stays pending if the process dies before reporting an id; SessionManager marks the session dead anyway.
     this.resumeId = resumeId ? Promise.resolve(resumeId) : new Promise((r) => (this.setId = r));
     for (const ev of history) this.events.push(ev);
-    this.q = run({ prompt: this.input, options: { ...options, canUseTool: this.canUseTool, abortController: this.abort } });
+    this.q = run({ prompt: this.input, options: { ...options, spawnClaudeCodeProcess: this.group?.spawn, canUseTool: this.canUseTool, abortController: this.abort } });
     void this.pump();
   }
 
@@ -206,9 +211,13 @@ class ClaudeSession implements HarnessSession {
   }
 
   async close() {
-    this.closed = true;
-    this.input.end();
-    this.abort.abort();
-    this.events.end();
+    if (!this.closed) {
+      this.closed = true;
+      this.input.end();
+      this.q.close();
+      this.abort.abort();
+      this.events.end();
+    }
+    await this.group?.close();
   }
 }

@@ -27,6 +27,7 @@ const allowKey = (p: { kind?: ApprovalKind; key?: string }) => `${p.kind}\0${p.k
 interface Live {
   sid: string;
   session: HarnessSession | null; // null while dormant
+  closing?: Promise<void>;
   /** Names this ring of events; fixed for the life of the Live (seqs are only comparable within one epoch). */
   epoch: string;
   ring: RingBuffer<HarnessEvent>;
@@ -278,11 +279,17 @@ export class SessionManager {
     return c;
   }
 
-  private launch(a: HarnessAdapter, rec: SessionRecord, cwd: string, instructions = this.resolveInstructions?.(rec)): Promise<HarnessSession> {
-    return withTimeout(
-      a.start({ cwd, nativeDefaultModel: rec.nativeDefaultModel, ...(this.automationServer && { automation: this.automationServer(rec.id, cwd, rec.projectId) }), resumeId: rec.resumeId, instructions, model: rec.model, effort: rec.effort, approval: rec.approval }), this.timeouts.startMs, "harness_unavailable", `${a.name} did not start in time`,
-      (late) => void Promise.resolve(late.close()).catch(() => {}), // don't leave an orphan process behind
-    );
+  private async launch(a: HarnessAdapter, rec: SessionRecord, cwd: string, instructions = this.resolveInstructions?.(rec)): Promise<HarnessSession> {
+    const start = new AbortController();
+    try {
+      return await withTimeout(
+        a.start({ cwd, nativeDefaultModel: rec.nativeDefaultModel, ...(this.automationServer && { automation: this.automationServer(rec.id, cwd, rec.projectId) }), resumeId: rec.resumeId, instructions, model: rec.model, effort: rec.effort, approval: rec.approval }, start.signal), this.timeouts.startMs, "harness_unavailable", `${a.name} did not start in time`,
+        (late) => void late.close().catch(this.onError),
+      );
+    } catch (error) {
+      start.abort();
+      throw error;
+    }
   }
 
   private async attach(l: Live, session: HarnessSession) {
@@ -326,12 +333,16 @@ export class SessionManager {
     const cwd = this.checkCwd(rec.cwd); // the directory may have been swapped for a symlink since the session was created
     let session: HarnessSession;
     try {
+      await l.closing;
+      // A dead harness (or a failed close) can still own launcher descendants.
+      if (l.session) await l.session.close();
+      if (this.sessions.get(l.sid) !== l) throw new HarelayError("no_session", `no live session ${l.sid}`);
       session = await this.launch(this.adapter(rec.harness), rec, cwd);
     } catch (e) {
       throw new HarelayError("resume_failed", msg(e));
     }
     if (this.sessions.get(l.sid) !== l) { // archived while starting
-      void session.close().catch(() => {});
+      await session.close();
       throw new HarelayError("no_session", `no live session ${l.sid}`);
     }
     await this.attach(l, session);
@@ -339,14 +350,19 @@ export class SessionManager {
 
   /** Closes the harness process; the session stays listed as dormant. */
   private async toDormant(l: Live) {
+    if (l.closing) return l.closing;
     const s = l.session;
     if (!s) return;
     l.flushDeltas?.();
     l.session = null;
     l.pending.clear();
     l.allowKeys.clear();
+    l.closing = Promise.resolve().then(() => s.close()).catch(error => {
+      l.session = s; // keep ownership so the next wake retries cleanup before launching
+      throw error;
+    }).finally(() => { l.closing = undefined; });
     this.setState(l, "dormant");
-    await s.close();
+    await l.closing;
   }
 
   private controls = new Map<string, Promise<void>>();
@@ -380,8 +396,10 @@ export class SessionManager {
     if (archived === true && !rec.archived) {
       const l = this.sessions.get(sid);
       this.sessions.delete(sid);
+      if (l) {
+        try { await this.toDormant(l); } catch (error) { this.sessions.set(sid, l); throw error; }
+      }
       this.onArchive?.(sid);
-      if (l) await this.toDormant(l).catch(() => {});
       this.reg.patchSession(sid, { archived: true });
     } else if (archived === false && rec.archived) {
       this.reg.patchSession(sid, { archived: false });
