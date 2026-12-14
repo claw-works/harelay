@@ -17,6 +17,7 @@ const P = {
   monitor: "M2.5 3h11v7.5h-11zM6 13.5h4M8 10.5v3",
   terminal: "M2 3h12v10H2zM4.5 6l2 2-2 2M8.5 10H11",
   image: "M2 2.5h12v11H2zM2 11l3.5-3.5 3 3 2-2 3.5 3.5M10.5 5.5h.01",
+  folder: "M1.5 4h5l1.3 1.5h6.7v7H1.5z",
   file: "M4 1.5h5l3 3v10H4zM9 1.5v3h3",
   diff: "M5 2.5v5M2.5 5h5M8.5 12.5h5",
   refresh: "M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2v3h-3",

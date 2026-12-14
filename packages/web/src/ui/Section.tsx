@@ -18,7 +18,7 @@ export function Section(props: { title: string; count?: number; tone?: string; o
   );
 }
 
-const titles = { sessions: "会话", bots: "Bots", automations: "自动化", groups:"群" };
+const titles = { sessions: "会话", bots: "Bots", automations: "自动化", groups:"群", library:"文件库" };
 
 export function WorkspaceSection(props: {
   name: keyof typeof titles;

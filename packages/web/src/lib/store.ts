@@ -12,6 +12,7 @@ export interface AgentView extends SavedAgent {
   push?: Extract<AgentToPhone, {t:"agent_info"}>["push"];
   workerQueue?: boolean;
   libraryLimit?: number;
+  libraryFolders?: boolean;
   automations?: boolean;
   tasks?: Index["tasks"];
   results?: Index["results"];
@@ -312,7 +313,7 @@ export function createStore() {
       if (current) patchAgent(id, {push:{publicKey:current.publicKey, enabled}});
     },
     applyAgentInfo(id: DeviceId, info: AgentInfo, withSessions = true): string[] {
-      patchAgent(id, { name: info.agentName, push: info.push, harnesses: info.harnesses, automations: info.automations === true, workerQueue: info.workerQueue === true, libraryLimit: info.libraryLimit, historySearch: info.historySearch === true, handoff: info.handoff === true, groupsEnabled: info.groups === true, transfers: info.transfers === true, transferNewSession: info.transferNewSession === true, reachable: true, ...(withSessions ? { live: info.liveSessions } : {}) });
+      patchAgent(id, { name: info.agentName, push: info.push, harnesses: info.harnesses, automations: info.automations === true, workerQueue: info.workerQueue === true, libraryLimit: info.libraryLimit, libraryFolders: info.libraryFolders === true, historySearch: info.historySearch === true, handoff: info.handoff === true, groupsEnabled: info.groups === true, transfers: info.transfers === true, transferNewSession: info.transferNewSession === true, reachable: true, ...(withSessions ? { live: info.liveSessions } : {}) });
       return withSessions ? applySessions(id, info.liveSessions) : [];
     },
 

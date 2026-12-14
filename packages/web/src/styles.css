@@ -524,3 +524,10 @@ header.bar .mb-title h1 { flex: 0 1 auto; }
 .composer .lib-chips button { height:auto; max-width:100%; white-space:normal; overflow-wrap:anywhere; padding:4px 8px }
 .lib-outputs { margin:10px 0; min-width:0 }
 .lib-outputs summary { cursor:pointer; color:var(--muted) }
+
+.library-crumbs { display:flex; align-items:center; flex-wrap:wrap; margin:8px 0; gap:3px; overflow-wrap:anywhere }
+.library-crumbs button { font-size:13px; padding:3px 6px }
+.library-crumbs button:disabled { opacity:1; color:var(--dim) }
+.library-directory .library-operation { margin:10px 0; padding:8px; border:1px solid var(--line); border-radius:6px; overflow-wrap:anywhere }
+.library-operation input { max-width:100%; min-width:0 }
+.lib-actions .copy-button, .lib-toolbar .copy-button { color:var(--dim); background:transparent; padding:4px 8px; border:0; font-size:13px; min-height:32px; cursor:pointer }

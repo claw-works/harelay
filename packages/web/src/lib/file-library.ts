@@ -29,11 +29,12 @@ export async function uploadFile(
   limit: number,
   file: File,
   progress: (note: string) => void,
+  folder = "",
 ) {
   if (file.size > limit) throw Error("单个文件最多 " + fileSize(limit));
   progress("正在校验 " + file.name);
   const hash = await sha256(file);
-  const key = "harelay.upload." + JSON.stringify([worker, file.name, hash]);
+  const key = "harelay.upload." + JSON.stringify(folder ? [worker, folder, file.name, hash] : [worker, file.name, hash]);
   let id = crypto.randomUUID() as string;
   try {
     id = localStorage.getItem(key) ?? id;
@@ -64,7 +65,7 @@ export async function uploadFile(
       throw Error("工作机返回了无效上传位置");
     offset = r.offset;
   }
-  const end = await net.request(worker, { t: "library_finish", id }, 90_000);
+  const end = await net.request(worker, { t: "library_finish", id, folder }, 90_000);
   if (end.t !== "library_file" || end.file.hash !== hash) throw Error("文件上传未完成");
   try {
     localStorage.removeItem(key);

@@ -1,5 +1,6 @@
 import { createPortal } from "preact/compat";
-import { LibraryDialog, useFileUploads } from "../FileLibrary";
+import { LibraryDialog } from "../FileLibrary";
+import { useFileUploads } from "../LibraryTransfer";
 import { type FileRef, fileSize } from "../../lib/file-library";
 import { signal, type Signal } from "@preact/signals";
 import { isChatImage, MAX_IMAGES_PER_MESSAGE, type ChatImage } from "@harelay/protocol";

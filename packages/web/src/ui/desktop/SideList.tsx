@@ -122,6 +122,18 @@ export function useRelativeTimes() {
   useEffect(() => { const t = setInterval(() => tick(n => n + 1), 60_000); return () => clearInterval(t); }, []);
 }
 
+export function LibrarySection({ agents, query }: { agents: AgentView[]; query: string }) {
+  const libraries = agents.filter(a => !query || ("文件库 " + a.name).toLowerCase().includes(query))
+    .sort((a,b) => a.name.localeCompare(b.name));
+  return <WorkspaceSection name="library" query={query} count={libraries.length}>
+    {libraries.map(a => <button type="button" class="dk-row" key={a.id}
+      onClick={() => { dialog.value = { kind:"library", agentId:a.id }; }}>
+      <Icon name="folder" /><span class="name">{a.name}</span><span class="meta">{agentStatus(a).text}</span>
+    </button>)}
+    {!libraries.length && <div class="dk-hint">没有匹配的工作机</div>}
+  </WorkspaceSection>;
+}
+
 /** A single machine keeps its project and activity groups inside the sessions section. */
 export function SideList(props: { a: AgentView; activeSid?: string; touch?: boolean }) {
   const { a, activeSid } = props;
@@ -202,6 +214,7 @@ export function SideList(props: { a: AgentView; activeSid?: string; touch?: bool
 
       <Automations agents={[a]} query={query} touch={touch} />
       <GroupSection agents={[a]} query={query}/>
+      <LibrarySection agents={[a]} query={query} />
     </>
   );
 }

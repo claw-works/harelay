@@ -5,7 +5,7 @@ import { sessionKey, sessionTitle, type AgentView } from "../lib/store";
 import { Automations } from "./Automations";
 import { WorkspaceSearch } from "./HistorySearch";
 import { WorkspaceSection } from "./Section";
-import { BotRow, SessionRow, useRelativeTimes } from "./desktop/SideList";
+import { BotRow, LibrarySection, SessionRow, useRelativeTimes } from "./desktop/SideList";
 import { dialog, workspaceSessions } from "./desktop/state";
 
 /** The same indexes as each machine's sidebar, with the owner kept on every row and action. */
@@ -54,6 +54,7 @@ export function AllWorkspaces({ agent, touch = false }: { agent: AgentView; touc
       </WorkspaceSection>
       <Automations agents={agents} query={query} touch={touch} />
       <GroupSection agents={agents} query={query}/>
+      <LibrarySection agents={agents} query={query} />
     </WorkspaceSearch>
   );
 }
