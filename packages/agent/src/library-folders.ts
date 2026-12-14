@@ -115,9 +115,11 @@ export class LibraryFolders {
       })
       .immediate();
   }
-  browse(folder: string, after?: string, kind?: LibraryKind) {
+  browse(folder: string, after?: string, kind?: LibraryKind, project?: string | null) {
     if (kind !== undefined && kind !== "upload" && kind !== "output") throw invalid("未知文件分类");
     if (after !== undefined && typeof after !== "string") throw invalid("无效页码");
+    if (project !== undefined && (kind !== "output" || (project !== null && typeof project !== "string")))
+      throw invalid("无效的产出项目");
     const dir = this.directory(folder);
     const entries: LibraryEntry[] = [];
     this.flush();
@@ -128,9 +130,11 @@ export class LibraryFolders {
       .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     const findFile = this.db.query<
       LibraryFile,
-      [string]
+      (string | null)[]
     >(`SELECT id,name,size,hash,kind,created,version,project,sid
-      FROM library_files JOIN library_labels ON file=id WHERE label=? AND ready=1 AND removed=0`);
+      FROM library_files JOIN library_labels ON file=id WHERE label=? AND ready=1 AND removed=0
+      ${kind ? "AND kind=?" : ""} ${project !== undefined ? "AND project IS ?" : ""}`);
+    const filters = [...(kind ? [kind] : []), ...(project !== undefined ? [project] : [])];
     let cursor: string | undefined;
     for (const item of names) {
       try {
@@ -141,8 +145,8 @@ export class LibraryFolders {
       if (item.folder) entries.push({ type: "folder", name: item.name });
       else {
         const target = join(dir, item.name);
-        const f = findFile.all(item.name).find((file) => sameFile(target, this.snapshot(file)));
-        if (!f || (kind && f.kind !== kind)) continue;
+        const f = findFile.all(item.name, ...filters).find((file) => sameFile(target, this.snapshot(file)));
+        if (!f) continue;
         entries.push({ type: "file", name: item.name, file: f });
       }
       if (entries.length === 41) return { path: dir, entries: entries.slice(0, 40), next: cursor };

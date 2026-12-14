@@ -329,7 +329,7 @@ export class Agent {
       case "library_finish":
         return reply({t:"library_file",reqId:m.reqId,file:this.queue.library.finish(from,m.id,m.folder)});
       case "library_browse": {
-        const page = this.queue.library.browse(m.folder,m.after,m.kind);
+        const page = this.queue.library.browse(m.folder,m.after,m.kind,m.project);
         for (const entry of page.entries) if (entry.type === "file") this.librarySource(entry.file);
         return reply({t:"library_directory",reqId:m.reqId,...page});
       }
