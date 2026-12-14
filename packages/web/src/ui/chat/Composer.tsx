@@ -162,7 +162,8 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
   const idle = s.state === "idle" || s.state === "dormant";
   // while a turn runs, or others wait before it, a message joins the queue
   const queueing = !idle || queued.length > 0 || remote.length > 0;
-  const canSend = !uploads.busy && (!files.length || !!a.libraryLimit) && !draft.preparing.value && !draft.sending.value && (!!text.trim() || images.length > 0 || files.length > 0) && (a.reachable || (!a.workerQueue && queueing));
+  const readOnly = s.readOnly;
+  const canSend = !readOnly && !uploads.busy && (!files.length || !!a.libraryLimit) && !draft.preparing.value && !draft.sending.value && (!!text.trim() || images.length > 0 || files.length > 0) && (a.reachable || (!a.workerQueue && queueing));
   const send = async () => {
     const t = text.trim();
     if (!canSend || draft.sending.peek() || draft.preparing.peek()) return;
@@ -199,6 +200,14 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
       {files.length>0 && <div class="lib-chips" aria-label="待发送的文件">{files.map(f=><button key={f.id} type="button" class="ghost" title={"移除 "+f.name}
         disabled={draft.sending.value} onClick={()=>setFiles(files.filter(x=>x.id!==f.id))}>{f.name} · {fileSize(f.size)} ×</button>)}</div>}
       {uploads.note && <div class="lib-chips sub" role="status">{uploads.note}{uploads.retry && <button type="button" onClick={uploads.retry}>重试上传</button>}</div>}
+      {readOnly && <div class="control-banner" role="status">
+        <span>只读 · {readOnly.by === "terminal" ? "终端" : readOnly.by} Claude（PID {readOnly.pid}）正在控制这个会话</span>
+        <button type="button" disabled={!a.reachable} onClick={() => run(() => net.takeover(agentId, sid))}>接管</button>
+      </div>}
+      {!readOnly && s.leased && <div class="control-banner sub" role="status">
+        <span>harelay 已接管，终端 Claude 只读</span>
+        <button type="button" class="ghost" disabled={!a.reachable || !idle} onClick={() => run(() => net.handback(agentId, sid))}>交还终端</button>
+      </div>}
       {workerQueue}
       {queued.length > 0 && (
         <div class="queue" role="group" aria-label="排队的消息">
@@ -237,7 +246,7 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
         rows={1}
         aria-label="消息"
         value={text}
-        placeholder={idle ? "输入消息" : "正在工作，现在发送会排队"}
+        placeholder={readOnly ? "只读：点“接管”后再发" : idle ? "输入消息" : "正在工作，现在发送会排队"}
         onInput={(e) => setText(e.currentTarget.value)}
         onKeyDown={onKeyDown}
         onPaste={paste}

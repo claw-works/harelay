@@ -352,3 +352,18 @@ test("model and approval follow the index, cleared when it drops them; pending a
   s.applyEvent("A", ev("s1", 1, { k: "approval_request", approvalId: "a1", tool: "Bash", input: {}, kind: "exec", key: "Bash" }));
   expect(s.sessions.value[sessionKey("A", "s1")].pending[0]).toMatchObject({ kind: "exec", key: "Bash" });
 });
+
+test("read-only state comes from sync replies and control broadcasts, and survives index refreshes", () => {
+  const s = setup();
+  s.applyAgentInfo("A", info([{ sid: "s1", state: "idle", resumeId: "R1" }]));
+  const k = sessionKey("A", "s1");
+  const owner = { pid: 4242, by: "terminal", entrypoint: "cli" };
+  s.applySync("A", { t: "sync_reply", reqId: "r", sid: "s1", truncated: false, pendingApprovals: [], events: [], readOnly: owner });
+  expect(s.sessions.value[k].readOnly).toEqual(owner);
+  s.applyAgentInfo("A", info([{ sid: "s1", state: "idle", resumeId: "R1" }]));
+  expect(s.sessions.value[k].readOnly).toEqual(owner);
+  s.applyControl("A", { sid: "s1", leased: true });
+  expect(s.sessions.value[k]).toMatchObject({ readOnly: undefined, leased: true });
+  s.applyControl("A", { sid: "s1", readOnly: owner });
+  expect(s.sessions.value[k]).toMatchObject({ readOnly: owner, leased: undefined });
+});
