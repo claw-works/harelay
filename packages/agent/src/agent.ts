@@ -322,7 +322,12 @@ export class Agent {
       case "library_chunk":
         return reply({t:"library_offset",reqId:m.reqId,offset:this.queue.library.chunk(from,m.id,m.offset,m.data)});
       case "library_finish":
-        return reply({t:"library_file",reqId:m.reqId,file:this.queue.library.finish(from,m.id)});
+        return reply({t:"library_file",reqId:m.reqId,file:this.queue.library.finish(from,m.id,m.folder)});
+      case "library_browse":
+        return reply({t:"library_directory",reqId:m.reqId,...this.queue.library.browse(m.folder,m.after)});
+      case "library_manage":
+        this.queue.library.manage(m.operation);
+        return reply({t:"ok",reqId:m.reqId});
       case "library_read":
         return reply({t:"library_data",reqId:m.reqId,data:this.queue.library.read(m.id,m.offset,m.sid)});
       case "library_list": {
@@ -349,7 +354,7 @@ export class Agent {
       case "group_cancel": case "group_list": case "group_read": case "group_member": case "group_post": case "group_bind": case "group_create": case "group_file":
         return reply(await this.groups.request(from,m));
       case "hello": {
-        const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, push: this.push.settings(from), automations: true, workerQueue: true, libraryLimit: this.queue.library.limit, groups: true, handoff: true, transfers: true, transferNewSession: true, historySearch: true, harnesses: await this.sessions.harnesses() };
+        const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, push: this.push.settings(from), automations: true, workerQueue: true, libraryLimit: this.queue.library.limit, libraryFolders:true, groups: true, handoff: true, transfers: true, transferNewSession: true, historySearch: true, harnesses: await this.sessions.harnesses() };
         if (!m.includeIndex) return reply({ ...info, liveSessions: this.sessionIndex() });
         const index = this.index();
         const indexTag = createHash("sha256").update(JSON.stringify(index)).digest("base64url");

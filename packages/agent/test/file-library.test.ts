@@ -90,3 +90,94 @@ test("checksum failures can retry, and an empty snapshot still requires a valid 
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("folder changes preserve referenced originals, local paths, pagination and older files", () => {
+  const home = mkdtempSync(join(tmpdir(), "library-folders-")),
+    db = openPrivateDatabase(home, "queue.sqlite");
+  try {
+    const lib = new FileLibrary(db, home);
+    const upload = (name: string, folder = "") => {
+      const id = randomUUID(),
+        bytes = Buffer.from(id);
+      lib.begin("p", id, name, bytes.length, createHash("sha256").update(bytes).digest("hex"));
+      lib.chunk("p", id, 0, bytes.toString("base64"));
+      lib.finish("p", id, folder);
+      return id;
+    };
+    lib.manage({ action: "mkdir", folder: "", name: "文档" });
+    lib.manage({ action: "mkdir", folder: "文档", name: "草稿" });
+    const id = upload("报告.txt", "文档/草稿");
+    const oldPath = splitAttachments(lib.attach("s", "", [id])).files[0].path;
+    // An interrupted link commit is recovered in its original folder without duplicating the file.
+    db.run("UPDATE library_labels SET label=NULL,pendingFolder=? WHERE file=?", ["文档/草稿", id]);
+    const doc = new FileLibrary(db, home).browse("文档/草稿");
+    expect(doc.entries.map((e) => e.name)).toEqual(["报告.txt"]);
+    expect(readFileSync(join(doc.path, "报告.txt"), "utf8")).toBe(id);
+    lib.manage({ action: "move_folder", folder: "文档/草稿", parent: "", name: "归档" });
+    expect(() => lib.manage({ action: "rmdir", folder: "归档" })).toThrow();
+    const id2 = upload("报告.txt", "归档");
+    const another = new FileLibrary(db, home);
+    expect(another.browse("归档").entries.map((e) => e.name)).toEqual(["报告 (2).txt", "报告.txt"]);
+    another.manage({ action: "move_file", folder: "归档", parent: "文档", id });
+    expect(readFileSync(join(another.browse("文档").path, "报告.txt"), "utf8")).toBe(id);
+    lib.remove(id);
+    expect(another.browse("文档").entries).toHaveLength(0);
+    expect(readFileSync(oldPath, "utf8")).toBe(id);
+    lib.remove(id2);
+    lib.manage({ action: "rmdir", folder: "归档" });
+    // Original v1 installations have a UUID snapshot and SQLite row, with no label or tree link.
+    const old = upload("旧资料.txt");
+    db.run("DELETE FROM library_labels WHERE file=?", [old]);
+    rmSync(join(lib.dir, "files", "旧资料.txt"));
+    const upgraded = new FileLibrary(db, home);
+    expect(upgraded.browse("").entries.map((e) => e.name)).toContain("旧资料.txt");
+    for (let i = 0; i < 42; i++) upgraded.manage({ action: "mkdir", folder: "文档", name: "f" + i });
+    const first = upgraded.browse("文档"),
+      second = upgraded.browse("文档", first.next);
+    expect(first.entries).toHaveLength(40);
+    expect(second.entries).toHaveLength(2);
+    expect(new Set([...first.entries, ...second.entries].map((e) => e.name)).size).toBe(42);
+  } finally {
+    db.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("library operations accept only real descendants and never replace an occupied destination", () => {
+  const home = mkdtempSync(join(tmpdir(), "library-boundary-")),
+    db = openPrivateDatabase(home, "queue.sqlite");
+  try {
+    const lib = new FileLibrary(db, home),
+      root = lib.browse("").path;
+    for (const folder of [home, "..", "x/../y", "x//y", "x\\y"]) {
+      expect(() => lib.browse(folder)).toThrow();
+      expect(() => lib.manage({ action: "mkdir", folder, name: "folder" })).toThrow();
+    }
+    lib.manage({ action: "mkdir", folder: "", name: "a" });
+    lib.manage({ action: "mkdir", folder: "a", name: "b" });
+    lib.manage({ action: "mkdir", folder: "", name: "taken" });
+    for (const name of [".", "..", "a/b", "a\\b", ""]) {
+      expect(() => lib.manage({ action: "mkdir", folder: "", name })).toThrow();
+    }
+    expect(() => lib.manage({ action: "move_folder", folder: "a", parent: "a/b", name: "c" })).toThrow();
+    expect(() => lib.manage({ action: "move_folder", folder: "a", parent: "", name: "taken" })).toThrow();
+    expect(() => lib.manage({ action: "rmdir", folder: "" })).toThrow();
+    symlinkSync(home, join(root, "linked"));
+    expect(lib.browse("").entries.map((e) => e.name)).not.toContain("linked");
+    expect(() => lib.browse("linked")).toThrow();
+    expect(() => lib.manage({ action: "move_folder", folder: "a", parent: "linked", name: "x" })).toThrow();
+    const id = randomUUID(),
+      hash = createHash("sha256").update("").digest("hex");
+    lib.begin("p", id, "doc", 0, hash);
+    expect(() => lib.finish("p", id, "linked")).toThrow();
+    lib.finish("p", id, "a");
+    const snap = join(lib.dir, id, "doc");
+    rmSync(snap);
+    symlinkSync(join(home, "queue.sqlite"), snap);
+    expect(() => lib.read(id, 0)).toThrow();
+    expect(() => lib.attach("s", "", [id])).toThrow();
+  } finally {
+    db.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});

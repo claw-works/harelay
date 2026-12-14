@@ -180,7 +180,7 @@ export type AgentToPhone = import("./library").LibraryResponse | import("./group
   | { t: "history_opened"; reqId: string; session: IndexSession }
   | { t: "message_text"; reqId: string; text: string; truncated: boolean }
   | { t: "handoff_text"; reqId: string; text: string; commit?: string; dirty?: boolean }
-  | { t: "agent_info"; reqId: string; agentName: string; push?: PushSettings; automations?: boolean; workerQueue?: boolean; libraryLimit?: number; historySearch?: boolean; handoff?: boolean; groups?: boolean; transfers?: boolean; transferNewSession?: boolean; harnesses: string[]; liveSessions: LiveSession[]; indexTag?: string; index?: Index }
+  | { t: "agent_info"; reqId: string; agentName: string; push?: PushSettings; automations?: boolean; workerQueue?: boolean; libraryLimit?: number; libraryFolders?: boolean; historySearch?: boolean; handoff?: boolean; groups?: boolean; transfers?: boolean; transferNewSession?: boolean; harnesses: string[]; liveSessions: LiveSession[]; indexTag?: string; index?: Index }
   | { t: "projects"; reqId: string; items: { path: string; lastUsed?: number }[] }
   | { t: "sessions"; reqId: string; harness: string; items: SessionInfo[] }
   | { t: "session_started"; reqId: string; sid: string; harness: string; cwd: string; resumeId?: string }

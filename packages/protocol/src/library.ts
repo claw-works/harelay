@@ -12,15 +12,24 @@ export interface LibraryFile {
   version: number;
   project: string | null;
   sid: string | null;
+  path?: string;
   sourceTitle?: string;
   sourceArchived?: boolean;
   task?: boolean;
 }
 
+export type LibraryEntry =
+  { type: "folder"; name: string } | { type: "file"; name: string; file: LibraryFile };
+export type LibraryOperation =
+  | { action: "mkdir"; folder: string; name: string }
+  | { action: "rmdir"; folder: string }
+  | { action: "move_folder"; folder: string; parent: string; name: string }
+  | { action: "move_file"; folder: string; parent: string; id: string };
+
 export type LibraryRequest =
   | { t: "library_begin"; reqId: string; id: string; name: string; size: number; hash: string }
   | { t: "library_chunk"; reqId: string; id: string; offset: number; data: string }
-  | { t: "library_finish"; reqId: string; id: string }
+  | { t: "library_finish"; reqId: string; id: string; folder?: string }
   | {
       t: "library_list";
       reqId: string;
@@ -29,6 +38,8 @@ export type LibraryRequest =
       sid?: string;
       before?: number;
     }
+  | { t: "library_browse"; reqId: string; folder: string; after?: string }
+  | { t: "library_manage"; reqId: string; operation: LibraryOperation }
   | { t: "library_read"; reqId: string; id: string; offset: number; sid?: string }
   | { t: "library_detach"; reqId: string; sid: string; id: string }
   | { t: "library_remove"; reqId: string; id: string }
@@ -37,6 +48,7 @@ export type LibraryResponse =
   | { t: "library_offset"; reqId: string; offset: number }
   | { t: "library_file"; reqId: string; file: LibraryFile }
   | { t: "library_page"; reqId: string; files: LibraryFile[]; next?: number }
+  | { t: "library_directory"; reqId: string; path: string; entries: LibraryEntry[]; next?: string }
   | { t: "library_data"; reqId: string; data: string };
 
 // Native harnesses replay their own user messages after restart. Keep a small, readable

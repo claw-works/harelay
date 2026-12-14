@@ -5,7 +5,8 @@ import {
   closeSync,
   constants,
   copyFileSync,
-  existsSync,
+  fchmodSync,
+  lstatSync,
   fstatSync,
   fsyncSync,
   mkdirSync,
@@ -23,30 +24,21 @@ import {
   LIBRARY_CHUNK,
   type LibraryFile,
   type LibraryKind,
+  type LibraryOperation,
 } from "@harelay/protocol";
 import { hasGitSegment, isWithin, realpathPlain } from "./paths";
+import { checkDirectory, LibraryFolders, libraryName as filename } from "./library-folders";
 import { HarelayError } from "./errors";
 
 const invalid = (s: string) => new HarelayError("bad_request", s);
 const missing = () => new HarelayError("not_found", "文件不存在或已移除");
 const columns = "id,name,size,hash,kind,created,version,project,sid";
 type Row = LibraryFile & { owner: string; received: number; ready: number; removed: number };
-function filename(name: string) {
-  if (
-    typeof name !== "string" ||
-    !name.trim() ||
-    name === "." ||
-    name === ".." ||
-    /[\\/\u0000-\u001f\u007f]/.test(name) ||
-    Buffer.byteLength(name) > 240
-  )
-    throw invalid("无效文件名");
-  return name;
-}
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 function transferFile(fd: number, size: number, target?: number) {
   const hash = createHash("sha256");
   const buf = Buffer.alloc(LIBRARY_CHUNK);
-  for (let offset = 0; offset < size; ) {
+  for (let offset = 0; offset < size;) {
     const n = readSync(fd, buf, 0, Math.min(buf.length, size - offset), offset);
     if (!n) throw invalid("文件在读取时发生变化");
     hash.update(buf.subarray(0, n));
@@ -63,6 +55,7 @@ function writeAll(fd: number, bytes: Buffer, offset: number) {
 export class FileLibrary {
   readonly limit: number;
   readonly dir: string;
+  private folders: LibraryFolders;
   private collectedAt = 0;
   constructor(
     private db: Database,
@@ -71,8 +64,9 @@ export class FileLibrary {
   ) {
     if (!Number.isSafeInteger(limit) || limit <= 0) throw Error("libraryMaxBytes 必须是正整数");
     this.limit = limit;
-    this.dir = resolve(home, "library");
+    this.dir = join(realpathPlain(home), "library");
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    checkDirectory(this.dir);
     this.db.exec(`PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS library_files(
         id TEXT PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL, hash TEXT NOT NULL, kind TEXT NOT NULL,
@@ -81,9 +75,34 @@ export class FileLibrary {
       CREATE INDEX IF NOT EXISTS library_scope ON library_files(kind, project, name, version);
       CREATE TABLE IF NOT EXISTS library_refs(sid TEXT NOT NULL, file TEXT NOT NULL, PRIMARY KEY(sid,file));
       CREATE INDEX IF NOT EXISTS library_ref_file ON library_refs(file);`);
+    this.folders = new LibraryFolders(db, this.dir, (f) => this.path(f));
+  }
+  browse(folder: string, after?: string) {
+    return this.db.transaction(() => this.folders.browse(folder, after)).immediate();
+  }
+  manage(op: LibraryOperation) {
+    this.db.transaction(() => this.folders.manage(op)).immediate();
+  }
+  private recordDir(id: string) {
+    if (!uuid.test(id)) throw invalid("无效的文件编号");
+    return join(checkDirectory(this.dir), id);
   }
   private path(f: Pick<Row, "id" | "name">) {
-    return join(this.dir, f.id, f.name);
+    const p = join(checkDirectory(this.recordDir(f.id)), filename(f.name));
+    if (!lstatSync(p).isFile()) throw invalid("文件库只支持普通文件");
+    return p;
+  }
+  private open(f: Row, write = false) {
+    const fd = openSync(
+      this.path(f),
+      (write ? constants.O_RDWR : constants.O_RDONLY) | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    const st = fstatSync(fd);
+    if (!st.isFile() || (!f.ready && st.nlink !== 1)) {
+      closeSync(fd);
+      throw invalid("文件库原件已改变");
+    }
+    return fd;
   }
   private row(id: string) {
     const f = this.db.query<Row, [string]>("SELECT * FROM library_files WHERE id=?").get(id);
@@ -107,19 +126,13 @@ export class FileLibrary {
   }
   private version(kind: LibraryKind, project: string | null, name: string) {
     return this.db
-      .query<
-        { n: number },
-        [LibraryKind, string | null, string]
-      >("SELECT coalesce(max(version),0)+1 n FROM library_files WHERE kind=? AND project IS ? AND name=?")
+      .query<{ n: number }, [LibraryKind, string | null, string]>(
+        "SELECT coalesce(max(version),0)+1 n FROM library_files WHERE kind=? AND project IS ? AND name=?",
+      )
       .get(kind, project, name)!.n;
   }
   begin(owner: string, id: string, name: string, size: number, hash: string) {
-    if (
-      typeof id !== "string" ||
-      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id) ||
-      typeof hash !== "string" ||
-      !/^[0-9a-f]{64}$/.test(hash)
-    )
+    if (typeof id !== "string" || !uuid.test(id) || typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash))
       throw invalid("无效上传编号或摘要");
     filename(name);
     this.size(size);
@@ -142,8 +155,15 @@ export class FileLibrary {
           "INSERT INTO library_files(id,name,size,hash,kind,created,owner) VALUES(?,?,?,?,'upload',?,?)",
           [id, name, size, hash, Date.now(), owner],
         );
-        mkdirSync(join(this.dir, id), { recursive: true, mode: 0o700 });
-        closeSync(openSync(this.path({ id, name }), "w", 0o600));
+        const dir = this.recordDir(id);
+        try {
+          mkdirSync(dir, { mode: 0o700 });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EEXIST")
+            throw new HarelayError("conflict", "上传编号已占用，请重新开始上传");
+          throw error;
+        }
+        closeSync(openSync(join(checkDirectory(dir), name), "wx", 0o600));
         return 0;
       })
       .immediate();
@@ -166,7 +186,7 @@ export class FileLibrary {
         const bytes = Buffer.from(data, "base64");
         if (bytes.length !== Math.min(LIBRARY_CHUNK, f.size - offset)) throw invalid("文件分块不完整");
         if (offset < f.received || f.ready) return f.received;
-        const fd = openSync(this.path(f), "r+");
+        const fd = this.open(f, true);
         try {
           writeAll(fd, bytes, offset);
         } finally {
@@ -178,12 +198,15 @@ export class FileLibrary {
       })
       .immediate();
   }
-  finish(owner: string, id: string) {
+  finish(owner: string, id: string, folder = "") {
     const f = this.row(id);
     if (f.owner !== owner || f.removed) throw missing();
-    if (f.ready) return this.meta(id);
+    if (f.ready) {
+      this.folders.flush(id);
+      return this.meta(id);
+    }
     if (f.received !== f.size) throw invalid("文件尚未上传完成");
-    const fd = openSync(this.path(f), "r");
+    const fd = this.open(f);
     let hash: string;
     try {
       hash = transferFile(fd, f.size);
@@ -195,17 +218,26 @@ export class FileLibrary {
       this.db.run("UPDATE library_files SET received=0 WHERE id=? AND ready=0", [id]);
       throw invalid("文件校验失败，请重试");
     }
-    return this.db
+    const file = this.db
       .transaction(() => {
-        chmodSync(this.path(f), 0o400);
+        if (this.row(id).ready) return this.meta(id);
+        const fd = this.open(f);
+        try {
+          fchmodSync(fd, 0o400);
+        } finally {
+          closeSync(fd);
+        }
         this.db.run("UPDATE library_files SET ready=1,created=?,version=? WHERE id=? AND ready=0", [
           Date.now(),
           this.version("upload", null, f.name),
           id,
         ]);
+        this.folders.reserve(id, folder);
         return this.meta(id);
       })
       .immediate();
+    this.folders.flush(id);
+    return file;
   }
   list(kind: LibraryKind | "references", project?: string | null, sid?: string, before?: number) {
     const predicates = ["ready=1", "rowid<?"];
@@ -229,14 +261,13 @@ export class FileLibrary {
       params.push(sid);
     } else predicates.push("removed=0");
     const rows = this.db
-      .query<
-        LibraryFile & { cursor: number },
-        (number | string | null)[]
-      >(`SELECT rowid cursor,${columns} FROM library_files WHERE ${predicates.join(" AND ")} ORDER BY rowid DESC LIMIT 41`)
+      .query<LibraryFile & { cursor: number }, (number | string | null)[]>(
+        `SELECT rowid cursor,${columns} FROM library_files WHERE ${predicates.join(" AND ")} ORDER BY rowid DESC LIMIT 41`,
+      )
       .all(...params);
     const page = rows.slice(0, 40);
     return {
-      files: page.map(({ cursor, ...file }) => file),
+      files: page.map(({ cursor, ...file }) => ({ ...file, path: this.path(file) })),
       ...(rows.length > 40 && { next: page[39].cursor }),
     };
   }
@@ -251,7 +282,7 @@ export class FileLibrary {
     )
       throw invalid("无效下载位置");
     const bytes = Buffer.alloc(Math.min(LIBRARY_CHUNK, f.size - offset));
-    const fd = openSync(this.path(f), "r");
+    const fd = this.open(f);
     try {
       if (readSync(fd, bytes, 0, bytes.length, offset) !== bytes.length) throw invalid("文件不完整");
     } finally {
@@ -268,6 +299,7 @@ export class FileLibrary {
       .transaction(() => {
         const f = this.row(id);
         if (!f.ready) throw missing();
+        this.folders.flush(id);
         this.db.run("UPDATE library_files SET removed=1 WHERE id=?", [id]);
       })
       .immediate();
@@ -277,14 +309,27 @@ export class FileLibrary {
     this.collectedAt = Date.now();
     this.db
       .transaction(() => {
+        const hidden = this.db
+          .query<LibraryFile, []>(
+            "SELECT id,name FROM library_files JOIN library_labels ON file=id WHERE removed=1",
+          )
+          .all();
+        for (const file of hidden) this.folders.unlink(file);
+      })
+      .immediate();
+    // Commit alias removal before unlinking its original. Both phases can then run again after a crash.
+    this.db
+      .transaction(() => {
         const stale = this.db
           .query<{ id: string }, [number]>(
             `SELECT id FROM library_files WHERE
-        (ready=0 AND created<?) OR (removed=1 AND NOT EXISTS(SELECT 1 FROM library_refs WHERE file=library_files.id))`,
+        (ready=0 AND created<?) OR (removed=1
+          AND NOT EXISTS(SELECT 1 FROM library_labels WHERE file=library_files.id)
+          AND NOT EXISTS(SELECT 1 FROM library_refs WHERE file=library_files.id))`,
           )
           .all(Date.now() - 7 * 86400_000);
         for (const { id } of stale) {
-          rmSync(join(this.dir, id), { recursive: true, force: true });
+          rmSync(this.recordDir(id), { recursive: true, force: true });
           this.db.run("DELETE FROM library_files WHERE id=?", [id]);
         }
       })
@@ -332,7 +377,8 @@ export class FileLibrary {
     const name = filename(basename(real));
     const fd = openSync(real, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
     const id = randomUUID(),
-      dir = join(this.dir, id);
+      dir = this.recordDir(id);
+    let created = false;
     try {
       const st = fstatSync(fd),
         current = realpathPlain(real),
@@ -347,7 +393,8 @@ export class FileLibrary {
         throw invalid("产出文件路径已改变");
       this.size(st.size);
       mkdirSync(dir, { mode: 0o700 });
-      const dest = openSync(join(dir, name), "wx", 0o400);
+      created = true;
+      const dest = openSync(join(checkDirectory(dir), name), "wx", 0o400);
       let hash: string;
       try {
         hash = transferFile(fd, st.size, dest);
@@ -358,7 +405,7 @@ export class FileLibrary {
       const after = fstatSync(fd);
       if (after.size !== st.size || after.ctimeMs !== st.ctimeMs)
         throw invalid("文件正在写入，请完成后再发布");
-      return this.db
+      const file = this.db
         .transaction(() => {
           const last = this.db
             .query<LibraryFile, [string, string | null, string]>(
@@ -386,11 +433,15 @@ export class FileLibrary {
             ],
           );
           this.db.run("INSERT INTO library_refs VALUES(?,?)", [sid, id]);
+          this.folders.reserve(id, "");
           return this.meta(id);
         })
         .immediate();
+      created = false; // The committed snapshot must survive a failure to materialize its directory entry.
+      this.folders.flush(file.id);
+      return file;
     } catch (e) {
-      if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+      if (created) rmSync(this.recordDir(id), { recursive: true, force: true });
       throw e;
     } finally {
       closeSync(fd);
