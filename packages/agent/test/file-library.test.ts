@@ -46,6 +46,8 @@ test("interrupted transfers resume, old chat references survive removal, and pro
     writeFileSync(report, "revised report");
     const f2 = library.publish(cwd, "session-1", "project", report);
     expect(f2.version).toBe(2);
+    expect(library.browse("", undefined, "upload").entries).toEqual([]);
+    expect(library.browse("", undefined, "output").entries).toHaveLength(2);
     library.attach("session-2", "read", [f1.id]);
     expect(readFileSync(library.fetch("session-2", cwd, f1.id).path, "utf8")).toBe("first report");
     expect(library.list("output", "project").files.map((f) => f.id)).toEqual([f2.id, f1.id]);

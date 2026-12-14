@@ -77,8 +77,8 @@ export class FileLibrary {
       CREATE INDEX IF NOT EXISTS library_ref_file ON library_refs(file);`);
     this.folders = new LibraryFolders(db, this.dir, (f) => this.path(f));
   }
-  browse(folder: string, after?: string) {
-    return this.db.transaction(() => this.folders.browse(folder, after)).immediate();
+  browse(folder: string, after?: string, kind?: LibraryKind) {
+    return this.db.transaction(() => this.folders.browse(folder, after, kind)).immediate();
   }
   manage(op: LibraryOperation) {
     this.db.transaction(() => this.folders.manage(op)).immediate();

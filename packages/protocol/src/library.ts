@@ -38,7 +38,7 @@ export type LibraryRequest =
       sid?: string;
       before?: number;
     }
-  | { t: "library_browse"; reqId: string; folder: string; after?: string }
+  | { t: "library_browse"; reqId: string; folder: string; after?: string; kind?: LibraryKind }
   | { t: "library_manage"; reqId: string; operation: LibraryOperation }
   | { t: "library_read"; reqId: string; id: string; offset: number; sid?: string }
   | { t: "library_detach"; reqId: string; sid: string; id: string }

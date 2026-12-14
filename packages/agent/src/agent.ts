@@ -324,7 +324,7 @@ export class Agent {
       case "library_finish":
         return reply({t:"library_file",reqId:m.reqId,file:this.queue.library.finish(from,m.id,m.folder)});
       case "library_browse":
-        return reply({t:"library_directory",reqId:m.reqId,...this.queue.library.browse(m.folder,m.after)});
+        return reply({t:"library_directory",reqId:m.reqId,...this.queue.library.browse(m.folder,m.after,m.kind)});
       case "library_manage":
         this.queue.library.manage(m.operation);
         return reply({t:"ok",reqId:m.reqId});

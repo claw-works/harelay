@@ -10,7 +10,7 @@ import {
   unlinkSync,
 } from "node:fs";
 import { extname, join } from "node:path";
-import type { LibraryEntry, LibraryFile, LibraryOperation } from "@harelay/protocol";
+import type { LibraryEntry, LibraryFile, LibraryKind, LibraryOperation } from "@harelay/protocol";
 import { HarelayError } from "./errors";
 import { isAncestorOrSelf } from "./paths";
 
@@ -115,7 +115,8 @@ export class LibraryFolders {
       })
       .immediate();
   }
-  browse(folder: string, after?: string) {
+  browse(folder: string, after?: string, kind?: LibraryKind) {
+    if (kind !== undefined && kind !== "upload" && kind !== "output") throw invalid("未知文件分类");
     if (after !== undefined && typeof after !== "string") throw invalid("无效页码");
     const dir = this.directory(folder);
     const entries: LibraryEntry[] = [];
@@ -141,7 +142,7 @@ export class LibraryFolders {
       else {
         const target = join(dir, item.name);
         const f = findFile.all(item.name).find((file) => sameFile(target, this.snapshot(file)));
-        if (!f) continue;
+        if (!f || (kind && f.kind !== kind)) continue;
         entries.push({ type: "file", name: item.name, file: f });
       }
       if (entries.length === 41) return { path: dir, entries: entries.slice(0, 40), next: cursor };
