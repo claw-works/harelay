@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HarnessEvent } from "@harelay/protocol";
 import { ClaudeAdapter } from "../src/adapters/claude";
@@ -219,6 +220,29 @@ test("close aborts the query and swallows the resulting error", async () => {
   expect(f.calls[0].options.abortController.signal.aborted).toBe(true);
   await Bun.sleep(5);
   expect(await until(s, "turn_end")).toEqual([]);
+});
+
+test("resume refuses a live Claude session before spawning, then allows retry with stale records", async () => {
+  const f = fake(CHAT), adapter = new ClaudeAdapter({}, f.deps);
+  const config = mkdtempSync(join(tmpdir(), "harelay-claude-"));
+  const previous = process.env.CLAUDE_CONFIG_DIR;
+  const dir = join(config, "sessions"), file = join(dir, `${process.pid}.json`);
+  try {
+    process.env.CLAUDE_CONFIG_DIR = config;
+    mkdirSync(dir);
+    writeFileSync(file, JSON.stringify({ pid: process.pid, sessionId: SID }));
+    await expect(adapter.start({ cwd: "/work", resumeId: SID })).rejects.toMatchObject({ code: "resume_failed", message: expect.stringContaining("其他进程") });
+    expect(f.calls).toHaveLength(0);
+    writeFileSync(file, JSON.stringify({ pid: process.pid, sessionId: process.platform === "linux" ? SID : "other", procStart: "0" }));
+    writeFileSync(join(dir, "2147483647.json"), JSON.stringify({ pid: 2147483647, sessionId: SID }));
+    writeFileSync(join(dir, "4.json"), "{");
+    s = await adapter.start({ cwd: "/work", resumeId: SID });
+    expect(f.calls).toHaveLength(1);
+  } finally {
+    if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = previous;
+    rmSync(config, { recursive: true, force: true });
+  }
 });
 
 test("resume replays history before live events and passes resume", async () => {

@@ -6,6 +6,7 @@ import type { ApprovalLevel, ChatImage, Decision, HarnessEvent, ModelInfo, Sessi
 import { withTimeout } from "../errors";
 import { AsyncQueue } from "../util/async-queue";
 import { childEnv } from "../util/env";
+import { assertClaudeSessionAvailable } from "./claude-live";
 import { claudeKind, mapHistoryMessage, mapSdkMessage } from "./claude-map";
 import type { HarnessAdapter, HarnessSession, HarnessStart, SessionConfig } from "./types";
 
@@ -80,6 +81,7 @@ export class ClaudeAdapter implements HarnessAdapter {
       } catch (e) {
         history.push({ k: "error", message: `could not load Claude history: ${msg(e)}` });
       }
+      await assertClaudeSessionAvailable(resumeId);
     }
     const session = new ClaudeSession(sdk.query, {
       ...(automation && { mcpServers: { harelay_automation: automation } }),
