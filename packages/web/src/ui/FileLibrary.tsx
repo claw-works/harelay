@@ -9,6 +9,19 @@ import { Dialog } from "./desktop/dialogs/Dialog";
 import { openSession } from "./desktop/state";
 export { DownloadCard } from "./LibraryTransfer";
 
+export async function openLibrarySource(agent: AgentView, f: LibraryFile, onClose?: () => void) {
+  if (!f.sid) return;
+  if (f.sourceArchived) {
+    if (!confirm("来源会话已归档。恢复并打开这个会话？")) return;
+    await getNet().updateSession(agent.id, f.sid, { archived: false });
+  }
+  const r = await getNet().request(agent.id, { t: "history_open", sid: f.sid });
+  if (r.t !== "history_opened") throw Error("找不到来源会话");
+  store.ensureSession(agent.id, r.session);
+  onClose?.();
+  openSession(agent.id, f.sid, true);
+}
+
 export function LibraryDialog({
   agent,
   project,
@@ -79,18 +92,6 @@ export function LibraryDialog({
     if (onAttach) attach(f);
     void load();
   });
-  const source = async (f: LibraryFile) => {
-    if (!f.sid) return;
-    if (f.sourceArchived) {
-      if (!confirm("来源会话已归档。恢复并打开这个会话？")) return;
-      await getNet().updateSession(agent.id, f.sid, { archived: false });
-    }
-    const r = await getNet().request(agent.id, { t: "history_open", sid: f.sid });
-    if (r.t !== "history_opened") throw Error("找不到来源会话");
-    store.ensureSession(agent.id, r.session);
-    onClose();
-    openSession(agent.id, f.sid, true);
-  };
   return (
     <Dialog
       title={(onAttach ? "添加附件" : project ? "项目产出" : "工作机文件库") + " · " + agent.name}
@@ -219,7 +220,7 @@ export function LibraryDialog({
                         </button>
                       )}
                       {f.sid && (
-                        <button type="button" class="ghost" onClick={() => run(() => source(f))}>
+                        <button type="button" class="ghost" onClick={() => run(() => openLibrarySource(agent, f, onClose))}>
                           {f.task ? "来源任务" : "来源会话"} · {f.sourceTitle || f.sid.slice(0, 8)}
                         </button>
                       )}

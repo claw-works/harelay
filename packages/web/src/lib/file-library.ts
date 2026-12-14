@@ -72,17 +72,20 @@ export async function uploadFile(
   } catch {}
   return end.file;
 }
-export async function downloadFile(
+export async function readLibraryFile(
   net: Net,
   worker: string,
   file: FileRef,
   sid?: string,
   expectedHash?: string,
+  signal?: AbortSignal,
 ) {
   await ready;
   const parts: ArrayBuffer[] = [];
   for (let offset = 0; offset < Math.max(1,file.size); offset += LIBRARY_CHUNK) {
+    signal?.throwIfAborted();
     const r = await net.request(worker, { t: "library_read", id: file.id, offset, sid });
+    signal?.throwIfAborted();
     if (r.t !== "library_data") throw Error("工作机未返回文件数据");
     const bytes = sodium.from_base64(r.data, variant());
     if (bytes.length !== Math.min(LIBRARY_CHUNK, file.size - offset)) throw Error("文件下载不完整");
@@ -90,6 +93,10 @@ export async function downloadFile(
   }
   const blob = new Blob(parts, { type: "application/octet-stream" });
   if (expectedHash && (await sha256(blob)) !== expectedHash) throw Error("下载文件校验失败");
+  return blob;
+}
+export async function downloadFile(net: Net, worker: string, file: FileRef, sid?: string, expectedHash?: string) {
+  const blob = await readLibraryFile(net, worker, file, sid, expectedHash);
   const url = URL.createObjectURL(blob),
     a = document.createElement("a");
   a.href = url;

@@ -3,12 +3,13 @@ import { Section, WorkspaceSection } from "../Section";
 import { useEffect, useState } from "preact/hooks";
 import type { Bot, Project } from "@harelay/protocol";
 import { getNet, run, store } from "../../app";
-import { filterSessions, relativeTime, sideGroups } from "../../lib/desktop";
+import { libraryNames, filterSessions, relativeTime, sideGroups } from "../../lib/desktop";
 import { agentReady, baseName, sessionKey, sessionTitle, type AgentView, type SessionView } from "../../lib/store";
 import { Automations } from "../Automations";
 import { agentStatus } from "../parts";
 import { menuOn, More, type MenuItem } from "./ContextMenu";
 import { BotAvatar, HarnessIcon, Icon, StatusIcon } from "./icons";
+import { openLibrary } from "../library/navigation";
 import { agentSessions, dialog, listedSession, openSession } from "./state";
 
 /** Collapsed project ids (and OTHER), so a fresh project starts open. */
@@ -123,14 +124,17 @@ export function useRelativeTimes() {
 }
 
 export function LibrarySection({ agents, query }: { agents: AgentView[]; query: string }) {
-  const libraries = agents.filter(a => !query || ("文件库 " + a.name).toLowerCase().includes(query))
-    .sort((a,b) => a.name.localeCompare(b.name));
-  return <WorkspaceSection name="library" query={query} count={libraries.length}>
-    {libraries.map(a => <button type="button" class="dk-row" key={a.id}
-      onClick={() => { dialog.value = { kind:"library", agentId:a.id }; }}>
-      <Icon name="folder" /><span class="name">{a.name}</span><span class="meta">{agentStatus(a).text}</span>
+  const current = agents.find(a => a.id === store.activeAgentId.value) ?? agents[0];
+  const rows = (["upload","output"] as const).filter(category => current &&
+    (!query || ("文件库 " + libraryNames[category] + " " + current.name).toLowerCase().includes(query)));
+  const active = store.openTabs.value[store.activeTab.value];
+  return <WorkspaceSection name="library" query={query} count={rows.length}>
+    {rows.map(category => <button type="button" key={category}
+      class={`dk-row ${active?.kind === "library" && active.agentId === current.id && active.category === category ? "on" : ""}`}
+      onClick={() => openLibrary(current.id,category)}>
+      <Icon name={category === "upload" ? "folder" : "file"} /><span class="name">{libraryNames[category]}</span>
     </button>)}
-    {!libraries.length && <div class="dk-hint">没有匹配的工作机</div>}
+    {!rows.length && <div class="dk-hint">没有匹配的文件库</div>}
   </WorkspaceSection>;
 }
 

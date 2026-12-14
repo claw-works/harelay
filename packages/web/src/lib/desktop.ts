@@ -1,4 +1,4 @@
-import type { Bot, Project, SessionState, WsRoot } from "@harelay/protocol";
+import type { LibraryKind, Bot, Project, SessionState, WsRoot } from "@harelay/protocol";
 import type { SessionView } from "./store";
 
 export type Group = "needs" | "running" | "idle";
@@ -35,7 +35,10 @@ export function sideGroups(sessions: SessionView[], projects: Project[], bots: B
   return g;
 }
 
+export const libraryNames = { upload: "用户上传", output: "产出物" } as const;
+export type LibraryTab = { kind: "library"; agentId: string; category: LibraryKind; folder: string; fileId?: string };
 export type Tab =
+  | LibraryTab
   | { kind: "session"; agentId: string; sid: string }
   | { kind: "file"; agentId: string; root: WsRoot; path: string }
   | { kind: "diff"; agentId: string; root: WsRoot; path?: string };
@@ -43,6 +46,7 @@ export interface Tabs { tabs: Tab[]; active: number }
 
 export const rootKey = (r: WsRoot) => ("project" in r ? `p:${r.project}` : `b:${r.bot}`);
 export function tabKey(t: Tab): string {
+  if (t.kind === "library") return `library/${t.agentId}/${t.category}`;
   if (t.kind === "session") return `s/${t.agentId}/${t.sid}`;
   return `${t.kind === "file" ? "f" : "d"}/${t.agentId}/${rootKey(t.root)}/${t.path ?? ""}`;
 }
@@ -117,6 +121,7 @@ export function shouldSend(e: { key: string; shiftKey: boolean; ctrlKey: boolean
 
 /** Which directory the right pane shows: the filtered project, else the active file/diff tab's root, else the active session's project, else its bot home. */
 export function workspaceRoot(o: { projectFilter: string | null; tab?: Tab; session?: { projectId?: string; botId?: string } }): WsRoot | null {
+  if (o.tab?.kind === "library") return null;
   if (o.projectFilter) return { project: o.projectFilter };
   if (o.tab && o.tab.kind !== "session") return o.tab.root;
   if (o.session?.projectId) return { project: o.session.projectId };
@@ -180,7 +185,7 @@ export function poll(tick: () => Promise<boolean>, delayMs: number, doc: EventTa
  * a file or diff tab (a chat tab is kept).
  */
 export const mayReplace = (active: Tab | undefined, activeDirty: boolean, fromPanel: boolean) =>
-  !!active && !activeDirty && (!fromPanel || active.kind !== "session");
+  !!active && active.kind !== "library" && !activeDirty && (!fromPanel || active.kind !== "session");
 
 /** Changes only when files appear or vanish in git status (added, untracked, deleted), not on edits. */
 export const treeChurn = (entries: { path: string; status: string }[]) =>

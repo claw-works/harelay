@@ -14,7 +14,7 @@ const inflight = new Set<string>(); // tabKeys being saved, across remounts
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Highlighted, line-numbered source; file text only ever reaches the DOM as text or as hljs's escaped HTML. */
-function Code(props: { content: string; path: string }) {
+export function Code(props: { content: string; path: string }) {
   const { content, path } = props;
   const html = useMemo(() => highlight(content, langOf(path)), [content, path]);
   const lines = content.split("\n").length - (content.endsWith("\n") ? 1 : 0);
@@ -28,7 +28,7 @@ function Code(props: { content: string; path: string }) {
   );
 }
 
-function AudioPreview({ audio, path }: { audio: Blob; path: string }) {
+export function AudioPreview({ audio, path }: { audio: Blob; path: string }) {
   const ref = useRef<HTMLAudioElement>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {

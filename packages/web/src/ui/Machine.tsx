@@ -17,11 +17,11 @@ import { Bar, Banner, agentStatus } from "./parts";
 const machinePath = (id: string) => `/m/${encodeURIComponent(id)}`;
 
 /** Dialogs (full screen here) and the action sheet. While one is open the back button closes it, not the page. */
-function Overlays(props: { a: AgentView }) {
+export function Overlays(props: { a: AgentView }) {
   const open = dialog.value !== null || sheet.value !== null;
   useEffect(() => {
     if (!open) return;
-    history.pushState({ modal: true }, ""); // navigate() replaces this entry, so leaving from a dialog leaves no trace
+    history.pushState({ ...history.state, modal: true }, ""); // navigate() replaces this entry, so leaving from a dialog leaves no trace
     const pop = () => batch(() => { dialog.value = null; sheet.value = null; });
     addEventListener("popstate", pop);
     return () => {

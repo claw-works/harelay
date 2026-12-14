@@ -178,6 +178,7 @@ test("mayReplace: dirty tabs never, chat tabs not from the workspace pane", () =
   const s: Tab = { kind: "session", agentId: "A", sid: "s" };
   const f: Tab = { kind: "file", agentId: "A", root: { project: "p" }, path: "a" };
   const d: Tab = { kind: "diff", agentId: "A", root: { project: "p" } };
+  expect(mayReplace({kind:"library",agentId:"A",category:"upload",folder:""}, false, false)).toBe(false);
   expect(mayReplace(undefined, false, false)).toBe(false);
   expect(mayReplace(s, false, false)).toBe(true);
   expect(mayReplace(s, false, true)).toBe(false);

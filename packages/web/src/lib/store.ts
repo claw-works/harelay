@@ -2,7 +2,7 @@ import { computed, signal } from "@preact/signals-core";
 import type {
   AgentToPhone, ApprovalLevel, Bot, DeviceId, Index, LiveSession, PendingApproval, RelayStatus, SeqEvent, SessionInfo, SessionState, WsRoot,
 } from "@harelay/protocol";
-import { closeTab, keepTabs, openTab, replaceTab, rootKey, tabKey, type Tab, type Tabs } from "./desktop";
+import { closeTab, keepTabs, openTab, replaceTab, rootKey, tabKey, type LibraryTab, type Tab, type Tabs } from "./desktop";
 import type { SavedAgent } from "./storage";
 
 export interface AgentView extends SavedAgent {
@@ -120,6 +120,8 @@ function cachedRoot(r: any): WsRoot | null {
 /** A cached tab rebuilt field by field, or null when malformed. */
 function cachedTab(agentId: string, t: any): Tab | null {
   if (t?.kind === "session") return str(t.sid) ? { kind: "session", agentId, sid: t.sid } : null;
+  if (t?.kind === "library" && (t.category === "upload" || t.category === "output") && str(t.folder))
+    return {kind:"library",agentId,category:t.category,folder:t.folder,...(str(t.fileId) && {fileId:t.fileId})};
   const root = cachedRoot(t?.root);
   if (!root) return null;
   if (t.kind === "file") return str(t.path) ? { kind: "file", agentId, root, path: t.path } : null;
@@ -235,6 +237,10 @@ export function createStore() {
       const c = tabsByAgent.value[t.agentId] ?? { tabs: [], active: -1 };
       setTabs(t.agentId, here ? replaceTab(c.tabs, c.active, t) : openTab(c.tabs, t));
     },
+    setLibraryLocation(t: LibraryTab) {
+      const c = tabsByAgent.peek()[t.agentId];
+      if (c) setTabs(t.agentId, {...c,tabs:c.tabs.map(other => tabKey(other) === tabKey(t) ? t : other)});
+    },
     /** Closes a tab of the active computer by index. */
     closeTab(index: number) {
       const id = activeAgentId.value;
@@ -244,7 +250,7 @@ export function createStore() {
     pruneTabs(agentId: string, sids: Set<string>, roots: Set<string>) {
       const c = tabsByAgent.value[agentId];
       if (!c) return;
-      const next = keepTabs(c.tabs, c.active, (t) => (t.kind === "session" ? sids.has(t.sid) : roots.has(rootKey(t.root))));
+      const next = keepTabs(c.tabs, c.active, (t) => (t.kind === "library" || (t.kind === "session" ? sids.has(t.sid) : roots.has(rootKey(t.root)))));
       if (next.tabs !== c.tabs) setTabs(agentId, next);
     },
     activateTab(index: number) {

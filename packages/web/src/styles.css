@@ -531,3 +531,44 @@ header.bar .mb-title h1 { flex: 0 1 auto; }
 .library-directory .library-operation { margin:10px 0; padding:8px; border:1px solid var(--line); border-radius:6px; overflow-wrap:anywhere }
 .library-operation input { max-width:100%; min-width:0 }
 .lib-actions .copy-button, .lib-toolbar .copy-button { color:var(--dim); background:transparent; padding:4px 8px; border:0; font-size:13px; min-height:32px; cursor:pointer }
+
+.lb-pane { min-width:0; overflow:hidden }
+.lb-head { flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; min-height:58px; padding:10px 14px; border-bottom:1px solid var(--line) }
+.lb-title { flex:1 1 90px; min-width:0 }
+.lb-title h1 { font-size:16px; font-weight:600; margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.lb-title small, .lb-item small, .lb-origin { color:var(--dim); font-size:12px }
+.lb-title small { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.lb-tools, .lb-operation { display:flex; align-items:center; flex-wrap:wrap; gap:6px }
+.lb-tools .copy-button { background:transparent; color:var(--text); border:1px solid var(--line); border-radius:8px; min-height:26px; padding:0 9px; font-size:12.5px }
+.lb-tools .dk-more { width:30px; font-size:18px }
+.lb-operation,.lb-origin { padding:8px 14px; border-bottom:1px solid var(--line) }
+.lb-operation span { overflow-wrap:anywhere }
+.lb-operation select { max-width:230px }
+.lb-breadcrumb { flex:none; padding:6px 14px; color:var(--dim); overflow-x:auto; white-space:nowrap; font-size:12px }
+.lb-breadcrumb button, .lb-back, .lb-item, .lb-toggle { background:transparent; color:var(--text); border:0; min-height:0; padding:0 }
+.lb-breadcrumb button { padding:4px; color:var(--dim) }
+.lb-list { flex:1; overflow:auto; min-height:0; padding:6px 14px }
+.lb-entry { display:flex; min-width:0; align-items:center; border-radius:6px }
+.lb-entry:hover,.lb-entry:focus-within { background:var(--hover,var(--panel)) }
+.lb-entry.selected { background:var(--sel,var(--panel)); color:var(--accent) }
+.lb-item { flex:1; display:flex; align-items:center; text-align:start; min-width:0; gap:10px; padding:10px 8px }
+.lb-item svg { flex:none; color:var(--dim) }
+.lb-item span { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.lb-list .lb-entry { border-bottom:1px solid var(--line); border-radius:0 }
+.lb-toggle { display:grid; place-items:center; width:19px; height:25px; flex:none; color:var(--dim) }
+.lb-tree .lb-item { padding:5px; gap:6px }
+.lb-branch { margin-left:9px; padding-left:3px; border-left:1px solid var(--line) }
+.lb-tree { padding-top:6px }
+.lb-more { margin:8px 0 }
+.lb-markdown { flex:1; overflow:auto; min-height:0; padding:18px; line-height:1.55; overflow-wrap:anywhere }
+.lb-fallback { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:16px; color:var(--dim); overflow-wrap:anywhere }
+.lb-phone-page { display:flex; height:100dvh; min-height:0; flex-direction:column; padding-bottom:env(safe-area-inset-bottom) }
+.lb-mobile .lb-head { flex-wrap:nowrap; padding:max(10px, env(safe-area-inset-top)) 10px 10px }
+.lb-back { flex:none; width:36px; height:44px; font-size:29px; color:var(--accent) }
+.lb-mobile .lb-tools button { min-height:44px }
+.lb-mobile .lb-item { min-height:52px; font-size:16px }
+.lb-mobile .lb-breadcrumb button { min-height:38px }
+.lb-head .lb-worker { width:auto; max-width:100%; padding:2px 4px; font-size:12px; color:var(--dim); border:0; background:var(--panel) }
+.lb-filter { padding:4px 14px; border-bottom:1px solid var(--line) }
+.lb-filter select { max-width:240px; font-size:13px }
+.lb-text { flex:1; min-height:0; overflow:auto; margin:0; padding:14px 18px; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.6 }

@@ -7,7 +7,7 @@ import { FileTree } from "./FileTree";
 import { gitKey, gitState, rightWidth, rootName, setRightWidth, showHidden, treeEpoch, useGitPolling, wsTab } from "./state";
 
 /** Left-edge handle: drag or ←/→ to resize the pane (240–600 px). */
-function Resizer() {
+export function Resizer() {
   const onDown = (e: PointerEvent) => {
     e.preventDefault(); // no text selection while dragging
     const el = e.currentTarget as HTMLElement;

@@ -2,6 +2,7 @@ import { effect } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { store } from "../../app";
 import { rootKey, shortcut, tabKey, workspaceRoot } from "../../lib/desktop";
+import { LibraryWorkspace } from "../library/Workspace";
 import { Banner } from "../parts";
 import { ContextMenu } from "./ContextMenu";
 import { EmptyPane, SessionPane } from "./SessionPane";
@@ -38,13 +39,17 @@ function NoComputer() {
 export function DesktopApp({ all }: { all: boolean }) {
   const agentId = store.activeAgentId.value;
   const a = agentId ? store.agents.value[agentId] : undefined;
-  const right = rightOpen.value;
+  const tab = store.openTabs.value[store.activeTab.value];
+  const library = tab?.kind === "library";
+  const [libraryRight,setLibraryRight] = useState(true);
+  const [treeHost,setTreeHost] = useState<HTMLElement|null>(null);
+  const right = library ? libraryRight : rightOpen.value;
   const [side, setSide] = useState(() => localStorage.getItem(SIDE_KEY) !== "0");
   const showSide = (on: boolean) => { setSide(on); localStorage.setItem(SIDE_KEY, on ? "1" : "0"); };
 
   // the right column's width is set here, not in the render: dragging it must not re-render the app
   const el = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => effect(() => { el.current?.style.setProperty("--dk-right", rightOpen.value ? `${rightWidth.value}px` : "0px"); }), [!!a]);
+  useLayoutEffect(() => effect(() => { el.current?.style.setProperty("--dk-right", right ? `${rightWidth.value}px` : "0px"); }), [!!a, right]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -73,7 +78,6 @@ export function DesktopApp({ all }: { all: boolean }) {
   }, [a?.confirmed, a?.live, a?.projects, a?.bots]);
 
   if (!a) return <div class="dk dk-solo"><NoComputer /><Banner /></div>;
-  const tab = store.openTabs.value[store.activeTab.value];
   const session = right && tab?.kind === "session" ? listedSession(tab.agentId, tab.sid) : undefined;
   const root = right ? workspaceRoot({ projectFilter: store.projectFilter.value, tab, session }) : null;
 
@@ -81,14 +85,15 @@ export function DesktopApp({ all }: { all: boolean }) {
     <div class="dk" ref={el} style={{ "--dk-side": side ? "260px" : "0px" }}>
       <Sidebar agent={a} hidden={!side} all={all} />
       <main class="dk-main">
-        <TabBar side={side} onToggleSide={() => showSide(!side)} right={right} onToggleRight={() => setRightOpen(!right)} />
+        <TabBar side={side} onToggleSide={() => showSide(!side)} right={right} onToggleRight={() => library ? setLibraryRight(!right) : setRightOpen(!right)} />
         {!tab ? (all ? <div class="dk-pane dk-empty">选择会话、Bot 或自动化任务</div> : <EmptyPane agent={a} />)
           : tab.kind === "session" ? <SessionPane key={tabKey(tab)} agentId={tab.agentId} sid={tab.sid} showAgent={all} />
+          : tab.kind === "library" ? <LibraryWorkspace key={tabKey(tab)} agent={a} tab={tab} all={all} onSelect={store.setLibraryLocation} treeHost={right ? treeHost : null}/>
           : tab.kind === "file" ? <FilePane key={tabKey(tab)} agentId={tab.agentId} root={tab.root} path={tab.path} />
           : <DiffPane key={tabKey(tab)} agentId={tab.agentId} root={tab.root} path={tab.path} />}
       </main>
-      <aside class="dk-right" aria-label="右栏" hidden={!right}>
-        {right && <Panel a={a} root={root} />}
+      <aside ref={setTreeHost} class="dk-right" aria-label="右栏" hidden={!right}>
+        {right && !library && <Panel a={a} root={root} />}
       </aside>
       <ContextMenu />
       <Dialogs a={a} key={a.id} />

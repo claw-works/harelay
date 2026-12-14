@@ -1,10 +1,10 @@
 import { effect } from "@preact/signals-core";
 import {
-  FILE_PREVIEW_CHUNK_BYTES, MAX_FILE_PREVIEW_BYTES, PeerCrypto, RelayClient, deviceIdOf, publicKeyOf, rasterImageType, sodium,
+  FILE_PREVIEW_CHUNK_BYTES, MAX_FILE_PREVIEW_BYTES, PeerCrypto, RelayClient, deviceIdOf, publicKeyOf, sodium,
   type AgentToPhone, type ApprovalLevel, type ChatImage, type Decision, type DeviceId, type ErrorCode, type Identity, type Index, type ModelInfo, type PairPayload, type PhoneToAgent, type WsRoot,
 } from "@harelay/protocol";
 import { tabKey } from "./desktop";
-import { fileAudioType } from "./file-audio";
+import { decodeFilePreview, type FilePreview } from "./file-preview";
 import { recentEvents, sessionKey, type Store } from "./store";
 import { cleanIndex, saveCache, type KV, type SavedAgent } from "./storage";
 
@@ -13,7 +13,7 @@ export { HISTORY_PAGE_SIZE } from "./transcript-cache";
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 export type Req = DistributiveOmit<Extract<PhoneToAgent, { reqId: string }>, "reqId">;
-type FilePreview = { size: number; hash: string; binary: boolean; content?: string; imageSrc?: string; audio?: Blob };
+
 
 export class RequestError extends Error {
   constructor(readonly code: ErrorCode | "timeout" | "offline", message: string) {
@@ -375,18 +375,7 @@ export class Net {
     const data = parts.join("");
     const bytes = sodium.from_base64(data, sodium.base64_variants.ORIGINAL);
     if (bytes.length !== size) throw new RequestError("internal", "文件传输不完整");
-    const hash = sodium.to_hex(sodium.crypto_hash_sha256(bytes));
-    const mime = rasterImageType(bytes);
-    if (mime) return { size, hash, binary: true, imageSrc: `data:${mime};base64,${data}` };
-    let content: string | undefined;
-    if (!bytes.subarray(0, 8000).includes(0)) {
-      try { content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); } catch {}
-    }
-    if (content === undefined) {
-      const type = fileAudioType(bytes, path);
-      if (type) return { size, hash, binary: true, audio: new Blob([bytes.slice()], { type }) };
-    }
-    return { size, hash, binary: content === undefined, content };
+    return decodeFilePreview(bytes, path, data);
   }
   /** `baseHash`: the hash read before editing; the agent answers `conflict` if the file changed since. */
   async fsWrite(agentId: DeviceId, root: WsRoot, path: string, content: string, baseHash?: string) {

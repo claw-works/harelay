@@ -1,3 +1,5 @@
+import { LibraryPage } from "./library/Page";
+import { libraryRoute } from "./library/navigation";
 import { GroupPage } from "./Groups";
 import { CreateGroup } from "./GroupMembers";
 import { HistorySearchPage } from "./HistorySearch";
@@ -12,6 +14,8 @@ import { Session } from "./Session";
 
 export function App() {
   const p = path.value;
+  const library = libraryRoute(p);
+  if (library) return <LibraryPage key={library.agentId + library.category} tab={library}/>;
   const room=match("/g/:host/:group",p),newGroup=match("/groups/new/:host",p);
   if(room)return <GroupPage key={p} host={room.host} group={room.group}/>;
   if(newGroup)return <CreateGroup initial={newGroup.host}/>;

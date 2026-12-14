@@ -276,6 +276,21 @@ test("restoreTabs round-trips file and diff tabs by tabKey and drops bad roots a
   expect(s.activeTab.value).toBe(2);
 });
 
+test("library selection is restored and scoped to its worker and category", () => {
+  const s = setup();
+  const upload = {kind:"library", agentId:"A", category:"upload", folder:""} as const;
+  const output = {...upload, category:"output"} as const;
+  s.openTab(upload);
+  const selected = {...upload, folder:"资料", fileId:"f1"};
+  s.setLibraryLocation(selected);
+  s.openTab(output);
+  s.openTab(upload);
+  s.pruneTabs("A",new Set(),new Set());
+  s.restoreTabs("A", JSON.parse(JSON.stringify(s.openTabs.value)), tabKey(upload));
+  expect(s.openTabs.value).toEqual([selected,output]);
+  expect(s.activeTab.value).toBe(0);
+});
+
 test("pruneTabs closes gone sessions and file tabs of removed roots, keeps the rest", () => {
   const s = setup();
   const file = (root: WsRoot): Tab => ({ kind: "file", agentId: "A", root, path: "a" });
