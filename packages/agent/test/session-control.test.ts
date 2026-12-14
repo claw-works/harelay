@@ -7,12 +7,17 @@ import { ControlledFake } from "./controlled-fake";
 
 const RID = "native-1";
 
-function setup() {
+function setup(o: { timeoutMs?: number } = {}) {
   const out: AgentToPhone[] = [], fake = new ControlledFake();
-  const sm = new SessionManager({ adapters: [fake], broadcast: (m) => out.push(m) });
+  const sm = new SessionManager({ adapters: [fake], broadcast: (m) => out.push(m), terminalWait: { pollMs: 5, timeoutMs: o.timeoutMs ?? 60_000 } });
   const controls = (sid: string) => out.filter((m) => m.t === "control" && m.sid === sid);
   return { sm, fake, out, controls };
 }
+const until = async (ok: () => boolean, what = "condition") => {
+  for (let i = 0; i < 400 && !ok(); i++) await Bun.sleep(5);
+  if (!ok()) throw Error(`timed out waiting for ${what}`);
+};
+const texts = (r: { events: { ev: { k: string; text?: string } }[] }) => r.events.map((e) => e.ev).filter((e) => e.k === "user_text").map((e) => e.text);
 const code = async (p: Promise<unknown>) => p.then(() => "ok", (e) => (e instanceof HarelayError ? e.code : String(e)));
 
 test("a session a live terminal drives opens read-only: no harness start, history from the native transcript", async () => {
@@ -24,21 +29,184 @@ test("a session a live terminal drives opens read-only: no harness start, histor
   expect(fake.started).toHaveLength(0); // sync must not wake it
   expect(r.readOnly).toEqual({ pid: 4242, by: "terminal", entrypoint: "cli" });
   expect(r.events.map((e) => e.ev)).toEqual(fake.history);
-  expect(r.epoch.endsWith("-ro")).toBe(true);
+  // the epoch the index reports: older web clients reset a view whose epoch differs from the index's
+  expect(r.epoch).toBe(sm.index().find((s) => s.sid === sid)!.epoch);
+  expect(sm.index().find((s) => s.sid === sid)!.lastSeq).toBe(fake.history.length);
+  expect((await sm.sync(sid, 0)).epoch).toBe(r.epoch);
   // the same record on a second "续接"
   expect((await sm.start("fake", tmpdir(), { resumeId: RID })).sid).toBe(sid);
   expect(fake.started).toHaveLength(0);
 });
 
-test("send is refused with read_only while the terminal holds control", async () => {
+test("send to an idle terminal-driven session takes it over: one notice, the lease flips, the message is delivered", async () => {
+  const { sm, fake, controls } = setup();
+  const { sid } = await sm.start("fake", tmpdir(), { resumeId: RID });
+  const ro = await sm.sync(sid, 0);
+  await sm.send(sid, "hi");
+  expect(fake.held).toBe(true);
+  expect(fake.notices).toHaveLength(1);
+  expect(fake.notices[0]).toContain("接管");
+  expect(fake.started).toEqual([expect.objectContaining({ resumeId: RID })]);
+  expect(controls(sid).at(-1)).toEqual({ t: "control", sid, leased: true });
+  await until(() => sm.state(sid) === "idle", "turn end");
+  const r = await sm.sync(sid, 0);
+  expect(r.epoch).not.toBe(ro.epoch); // the source changed: every client reloads
+  expect(r.leased).toBe(true);
+  expect(texts(r)).toEqual(["[history]", "hi"]);
+  await sm.send(sid, "again");
+  expect(fake.notices).toHaveLength(1);
+});
+
+test("an undelivered takeover notice fails the send read_only and leaves the lease alone", async () => {
   const { sm, fake } = setup();
   const { sid } = await sm.start("fake", tmpdir(), { resumeId: RID });
+  fake.noticeError = "socket gone";
   const e = await sm.send(sid, "hi").catch((x) => x);
   expect(e).toBeInstanceOf(HarelayError);
   expect(e.code).toBe("read_only");
-  expect(e.message).toBe("终端持有控制权；点“接管”后再发");
+  expect(e.message).toContain("socket gone");
+  expect(fake.held).toBe(false);
   expect(fake.started).toHaveLength(0);
-  expect(await code(sm.wake(sid))).toBe("read_only");
+  expect((await sm.sync(sid, 0)).readOnly).toMatchObject({ pid: 4242 });
+});
+
+test("a send while the terminal is mid-turn waits (queued notice, broadcast) and runs once that turn ends", async () => {
+  const { sm, fake, controls } = setup();
+  const { sid } = await sm.start("fake", tmpdir(), { resumeId: RID });
+  fake.busy = true;
+  let done = false;
+  const sent = sm.send(sid, "first").then(() => (done = true));
+  await until(() => controls(sid).some((m) => m.t === "control" && !!m.waitingForTerminal), "queued broadcast");
+  expect(controls(sid).at(-1)).toMatchObject({ readOnly: { pid: 4242 }, waitingForTerminal: { since: expect.any(Number) } });
+  expect((await sm.sync(sid, 0)).waitingForTerminal).toBeDefined();
+  await Bun.sleep(30);
+  expect(done).toBe(false);
+  expect(fake.held).toBe(false); // the lease waits for the turn too
+  expect(fake.started).toHaveLength(0);
+  expect(fake.notices).toHaveLength(1);
+  expect(fake.notices[0]).toContain("排队");
+  fake.busy = false;
+  await sent;
+  expect(fake.held).toBe(true);
+  expect(fake.notices).toHaveLength(1); // warned once; taking over sends nothing more
+  expect(controls(sid).at(-1)).toEqual({ t: "control", sid, leased: true });
+  await until(() => sm.state(sid) === "idle", "turn end");
+  expect(texts(await sm.sync(sid, 0))).toEqual(["[history]", "first"]);
+});
+
+test("queued sends keep their submit order behind the terminal's turn", async () => {
+  const { sm, fake } = setup();
+  const { sid } = await sm.start("fake", tmpdir(), { resumeId: RID });
+  fake.busy = true;
+  const first = sm.send(sid, "approve one"); // holds its turn open on an approval
+  await Bun.sleep(10);
+  const second = sm.send(sid, "two").catch((e) => e.code);
+  await Bun.sleep(20);
+  fake.busy = false;
+  await first;
+  expect(await second).toBe("busy"); // behind the first turn (the durable queue retries it then)
+  expect(texts(await sm.sync(sid, 0))).toEqual(["[history]", "approve one"]);
+  expect(fake.notices).toHaveLength(1);
+});
+
+test("a terminal still busy past the cap is announced; the message keeps waiting and runs later", async () => {
+  const { sm, fake, controls } = setup({ timeoutMs: 20 });
+  const { sid } = await sm.start("fake", tmpdir(), { resumeId: RID });
+  fake.busy = true;
+  const sent = sm.send(sid, "late");
+  await until(() => controls(sid).some((m) => m.t === "control" && !!m.waitingForTerminal?.stillBusy), "still busy");
+  expect(fake.held).toBe(false);
+  expect(fake.started).toHaveLength(0);
+  expect((await sm.sync(sid, 0)).waitingForTerminal).toMatchObject({ stillBusy: true });
+  fake.busy = false;
+  await sent;
+  expect(fake.held).toBe(true);
+});
+
+test("force takes control from a busy terminal at once (it is not interrupted) and delivers", async () => {
+  const { sm, fake } = setup();
+  const { sid } = await sm.start("fake", tmpdir(), { resumeId: RID });
+  fake.busy = true;
+  await sm.send(sid, "now", [], undefined, { force: true });
+  expect(fake.held).toBe(true);
+  expect(fake.notices).toHaveLength(1);
+  expect(fake.notices[0]).toContain("接管");
+  expect(fake.started).toHaveLength(1);
+});
+
+test("强制接管 (takeover) while a send waits lets that send through; interrupt cancels a waiting send", async () => {
+  const { sm, fake, controls } = setup();
+  const { sid } = await sm.start("fake", tmpdir(), { resumeId: RID });
+  fake.busy = true;
+  const sent = sm.send(sid, "queued");
+  await until(() => controls(sid).some((m) => m.t === "control" && !!m.waitingForTerminal), "queued");
+  await sm.takeover(sid);
+  await sent;
+  expect(fake.held).toBe(true);
+  await until(() => sm.state(sid) === "idle", "turn end");
+  expect(texts(await sm.sync(sid, 0))).toContain("queued");
+
+  const other = setup();
+  const s2 = (await other.sm.start("fake", tmpdir(), { resumeId: RID })).sid;
+  other.fake.busy = true;
+  const waiting = other.sm.send(s2, "never").catch((e) => e.code);
+  await until(() => other.controls(s2).some((m) => m.t === "control" && !!m.waitingForTerminal), "queued");
+  await other.sm.interrupt(s2);
+  expect(await waiting).toBe("bad_request");
+  expect(other.fake.held).toBe(false);
+  expect(other.fake.started).toHaveLength(0);
+  await until(() => !(other.controls(s2).at(-1) as any).waitingForTerminal, "queue cleared broadcast");
+  expect(other.controls(s2).at(-1)).toEqual({ t: "control", sid: s2, readOnly: { pid: 4242, by: "terminal", entrypoint: "cli" } });
+});
+
+test("while the terminal drives it, new transcript lines are pushed live to clients under the index epoch", async () => {
+  const { sm, fake, out } = setup();
+  const { sid } = await sm.start("fake", tmpdir(), { resumeId: RID });
+  const r = await sm.sync(sid, 0);
+  fake.write({ k: "user_text", text: "typed in terminal" }, { k: "text", text: "terminal answer" });
+  const evs = out.filter((m) => m.t === "event" && m.sid === sid) as Extract<AgentToPhone, { t: "event" }>[];
+  expect(evs.map((m) => [m.seq, m.ev, m.epoch])).toEqual([
+    [3, { k: "user_text", text: "typed in terminal" }, r.epoch],
+    [4, { k: "text", text: "terminal answer" }, r.epoch],
+  ]);
+  expect(sm.index().find((s) => s.sid === sid)!.lastSeq).toBe(4);
+  const again = await sm.sync(sid, 2);
+  expect(again.events.map((e) => e.seq)).toEqual([3, 4]);
+  expect(fake.historyReads).toHaveLength(0); // the follower's history, not a re-read per sync
+});
+
+test("a human typing into the terminal while harelay is idle hands control back: dormant, read-only, broadcast", async () => {
+  const { sm, fake, controls } = setup();
+  const { sid } = await sm.start("fake", tmpdir(), { resumeId: RID });
+  await sm.send(sid, "hi");
+  await until(() => sm.state(sid) === "idle", "turn end");
+  expect(fake.live().map((f) => f.history)).toEqual([false]); // watching for a human only
+  fake.humanTypes("my turn");
+  await until(() => sm.state(sid) === "dormant" && !fake.held, "takeback");
+  await until(() => !!(controls(sid).at(-1) as any)?.readOnly, "read-only broadcast");
+  expect(controls(sid).at(-1)).toEqual({ t: "control", sid, readOnly: { pid: 4242, by: "terminal", entrypoint: "cli" } });
+  const r = await sm.sync(sid, 0);
+  expect(r.readOnly).toBeDefined();
+  expect(texts(r)).toContain("my turn");
+  expect(fake.notices).toHaveLength(1); // no notice to the terminal: the human is there
+});
+
+test("a human typing into the terminal mid-way through harelay's turn: the turn finishes, then harelay goes dormant", async () => {
+  const { sm, fake, controls } = setup();
+  const { sid } = await sm.start("fake", tmpdir(), { resumeId: RID });
+  await sm.send(sid, "approve ls");
+  await until(() => sm.state(sid) === "waiting_approval", "approval");
+  fake.humanTypes("stop, I'm here");
+  await Bun.sleep(30);
+  expect(sm.state(sid)).toBe("waiting_approval"); // never cut short
+  expect(fake.held).toBe(true);
+  const ap = (await sm.sync(sid, 0)).pendingApprovals[0];
+  sm.approve(sid, ap.approvalId, "allow");
+  await until(() => sm.state(sid) === "dormant" && !fake.held, "dormant after turn_end");
+  await until(() => !!(controls(sid).at(-1) as any)?.readOnly, "read-only broadcast");
+  // a web send now waits for (or takes over from) the terminal again: last one to type wins
+  await sm.send(sid, "web again");
+  expect(fake.held).toBe(true);
 });
 
 test("a dead terminal leaves the session free: it starts and syncs as usual", async () => {
@@ -70,13 +238,16 @@ test("takeover notifies the terminal once, wakes harelay's harness and tells cli
   await sm.send(sid, "hi");
 });
 
-test("when the terminal takes the lease back, harelay turns read-only on the next send and says so", async () => {
+test("when the terminal takes the lease back from a shell, the next send says so and takes it over again", async () => {
   const { sm, fake, controls } = setup();
   const { sid } = await sm.start("fake", tmpdir(), { resumeId: RID });
   await sm.takeover(sid);
   fake.held = false; // `harelay lease take` in the terminal
-  expect(await code(sm.send(sid, "hi"))).toBe("read_only");
+  expect((await sm.sync(sid, 0)).readOnly).toMatchObject({ pid: 4242 });
   expect(controls(sid).at(-1)).toEqual({ t: "control", sid, readOnly: { pid: 4242, by: "terminal", entrypoint: "cli" } });
+  await sm.send(sid, "hi");
+  expect(fake.held).toBe(true);
+  expect(fake.notices).toHaveLength(2);
 });
 
 test("handback tells the terminal, puts harelay's harness to sleep and the view back to read-only; twice is a no-op", async () => {

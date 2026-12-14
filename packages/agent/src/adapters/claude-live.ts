@@ -29,7 +29,7 @@ export async function isLive(pid: number, procStart: unknown) {
 }
 
 /** The fields of ~/.claude/sessions/<pid>.json that harelay reads. */
-export interface ClaudeLiveRecord { pid: number; sessionId: string; procStart?: string; cwd?: string; entrypoint?: string; startedAt?: number; messagingSocketPath?: string }
+export interface ClaudeLiveRecord { pid: number; sessionId: string; procStart?: string; cwd?: string; entrypoint?: string; startedAt?: number; messagingSocketPath?: string; /** "busy" while a turn runs, "idle" between turns (2.1.3xx). */ status?: string }
 
 export const claudeSessionsDir = (env: Record<string, string | undefined> = process.env) =>
   join(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "sessions");

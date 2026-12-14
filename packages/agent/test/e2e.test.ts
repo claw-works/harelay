@@ -1081,7 +1081,7 @@ test("cancelling a group assignment before a disconnected worker returns never s
   throw Error("worker did not acknowledge cancellation");
 },12000);
 
-test("two clients on one terminal-driven session: both see the takeover, sends serialize, a second takeover is a no-op", async () => {
+test("two clients on one terminal-driven session: a send waits for the terminal's turn, both see it queue and flip, one notice", async () => {
   const a = await phone(), b = await phone(), home = makeHome("box-control");
   for (const p of [a, b]) {
     const { url, done } = startPairing(home);
@@ -1089,6 +1089,7 @@ test("two clients on one terminal-driven session: both see the takeover, sends s
     await done;
   }
   const fake = new ControlledFake(PROJ);
+  fake.busy = true; // the terminal is mid-turn
   const agent = new Agent(home, [fake], () => {});
   cleanup.push(() => agent.stop());
   await agent.start();
@@ -1097,18 +1098,21 @@ test("two clients on one terminal-driven session: both see the takeover, sends s
   for (const p of [a, b]) {
     const r = (await p.request(id, { t: "sync", sid, lastSeq: 0 })) as any;
     expect(r.readOnly).toMatchObject({ pid: 4242, by: "terminal" });
+    expect(r.events.map((e: any) => e.ev)).toEqual(fake.history);
   }
-  expect(((await b.request(id, { t: "send", sid, text: "hi" })) as any).code).toBe("read_only");
+  const sent = b.request(id, { t: "send", sid, text: "hi" });
+  for (const p of [a, b]) await p.waitFor((m) => m.msg.t === "control" && m.msg.sid === sid && !!m.msg.waitingForTerminal);
+  expect(fake.notices).toHaveLength(1); // the queued notice; the takeover sends no second one
   expect(fake.started).toHaveLength(0);
+  const waiting = (await a.request(id, { t: "sync", sid, lastSeq: 0 })) as any;
+  expect(waiting.waitingForTerminal).toMatchObject({ since: expect.any(Number) });
 
-  expect((await a.request(id, { t: "takeover", sid })).t).toBe("ok");
+  fake.busy = false; // its turn ended
+  expect((await sent).t).toBe("ok");
   for (const p of [a, b]) await p.waitFor((m) => m.msg.t === "control" && m.msg.sid === sid && !!m.msg.leased && !m.msg.readOnly);
-  expect((await b.request(id, { t: "takeover", sid })).t).toBe("ok");
+  for (const p of [a, b]) await p.waitFor(isEvent(sid, (ev) => ev.k === "text" && ev.text === "echo: hi"));
   expect(fake.notices).toHaveLength(1);
   expect(fake.started).toHaveLength(1);
-
-  // "approve" holds the turn open on an approval, so whichever send lands second finds it busy.
-  const replies = await Promise.all([a.request(id, { t: "send", sid, text: "approve ls" }), b.request(id, { t: "send", sid, text: "approve ls" })]);
-  expect(replies.map((r: any) => (r.t === "error" ? r.code : r.t)).sort()).toEqual(["busy", "ok"]);
-  for (const p of [a, b]) await p.waitFor(isEvent(sid, (ev) => ev.k === "approval_request"));
-});
+  expect((await a.request(id, { t: "takeover", sid })).t).toBe("ok"); // already held: no-op
+  expect(fake.notices).toHaveLength(1);
+}, 10000);

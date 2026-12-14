@@ -1,9 +1,10 @@
+import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import type {
   CanUseTool, EffortLevel, Options, PermissionMode, PermissionResult, Query, SDKUserMessage, getSessionMessages, listSessions, query,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { ApprovalLevel, ChatImage, ControlOwner, Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
-import { holdsLease, leaseToHarelay, leaseToTerminal, liveLease, processGroupOf, procStartOf } from "../control-lease";
+import { holdsLease, leaseToHarelay, leaseToTerminal, leaseToTyper, liveLease, processGroupOf, procStartOf } from "../control-lease";
 import { HarelayError, withTimeout } from "../errors";
 import { AsyncQueue } from "../util/async-queue";
 import { childEnv } from "../util/env";
@@ -11,7 +12,8 @@ import { assertClaudeSessionAvailable, claudeSessionsDir, liveClaudeSessions } f
 import { ClaudePeerNotifier, type ClaudeNotifier } from "./claude-peer";
 import { ClaudeProcessGroup, ownsClaudeProcessGroup } from "./claude-process";
 import { claudeKind, mapHistoryMessage, mapSdkMessage } from "./claude-map";
-import type { HarnessAdapter, HarnessSession, HarnessStart, SessionConfig } from "./types";
+import { claudeProjectsDir, findTranscript, isChatEntry, isHumanTurn, watchTranscript } from "./claude-transcript";
+import type { HarnessAdapter, HarnessSession, HarnessStart, SessionConfig, TranscriptFollow } from "./types";
 
 export interface ClaudeOptions {
   executable?: string; // config.claude.executable; default: the CLI bundled with the SDK
@@ -21,6 +23,10 @@ export interface ClaudeOptions {
   sessionsDir?: string;
   /** How takeover / handback reach the other live process; default its cross-session socket. */
   notifier?: ClaudeNotifier;
+  /** Claude Code's transcripts; default $CLAUDE_CONFIG_DIR/projects or ~/.claude/projects. */
+  projectsDir?: string;
+  /** How often a followed transcript is polled for new lines. */
+  transcriptPollMs?: number;
 }
 export interface ClaudeDeps { query?: typeof query; listSessions?: typeof listSessions; getSessionMessages?: typeof getSessionMessages; modelsTimeoutMs?: number } // test injection
 
@@ -109,7 +115,7 @@ export class ClaudeAdapter implements HarnessAdapter {
   private self() { return { pid: process.pid, procStart: procStartOf(process.pid) }; }
 
   /** Leases the conversation to this agent and tells the other live CLIs (fails closed); false = already held. */
-  async takeControl(resumeId: string, notice: string): Promise<boolean> {
+  async takeControl(resumeId: string, notice?: string): Promise<boolean> {
     const home = this.opts.leaseHome;
     if (!home) throw new HarelayError("bad_request", "这台工作机未启用控制权租约");
     return leaseToHarelay({ home, resumeId, agent: this.self(), others: await this.foreign(resumeId), notifier: this.notifier, notice });
@@ -120,6 +126,52 @@ export class ClaudeAdapter implements HarnessAdapter {
     const home = this.opts.leaseHome;
     if (!home) return false;
     return leaseToTerminal({ home, resumeId, agent: this.self(), others: await this.foreign(resumeId), notifier: this.notifier, notice });
+  }
+
+  async notifyControl(resumeId: string, notice: string): Promise<void> {
+    for (const r of await this.foreign(resumeId)) await this.notifier.notify(r, notice);
+  }
+
+  /** Claude Code marks its record "busy" while a turn runs; a CLI too old to say so counts as idle. */
+  async controlBusy(resumeId: string): Promise<boolean> {
+    return (await this.foreign(resumeId)).some((r) => r.status === "busy");
+  }
+
+  async yieldControl(resumeId: string): Promise<boolean> {
+    const home = this.opts.leaseHome;
+    if (!home) return false;
+    return leaseToTyper({ home, resumeId, agent: this.self(), others: await this.foreign(resumeId) });
+  }
+
+  /**
+   * History (getSessionMessages) as of now, then every later main-chain message from the transcript file, mapped the
+   * same way; messages already in the history are skipped by uuid. Assistant text arrives per finished content block:
+   * Claude Code writes no partial text to the transcript.
+   */
+  async followTranscript(cwd: string, resumeId: string, o: { history: boolean; onEvents: (evs: HarnessEvent[]) => void; onHuman: () => void; onError?: (e: unknown) => void }): Promise<TranscriptFollow> {
+    const dir = this.opts.projectsDir ?? claudeProjectsDir();
+    const locate = () => findTranscript(resumeId, cwd, dir);
+    const path = await locate();
+    const from = path ? await stat(path).then((st) => st.size, () => 0) : 0;
+    const seen = new Set<string>(), history: HarnessEvent[] = [];
+    if (o.history) {
+      for (const m of await (await this.sdk()).getSessionMessages(resumeId, { dir: cwd })) {
+        seen.add(m.uuid);
+        history.push(...mapHistoryMessage(m));
+      }
+    }
+    const watch = watchTranscript({
+      locate, from, pollMs: this.opts.transcriptPollMs, onError: o.onError,
+      onEntry: (e) => {
+        if (e.sessionId !== resumeId || (typeof e.uuid === "string" && seen.has(e.uuid))) return;
+        if (isHumanTurn(e, resumeId)) o.onHuman();
+        if (!isChatEntry(e)) return;
+        seen.add(e.uuid as string);
+        const evs = mapHistoryMessage({ type: e.type, uuid: e.uuid, session_id: resumeId, message: e.message, parent_tool_use_id: null } as Parameters<typeof mapHistoryMessage>[0]);
+        if (evs.length) o.onEvents(evs);
+      },
+    });
+    return { history, close: () => watch.close() };
   }
 
   async readHistory(cwd: string, resumeId: string) {

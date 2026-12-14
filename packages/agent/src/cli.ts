@@ -21,7 +21,8 @@ const USAGE = `usage: harelay <command>
   lease show <claude-session-id>            who controls a Claude conversation (harelay or a terminal)
   lease take <claude-session-id> [--pid N]  give control to the terminal Claude (default: its only live CLI)
   lease release <claude-session-id>         clear the lease
-  lease takeover <claude-session-id>        the running agent takes control; the terminal Claude is told to stay read-only
+  lease takeover <claude-session-id> [--force]  the running agent takes control; the terminal Claude is told to stay
+                                            read-only (refused while it is mid-turn unless --force; never interrupted)
   lease handback <claude-session-id>        give control back to the terminal Claude and tell it so
 env: HARELAY_HOME (default ~/.harelay)`;
 

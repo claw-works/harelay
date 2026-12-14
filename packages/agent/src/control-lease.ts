@@ -87,7 +87,9 @@ export function releaseLease(home: string, resumeId: string) {
 }
 
 /** What the other live CLI is told when harelay takes control / gives it back (sid: harelay's session id). */
-export const TAKEOVER_NOTICE = (sid: string) => `控制权已由 harelay 网页端接管（会话 ${sid}）。请停止修改文件、启动程序或操作角色，只做只读观察，直到收到交还通知。`;
+export const TAKEOVER_NOTICE = (sid: string) => `控制权已由 harelay 网页端接管（会话 ${sid}）。请停止修改文件、启动程序或操作角色，只做只读观察，直到收到交还通知，或终端里有人输入新消息（那时控制权自动回到终端）。`;
+/** Sent while a web message waits for the terminal's running turn: harelay takes over once that turn ends. */
+export const QUEUED_NOTICE = (sid: string) => `harelay 网页端有一条消息在排队（会话 ${sid}）。这一轮结束后控制权交给 harelay：请收尾当前操作，不要开始新的操作。`;
 export const HANDBACK_NOTICE = (sid: string) => `harelay 网页端已交还控制权（会话 ${sid}）。你可以恢复正常工作。`;
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -98,13 +100,14 @@ export interface AgentProc { pid: number; procStart?: string }
 /**
  * Leases the conversation to agent (by "harelay") and tells every CLI in `others` to stay read-only. Fails closed:
  * if a notice can't be delivered the previous lease is put back. false = agent already held it (nothing sent).
+ * notice undefined: the others were told already (a queued web message warned them), nothing is sent.
  */
-export async function leaseToHarelay(o: { home: string; resumeId: string; agent: AgentProc; others: ClaudeLiveRecord[]; notifier: ClaudeNotifier; notice: string }): Promise<boolean> {
+export async function leaseToHarelay(o: { home: string; resumeId: string; agent: AgentProc; others: ClaudeLiveRecord[]; notifier: ClaudeNotifier; notice?: string }): Promise<boolean> {
   if (await holdsLease(o.home, o.resumeId, o.agent.pid)) return false;
   const previous = readLease(o.home, o.resumeId);
   takeLease(o.home, o.resumeId, o.agent.pid, o.agent.procStart, "harelay");
   try {
-    for (const r of o.others) await o.notifier.notify(r, o.notice);
+    if (o.notice !== undefined) for (const r of o.others) await o.notifier.notify(r, o.notice);
   } catch (e) {
     if (previous) takeLease(o.home, o.resumeId, previous.owner_pid, previous.owner_procStart, previous.by);
     else releaseLease(o.home, o.resumeId);
@@ -122,6 +125,24 @@ export async function leaseToTerminal(o: { home: string; resumeId: string; agent
   const failed: string[] = [];
   for (const r of o.others) await o.notifier.notify(r, o.notice).catch((e) => failed.push(msg(e)));
   if (failed.length) throw new HarelayError("internal", `已交还，但未能通知终端：${failed.join("; ")}`);
+  return true;
+}
+
+/** The terminal CLI among `others` that should get the lease: the only entrypoint "cli" one, else the only one. */
+export function terminalOf(others: ClaudeLiveRecord[]): ClaudeLiveRecord | undefined {
+  const cli = others.filter((r) => r.entrypoint === "cli");
+  return cli.length === 1 ? cli[0] : others.length === 1 ? others[0] : undefined;
+}
+
+/**
+ * A human typed into the terminal while agent held the lease: the lease goes to that terminal (or is freed when it
+ * can't be told apart), without a notice — the human is there. false = agent did not hold it.
+ */
+export async function leaseToTyper(o: { home: string; resumeId: string; agent: AgentProc; others: ClaudeLiveRecord[] }): Promise<boolean> {
+  if (!(await holdsLease(o.home, o.resumeId, o.agent.pid))) return false;
+  const t = terminalOf(o.others);
+  if (t) takeLease(o.home, o.resumeId, t.pid, t.procStart, "terminal");
+  else releaseLease(o.home, o.resumeId);
   return true;
 }
 

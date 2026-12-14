@@ -584,16 +584,16 @@ export class Agent {
         this.queue.edit(checkId(m.sid), checkId(m.id), m.retry);
         return reply({ t: "ok", reqId: m.reqId });
       case "send":
-        await this.sessions.send(m.sid, m.text);
+        await this.sessions.send(m.sid, m.text, [], undefined, { force: m.force === true });
         return reply({ t: "ok", reqId: m.reqId });
       case "send_image":
         if (!isChatImage(m.image)) throw new HarelayError("bad_request", "图片格式无效或超过大小限制");
-        await this.sessions.send(m.sid, m.text, [m.image]);
+        await this.sessions.send(m.sid, m.text, [m.image], undefined, { force: m.force === true });
         return reply({ t: "ok", reqId: m.reqId });
       case "send_images":
         if (!Array.isArray(m.images) || !m.images.length || m.images.length > MAX_IMAGES_PER_MESSAGE || !m.images.every(isChatImage))
           throw new HarelayError("bad_request", "图片数量、格式或大小无效");
-        await this.sessions.send(m.sid, m.text, m.images);
+        await this.sessions.send(m.sid, m.text, m.images, undefined, { force: m.force === true });
         return reply({ t: "ok", reqId: m.reqId });
       case "interrupt":
         await this.sessions.interrupt(m.sid);

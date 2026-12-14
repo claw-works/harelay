@@ -74,6 +74,8 @@ export interface PendingApproval { approvalId: string; tool: string; input: unkn
 export interface SeqEvent { seq: number; ev: HarnessEvent }
 /** A live process outside harelay that drives the session's native conversation; harelay only reads it until "takeover". */
 export interface ControlOwner { pid: number; by: string; since?: number; entrypoint?: string }
+/** A web message waits for the terminal's running turn to end before harelay takes over; stillBusy: past the cap. */
+export interface TerminalWait { since: number; stillBusy?: boolean }
 
 export type WsRoot = { project: string } | { bot: string };
 export const MAX_FILE_PREVIEW_BYTES = 2 * 1024 * 1024;
@@ -156,9 +158,10 @@ export type PhoneToAgent = import("./library").LibraryRequest | import("./groups
   | { t: "handoff_start"; reqId: string; sid: string; id: string; harness: string; text: string }
   | { t: "enqueue"; reqId: string; sid: string; id: string; text: string; files?: string[]; images?: ChatImage[] }
   | { t: "queue_edit"; reqId: string; sid: string; id: string; retry: boolean }
-  | { t: "send"; reqId: string; sid: string; text: string }
-  | { t: "send_images"; reqId: string; sid: string; text: string; images: ChatImage[] }
-  | { t: "send_image"; reqId: string; sid: string; text: string; image: ChatImage }
+  // force: take control from a busy terminal at once instead of waiting for its turn (it is not interrupted)
+  | { t: "send"; reqId: string; sid: string; text: string; force?: boolean }
+  | { t: "send_images"; reqId: string; sid: string; text: string; images: ChatImage[]; force?: boolean }
+  | { t: "send_image"; reqId: string; sid: string; text: string; image: ChatImage; force?: boolean }
   | { t: "interrupt"; reqId: string; sid: string }
   | { t: "approval_response"; reqId: string; sid: string; approvalId: string; decision: Decision; message?: string; scope?: "session" } // scope: allow this request's key for the rest of the session
   | { t: "sync"; reqId: string; sid: string; lastSeq: number; limit?: number; before?: number }
@@ -200,9 +203,9 @@ export type AgentToPhone = import("./library").LibraryResponse | import("./group
   | { t: "index"; reqId: string; index: Index }
   | { t: "index_changed" }
   | { t: "event"; sid: string; seq: number; ev: HarnessEvent; epoch?: string }
-  | { t: "sync_reply"; reqId: string; sid: string; events: SeqEvent[]; pendingApprovals: PendingApproval[]; truncated: boolean; epoch?: string; hasEarlier?: boolean; readOnly?: ControlOwner; leased?: boolean }
+  | { t: "sync_reply"; reqId: string; sid: string; events: SeqEvent[]; pendingApprovals: PendingApproval[]; truncated: boolean; epoch?: string; hasEarlier?: boolean; readOnly?: ControlOwner; leased?: boolean; waitingForTerminal?: TerminalWait }
   /** Sent to every client when who drives a session changes: readOnly = another process does; leased = harelay holds the lease. */
-  | { t: "control"; sid: string; readOnly?: ControlOwner; leased?: boolean }
+  | { t: "control"; sid: string; readOnly?: ControlOwner; leased?: boolean; waitingForTerminal?: TerminalWait }
   | { t: "fs_entries"; reqId: string; entries: FsEntry[]; truncated: boolean }
   | { t: "fs_file"; reqId: string; content?: string; hash: string; size: number; binary: boolean }
   | { t: "fs_preview_chunk"; reqId: string; version: string; offset: number; size: number; data: string }

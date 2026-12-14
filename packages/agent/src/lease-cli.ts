@@ -29,9 +29,10 @@ export interface LeaseDeps { notifier?: ClaudeNotifier; agents?: () => Promise<A
  * the lease on every send and sync, so it follows without a restart.
  */
 export async function runLease(home: string, args: string[], pidFlag?: string, out = console.log, err = console.error, deps: LeaseDeps = {}): Promise<number> {
-  const [action, resumeId] = args;
+  const force = args.includes("--force");
+  const [action, resumeId] = args.filter((a) => a !== "--force");
   if (!resumeId || !ACTIONS.includes(action)) {
-    err("usage: harelay lease <show|take|release|takeover|handback> <claude-session-id> [--pid N]");
+    err("usage: harelay lease <show|take|release|takeover|handback> <claude-session-id> [--pid N] [--force]");
     return 2;
   }
   try { leasePath(home, resumeId); } catch (e) { err(e instanceof Error ? e.message : String(e)); return 2; }
@@ -48,6 +49,12 @@ export async function runLease(home: string, args: string[], pidFlag?: string, o
     const o = { home, resumeId, agent, others, notifier: deps.notifier ?? new ClaudePeerNotifier(sessionsDir) };
     try {
       if (action === "takeover") {
+        // Never mid-turn without --force: the web's own sends wait for the terminal's turn to end instead.
+        const busy = others.filter((r) => r.status === "busy");
+        if (busy.length && !force) {
+          err(`terminal Claude ${busy.map((r) => `pid ${r.pid}`).join(", ")} is in the middle of a turn; retry when it is idle, or pass --force (it is not interrupted)`);
+          return 1;
+        }
         const changed = await leaseToHarelay({ ...o, notice: TAKEOVER_NOTICE(sid) });
         out(changed ? `lease: harelay pid ${agent.pid}; notified ${others.map((r) => `pid ${r.pid}`).join(", ") || "no other Claude"}; harelay drives ${sid} from its next send`
           : `lease: harelay pid ${agent.pid} already holds it; nothing sent`);

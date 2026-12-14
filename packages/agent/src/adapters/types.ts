@@ -28,10 +28,23 @@ export interface HarnessAdapter {
    * Leases the session to this agent and sends `notice` to the other live process, which keeps running read-only.
    * Throws (and keeps the old lease) when the notice can't be delivered. false = already held, nothing sent.
    */
-  takeControl?(resumeId: string, notice: string): Promise<boolean>;
+  takeControl?(resumeId: string, notice?: string): Promise<boolean>;
+  /** Tells the other live process something without changing the lease (a queued web message). Throws when undelivered. */
+  notifyControl?(resumeId: string, notice: string): Promise<void>;
+  /** The other live process is in the middle of a turn. */
+  controlBusy?(resumeId: string): Promise<boolean>;
+  /** A human typed into the other process while this agent held the lease: hand it the lease, no notice. */
+  yieldControl?(resumeId: string): Promise<boolean>;
+  /**
+   * Follows the native transcript: history (when asked) is what it holds now; afterwards onEvents gets each new
+   * message's events and onHuman fires for each line a human typed into another process.
+   */
+  followTranscript?(cwd: string, resumeId: string, o: { history: boolean; onEvents: (evs: HarnessEvent[]) => void; onHuman: () => void; onError?: (e: unknown) => void }): Promise<TranscriptFollow>;
   /** Gives the lease back to the other live process and sends it `notice`. false = this agent did not hold it. */
   releaseControl?(resumeId: string, notice: string): Promise<boolean>;
 }
+
+export interface TranscriptFollow { history: HarnessEvent[]; close(): void }
 
 /**
  * Adapters emit content events only (text, tools, approvals, turn_end, error).
