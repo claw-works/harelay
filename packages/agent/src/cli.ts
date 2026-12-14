@@ -18,6 +18,9 @@ const USAGE = `usage: harelay <command>
   start                                     connect to the relay and serve sessions
   peers                                     list paired devices and their last activity (UTC)
   unpair <id-prefix|name>                   revoke a paired device
+  lease show <claude-session-id>            who controls a Claude conversation (harelay or a terminal)
+  lease take <claude-session-id> [--pid N]  give control to the terminal Claude (default: its only live CLI)
+  lease release <claude-session-id>         clear the lease
 env: HARELAY_HOME (default ~/.harelay)`;
 
 await ready;
@@ -86,7 +89,7 @@ switch (cmd) {
     process.exit(0);
   }
   case "start": {
-    const agent = new Agent(home, buildAdapters(loadConfig(home)));
+    const agent = new Agent(home, buildAdapters(loadConfig(home), process.env, home));
     console.log(`agent "${agent.config.name}" connecting to ${agent.config.relay} ...`);
     await agent.start().catch(e => die(e.message, 1));
     console.log(`online\nharnesses: ${(await agent.sessions.harnesses()).join(", ") || "(none available)"}`);
@@ -110,6 +113,10 @@ switch (cmd) {
       console.log(`${p.id.slice(0, 12)} ${p.name}：\ncreated：${new Date(p.pairedAt).toISOString()}\nlast active：${active}\n---`);
     }
     break;
+  }
+  case "lease": {
+    const { runLease } = await import("./lease-cli");
+    process.exit(await runLease(home, rest, flag("pid")));
   }
   case "unpair": {
     const key = rest[0];

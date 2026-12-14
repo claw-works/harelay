@@ -72,6 +72,8 @@ export interface SessionInfo { id: string; title: string; cwd: string; updatedAt
 export type LiveSession = IndexSession;
 export interface PendingApproval { approvalId: string; tool: string; input: unknown; reason?: string; kind?: ApprovalKind; key?: string }
 export interface SeqEvent { seq: number; ev: HarnessEvent }
+/** A live process outside harelay that drives the session's native conversation; harelay only reads it until "takeover". */
+export interface ControlOwner { pid: number; by: string; since?: number; entrypoint?: string }
 
 export type WsRoot = { project: string } | { bot: string };
 export const MAX_FILE_PREVIEW_BYTES = 2 * 1024 * 1024;
@@ -161,6 +163,8 @@ export type PhoneToAgent = import("./library").LibraryRequest | import("./groups
   | { t: "approval_response"; reqId: string; sid: string; approvalId: string; decision: Decision; message?: string; scope?: "session" } // scope: allow this request's key for the rest of the session
   | { t: "sync"; reqId: string; sid: string; lastSeq: number; limit?: number; before?: number }
   | { t: "close_session"; reqId: string; sid: string }
+  | { t: "takeover"; reqId: string; sid: string }
+  | { t: "handback"; reqId: string; sid: string }
   | { t: "fs_list"; reqId: string; root: WsRoot; path: string }
   | { t: "fs_read"; reqId: string; root: WsRoot; path: string; preview?: PreviewRange }
   | { t: "fs_write"; reqId: string; root: WsRoot; path: string; content: string; baseHash?: string }
@@ -170,7 +174,7 @@ export type PhoneToAgent = import("./library").LibraryRequest | import("./groups
 export type ErrorCode =
   | "bad_request" | "bad_cwd" | "busy" | "harness_unavailable" | "no_session"
   | "session_dead" | "no_approval" | "resume_unsupported" | "resume_failed" | "not_found" | "pair_rejected" | "internal"
-  | "forbidden" | "conflict" | "too_large" | "not_git";
+  | "forbidden" | "conflict" | "too_large" | "not_git" | "read_only";
 
 export type AgentToPhone = import("./library").LibraryResponse | import("./groups").GroupResponse
   | { t: "transfer_template_details"; reqId: string; draft: TransferDraft }
@@ -196,7 +200,9 @@ export type AgentToPhone = import("./library").LibraryResponse | import("./group
   | { t: "index"; reqId: string; index: Index }
   | { t: "index_changed" }
   | { t: "event"; sid: string; seq: number; ev: HarnessEvent; epoch?: string }
-  | { t: "sync_reply"; reqId: string; sid: string; events: SeqEvent[]; pendingApprovals: PendingApproval[]; truncated: boolean; epoch?: string; hasEarlier?: boolean }
+  | { t: "sync_reply"; reqId: string; sid: string; events: SeqEvent[]; pendingApprovals: PendingApproval[]; truncated: boolean; epoch?: string; hasEarlier?: boolean; readOnly?: ControlOwner; leased?: boolean }
+  /** Sent to every client when who drives a session changes: readOnly = another process does; leased = harelay holds the lease. */
+  | { t: "control"; sid: string; readOnly?: ControlOwner; leased?: boolean }
   | { t: "fs_entries"; reqId: string; entries: FsEntry[]; truncated: boolean }
   | { t: "fs_file"; reqId: string; content?: string; hash: string; size: number; binary: boolean }
   | { t: "fs_preview_chunk"; reqId: string; version: string; offset: number; size: number; data: string }

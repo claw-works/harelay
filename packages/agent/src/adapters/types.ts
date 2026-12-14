@@ -1,4 +1,4 @@
-import type { ApprovalLevel, ChatImage, Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
+import type { ApprovalLevel, ChatImage, ControlOwner, Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
 
 /** Model and approval level of a session; model undefined = the harness's own default. */
 export interface SessionConfig { model?: string; effort?: string; approval?: ApprovalLevel }
@@ -17,6 +17,20 @@ export interface HarnessAdapter {
   models?(context?: ModelContext): Promise<ModelInfo[]>;
   /** Releases child processes; called by Agent.stop() after sessions are closed. */
   shutdown?(): Promise<void> | void;
+  /**
+   * Another live process (not one this agent spawned) drives this native session and this agent does not hold its
+   * control lease: harelay must not start or send, only read. undefined = harelay may drive it.
+   */
+  controlOwner?(resumeId: string): Promise<ControlOwner | undefined>;
+  /** This agent holds the session's control lease. */
+  holdsControl?(resumeId: string): Promise<boolean>;
+  /**
+   * Leases the session to this agent and sends `notice` to the other live process, which keeps running read-only.
+   * Throws (and keeps the old lease) when the notice can't be delivered. false = already held, nothing sent.
+   */
+  takeControl?(resumeId: string, notice: string): Promise<boolean>;
+  /** Gives the lease back to the other live process and sends it `notice`. false = this agent did not hold it. */
+  releaseControl?(resumeId: string, notice: string): Promise<boolean>;
 }
 
 /**

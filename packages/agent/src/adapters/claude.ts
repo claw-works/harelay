@@ -2,16 +2,26 @@ import { tmpdir } from "node:os";
 import type {
   CanUseTool, EffortLevel, Options, PermissionMode, PermissionResult, Query, SDKUserMessage, getSessionMessages, listSessions, query,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { ApprovalLevel, ChatImage, Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
-import { withTimeout } from "../errors";
+import type { ApprovalLevel, ChatImage, ControlOwner, Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
+import { holdsLease, liveLease, processGroupOf, procStartOf, readLease, releaseLease, takeLease } from "../control-lease";
+import { HarelayError, withTimeout } from "../errors";
 import { AsyncQueue } from "../util/async-queue";
 import { childEnv } from "../util/env";
-import { assertClaudeSessionAvailable } from "./claude-live";
-import { ClaudeProcessGroup } from "./claude-process";
+import { assertClaudeSessionAvailable, claudeSessionsDir, liveClaudeSessions } from "./claude-live";
+import { ClaudePeerNotifier, type ClaudeNotifier } from "./claude-peer";
+import { ClaudeProcessGroup, ownsClaudeProcessGroup } from "./claude-process";
 import { claudeKind, mapHistoryMessage, mapSdkMessage } from "./claude-map";
 import type { HarnessAdapter, HarnessSession, HarnessStart, SessionConfig } from "./types";
 
-export interface ClaudeOptions { executable?: string } // config.claude.executable; default: the CLI bundled with the SDK
+export interface ClaudeOptions {
+  executable?: string; // config.claude.executable; default: the CLI bundled with the SDK
+  /** HARELAY_HOME; control leases live in <leaseHome>/lease/. Without it harelay can't take over a live session. */
+  leaseHome?: string;
+  /** Claude Code's live-process records; default $CLAUDE_CONFIG_DIR/sessions or ~/.claude/sessions. */
+  sessionsDir?: string;
+  /** How takeover / handback reach the other live process; default its cross-session socket. */
+  notifier?: ClaudeNotifier;
+}
 export interface ClaudeDeps { query?: typeof query; listSessions?: typeof listSessions; getSessionMessages?: typeof getSessionMessages; modelsTimeoutMs?: number } // test injection
 
 type Sdk = Required<Omit<ClaudeDeps, "modelsTimeoutMs">>;
@@ -71,6 +81,65 @@ export class ClaudeAdapter implements HarnessAdapter {
     return list.map((s) => ({ id: s.sessionId, title: s.customTitle || s.summary || s.firstPrompt || s.sessionId, cwd: s.cwd ?? cwd ?? "", updatedAt: s.lastModified }));
   }
 
+  private get sessionsDir() { return this.opts.sessionsDir ?? claudeSessionsDir(); }
+  private get notifier() { return this.opts.notifier ?? new ClaudePeerNotifier(this.sessionsDir); }
+
+  /** Live CLIs of this conversation that this agent did not spawn (a reparented CLI in one of our groups is ours). */
+  private async foreign(resumeId: string) {
+    return (await liveClaudeSessions(resumeId, this.sessionsDir)).filter((r) => {
+      const pgid = processGroupOf(r.pid);
+      return pgid === undefined || !ownsClaudeProcessGroup(pgid);
+    });
+  }
+
+  async holdsControl(resumeId: string) {
+    return !!this.opts.leaseHome && await holdsLease(this.opts.leaseHome, resumeId);
+  }
+
+  async controlOwner(resumeId: string): Promise<ControlOwner | undefined> {
+    const foreign = await this.foreign(resumeId);
+    if (!foreign.length || await this.holdsControl(resumeId)) return undefined;
+    const lease = this.opts.leaseHome ? await liveLease(this.opts.leaseHome, resumeId) : undefined;
+    const r = foreign.find((f) => f.pid === lease?.owner_pid) ?? foreign[0];
+    const leased = lease?.owner_pid === r.pid;
+    return { pid: r.pid, by: leased ? lease.by : "terminal", ...(leased ? { since: lease.since } : {}),
+      ...(typeof r.entrypoint === "string" ? { entrypoint: r.entrypoint.slice(0, 40) } : {}) };
+  }
+
+  /**
+   * Leases the conversation to this agent and tells every other live CLI of it to stay read-only. Fails closed: if a
+   * notice can't be delivered the previous lease is put back. false = this agent already held it (nothing sent).
+   */
+  async takeControl(resumeId: string, notice: string): Promise<boolean> {
+    const home = this.opts.leaseHome;
+    if (!home) throw new HarelayError("bad_request", "这台工作机未启用控制权租约");
+    if (await holdsLease(home, resumeId)) return false;
+    const previous = readLease(home, resumeId);
+    takeLease(home, resumeId, process.pid, procStartOf(process.pid), "harelay");
+    try {
+      for (const r of await this.foreign(resumeId)) await this.notifier.notify(r, notice);
+    } catch (e) {
+      if (previous) takeLease(home, resumeId, previous.owner_pid, previous.owner_procStart, previous.by);
+      else releaseLease(home, resumeId);
+      throw new HarelayError("internal", `未能通知终端，未接管：${msg(e)}`);
+    }
+    return true;
+  }
+
+  /** Hands the lease to the other live CLI (or frees it) and tells it so. false = this agent did not hold it. */
+  async releaseControl(resumeId: string, notice: string): Promise<boolean> {
+    const home = this.opts.leaseHome;
+    if (!home || !(await holdsLease(home, resumeId))) return false;
+    const foreign = await this.foreign(resumeId);
+    if (foreign.length === 1) takeLease(home, resumeId, foreign[0].pid, foreign[0].procStart, "terminal");
+    else releaseLease(home, resumeId);
+    // Control is back with the terminal either way; a lost notice only means its model hasn't heard yet.
+    const failed: string[] = [];
+    for (const r of foreign) await this.notifier.notify(r, notice).catch((e) => failed.push(msg(e)));
+    if (failed.length) throw new HarelayError("internal", `已交还，但未能通知终端：${failed.join("; ")}`);
+    return true;
+  }
+
   async readHistory(cwd: string, resumeId: string) {
     return (await (await this.sdk()).getSessionMessages(resumeId, {dir:cwd})).flatMap(mapHistoryMessage);
   }
@@ -84,7 +153,8 @@ export class ClaudeAdapter implements HarnessAdapter {
       } catch (e) {
         history.push({ k: "error", message: `could not load Claude history: ${msg(e)}` });
       }
-      await assertClaudeSessionAvailable(resumeId);
+      // After a takeover the terminal keeps running; it is the lease that makes it read-only.
+      if (!(this.opts.leaseHome && await holdsLease(this.opts.leaseHome, resumeId))) await assertClaudeSessionAvailable(resumeId, this.sessionsDir);
     }
     startSignal?.throwIfAborted(); // history may finish after a timed-out resume was retried
     const session = new ClaudeSession(sdk.query, {
