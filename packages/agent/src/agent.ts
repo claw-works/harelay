@@ -4,7 +4,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   PeerCrypto, RelayClient,
-  type AgentToPhone, type Bot, type DeviceId, type Identity, type Index, type IndexSession, type PhoneToAgent, type Project, type Transfer, type TransferReceipt,
+  type AgentToPhone, type Bot, type DeviceId, type Identity, type LibraryFile, type Index, type IndexSession, type PhoneToAgent, type Project, type Transfer, type TransferReceipt,
 } from "@harelay/protocol";
 import type { HarnessAdapter } from "./adapters/types";
 import { HarelayError } from "./errors";
@@ -314,6 +314,11 @@ export class Agent {
     return { sid };
   }
 
+  private librarySource(file: LibraryFile) {
+    const src = file.sid && this.registry.session(file.sid);
+    if (src) { file.sourceTitle = src.title; file.sourceArchived = src.archived; file.task = src.automation; }
+  }
+
   private async handle(from: DeviceId, m: PhoneToAgent): Promise<void> {
     const reply = (r: AgentToPhone) => this.send(from, r);
     switch (m.t) {
@@ -323,8 +328,11 @@ export class Agent {
         return reply({t:"library_offset",reqId:m.reqId,offset:this.queue.library.chunk(from,m.id,m.offset,m.data)});
       case "library_finish":
         return reply({t:"library_file",reqId:m.reqId,file:this.queue.library.finish(from,m.id,m.folder)});
-      case "library_browse":
-        return reply({t:"library_directory",reqId:m.reqId,...this.queue.library.browse(m.folder,m.after,m.kind)});
+      case "library_browse": {
+        const page = this.queue.library.browse(m.folder,m.after,m.kind);
+        for (const entry of page.entries) if (entry.type === "file") this.librarySource(entry.file);
+        return reply({t:"library_directory",reqId:m.reqId,...page});
+      }
       case "library_manage":
         this.queue.library.manage(m.operation);
         return reply({t:"ok",reqId:m.reqId});
@@ -332,10 +340,7 @@ export class Agent {
         return reply({t:"library_data",reqId:m.reqId,data:this.queue.library.read(m.id,m.offset,m.sid)});
       case "library_list": {
         const page = this.queue.library.list(m.kind,m.project,m.sid,m.before);
-        for (const f of page.files) {
-          const src = f.sid && this.registry.session(f.sid);
-          if (src) { f.sourceTitle = src.title; f.sourceArchived = src.archived; f.task = src.automation; }
-        }
+        for (const file of page.files) this.librarySource(file);
         return reply({t:"library_page",reqId:m.reqId,...page});
       }
       case "library_detach": {
