@@ -367,3 +367,30 @@ test("read-only state comes from sync replies and control broadcasts, and surviv
   s.applyControl("A", { sid: "s1", readOnly: owner });
   expect(s.sessions.value[k]).toMatchObject({ readOnly: owner, leased: undefined });
 });
+
+test("a queued send's wait for the terminal comes from control broadcasts and sync replies", () => {
+  const s = setup();
+  s.applyAgentInfo("A", info([{ sid: "s1", state: "idle", resumeId: "R1" }]));
+  const k = sessionKey("A", "s1"), owner = { pid: 4242, by: "terminal" };
+  s.applyControl("A", { sid: "s1", readOnly: owner, waitingForTerminal: { since: 5 } });
+  expect(s.sessions.value[k].waitingForTerminal).toEqual({ since: 5 });
+  s.applyAgentInfo("A", info([{ sid: "s1", state: "idle", resumeId: "R1" }]));
+  expect(s.sessions.value[k].waitingForTerminal).toEqual({ since: 5 });
+  s.applySync("A", { t: "sync_reply", reqId: "r", sid: "s1", truncated: false, pendingApprovals: [], events: [], readOnly: owner, waitingForTerminal: { since: 5, stillBusy: true } });
+  expect(s.sessions.value[k].waitingForTerminal).toEqual({ since: 5, stillBusy: true });
+  s.applyControl("A", { sid: "s1", leased: true });
+  expect(s.sessions.value[k]).toMatchObject({ readOnly: undefined, leased: true, waitingForTerminal: undefined });
+});
+
+test("a read-only transcript under the index's epoch survives index refreshes and takes live-tailed events", () => {
+  // The reply epoch must equal the index epoch: a "-ro" epoch made each index refresh reset the view to loading.
+  const s = setup(), k = sessionKey("A", "s1");
+  const listed = () => ({ ...info([{ sid: "s1", state: "idle", resumeId: "R1", lastSeq: 2 }]), liveSessions: info([{ sid: "s1", state: "idle", resumeId: "R1", lastSeq: 2 }]).liveSessions.map((l) => ({ ...l, epoch: "E1" })) });
+  s.applyAgentInfo("A", listed());
+  s.applySync("A", { t: "sync_reply", reqId: "r", sid: "s1", truncated: false, pendingApprovals: [], epoch: "E1",
+    events: [{ seq: 1, ev: { k: "user_text", text: "from terminal" } }, { seq: 2, ev: { k: "text", text: "reply" } }], readOnly: { pid: 1, by: "terminal" } });
+  s.applyAgentInfo("A", listed());
+  expect(s.sessions.value[k]).toMatchObject({ transcriptStatus: "ready", lastSeq: 2 });
+  expect(s.applyEvent("A", { ...ev("s1", 3, { k: "text", text: "tailed" }), epoch: "E1" })).toBe("ok");
+  expect(s.sessions.value[k].lastSeq).toBe(3);
+});
