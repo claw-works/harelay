@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import type {
-  AgentToPhone, ApprovalKind, ApprovalLevel, ChatImage, Decision, HarnessEvent, IndexSession, ModelInfo, PendingApproval, SeqEvent, SessionRecord, SessionState,
+  AgentToPhone, ApprovalKind, ControlOwner, ApprovalLevel, ChatImage, Decision, HarnessEvent, IndexSession, ModelInfo, PendingApproval, SeqEvent, SessionRecord, SessionState,
 } from "@harelay/protocol";
 import type { AutomationServer, HarnessAdapter, HarnessSession, ModelContext } from "./adapters/types";
 import { clampEvent } from "./clamp";
@@ -17,6 +17,9 @@ import { RingBuffer } from "./ring-buffer";
 export { HarelayError };
 
 const DEFAULT_TITLE = "新会话";
+const READ_ONLY = "终端持有控制权；点“接管”后再发";
+const TAKEOVER = (sid: string) => `控制权已由 harelay 网页端接管（会话 ${sid}）。请停止修改文件、启动程序或操作角色，只做只读观察，直到收到交还通知。`;
+const HANDBACK = (sid: string) => `harelay 网页端已交还控制权（会话 ${sid}）。你可以恢复正常工作。`;
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** Kinds each level lets through without asking (spec §2). */
 const AUTO: Record<ApprovalLevel, ApprovalKind[]> = { normal: [], read: ["read"], trust: ["read", "edit"], yolo: ["read", "edit", "exec", "other"] };
@@ -41,6 +44,8 @@ interface Live {
   replaying?: boolean;
   bufferingPage?: boolean;
   flushDeltas?: () => void;
+  /** The control state last announced to clients (JSON), so a change is broadcast once. */
+  control?: string;
 }
 
 export interface SessionManagerOptions {
@@ -71,6 +76,9 @@ export interface SessionManagerOptions {
 type SessionUpdate = { title?: string; archived?: boolean; model?: string; effort?: string; approval?: ApprovalLevel };
 
 export interface StartOptions { handoffId?: string; resumeId?: string; projectId?: string; botId?: string; instructions?: string; sid?: string; model?: string; effort?: string; approval?: ApprovalLevel }
+
+/** One page of a session's events; readOnly: another process drives it (events come from its transcript). */
+export type SyncResult = { events: SeqEvent[]; truncated: boolean; pendingApprovals: PendingApproval[]; epoch: string; hasEarlier?: boolean; readOnly?: ControlOwner; leased?: boolean };
 
 export class SessionManager {
   private sessions = new Map<string, Live>();
@@ -228,7 +236,9 @@ export class SessionManager {
   private async doStart(harness: string, cwd: string, opts: StartOptions): Promise<{ sid: string }> {
     const { resumeId, projectId, botId, sid } = opts;
     if (sid !== undefined) {
-      await this.wake(sid);
+      // Another process drives it: open it read-only instead of failing (the phone shows "接管").
+      const rec = this.reg.session(sid);
+      if (!(this.leased(rec) && await this.owner(rec))) await this.wake(sid);
       return { sid };
     }
     const a = this.adapter(harness);
@@ -244,7 +254,7 @@ export class SessionManager {
       const known = this.reg.sessions().find((r) => r.harness === harness && r.resumeId === resumeId);
       if (known) {
         if (known.archived) await this.update(known.id, { archived: false });
-        await this.wake(known.id);
+        if (!(this.leased(known) && await this.owner(known))) await this.wake(known.id);
         return { sid: known.id };
       }
     }
@@ -258,6 +268,12 @@ export class SessionManager {
       id: crypto.randomUUID(), harness, cwd, projectId, botId, ...(opts.handoffId ? {handoffId: opts.handoffId} : {}), title: DEFAULT_TITLE, resumeId, createdAt: now, updatedAt: now,
       ...(model ? { model } : {}), ...(opts.effort ? { effort: opts.effort } : {}), ...(approval ? { approval } : {}),
     };
+    if (this.leased(rec) && await this.owner(rec)) {
+      // A terminal still runs this conversation: list it dormant and read-only until the user takes it over.
+      this.reg.upsertSession(rec);
+      this.sessions.set(rec.id, this.dormant(rec.id));
+      return { sid: rec.id };
+    }
     const session = await this.launch(a, rec, realCwd, opts.instructions);
     // Recorded only once the harness is up, so a failed start leaves nothing behind.
     this.reg.upsertSession(rec);
@@ -332,6 +348,7 @@ export class SessionManager {
     const rec = this.reg.session(l.sid);
     if (!rec) throw new HarelayError("no_session", `no session ${l.sid}`);
     const cwd = this.checkCwd(rec.cwd); // the directory may have been swapped for a symlink since the session was created
+    if (this.leased(rec) && await this.owner(rec)) throw new HarelayError("read_only", READ_ONLY);
     let session: HarnessSession;
     try {
       await l.closing;
@@ -449,6 +466,10 @@ export class SessionManager {
   }
 
   private async dispatch(sid: string, text: string, images: ChatImage[], onDispatch?: () => void) {
+    // Checked on every send: a terminal can take the lease back while harelay's own harness is still up.
+    // Harnesses without control leases skip the await, so a close() right after send() still sees the wake.
+    const rec0 = this.reg.session(sid);
+    if (this.leased(rec0) && await this.owner(rec0)) throw new HarelayError("read_only", READ_ONLY);
     const waking = this.waking.get(sid);
     if (waking) await waking;
     else if (this.get(sid).state === "dormant") await this.wake(sid);
@@ -494,8 +515,91 @@ export class SessionManager {
     if (l.pending.size === 0) this.setState(l, "running");
   }
 
-  async sync(sid: string, lastSeq: number, maxBytes = 512 * 1024, page: { limit?: number; before?: number } = {}) {
+  /**
+   * The live process outside harelay that controls this session's native conversation, if harelay doesn't hold its
+   * lease; undefined = harelay may start and send. A failed check counts as free (the adapter's own start guard remains).
+   */
+  private async owner(rec: SessionRecord | undefined): Promise<ControlOwner | undefined> {
+    return (await this.control(rec)).readOnly;
+  }
+
+  /** readOnly: who else drives it; leased: harelay holds the lease. Every change is broadcast to all clients. */
+  /** The session's harness can be driven by another process too (it has control leases). */
+  private leased(rec: SessionRecord | undefined): rec is SessionRecord & { resumeId: string } {
+    return !!rec?.resumeId && !!this.adapters.get(rec.harness)?.controlOwner;
+  }
+
+  private async control(rec: SessionRecord | undefined): Promise<{ readOnly?: ControlOwner; leased?: boolean }> {
+    if (!this.leased(rec)) return {};
+    const a = this.adapters.get(rec.harness)!;
+    let c: { readOnly?: ControlOwner; leased?: boolean };
+    try {
+      const readOnly = await a.controlOwner!(rec.resumeId), leased = await a.holdsControl?.(rec.resumeId);
+      c = { ...(readOnly ? { readOnly } : {}), ...(leased ? { leased } : {}) };
+    } catch (e) { this.onError(e); return {}; }
+    const l = this.sessions.get(rec.id), key = JSON.stringify([c.readOnly?.pid, c.readOnly?.by, !!c.leased]);
+    if (l && l.control !== key) {
+      // The first look only records the state: clients learn it from their sync reply.
+      const announce = l.control !== undefined || !!c.readOnly || !!c.leased;
+      l.control = key;
+      if (announce) {
+        try { this.broadcast({ t: "control", sid: rec.id, ...c }); } catch (e) { this.onError(e); }
+      }
+    }
+    return c;
+  }
+
+  /**
+   * Makes harelay the controller of a session another process drives. Nothing is stopped: the other process keeps
+   * running and is told (over its cross-session socket) to stay read-only. Idempotent: when harelay already holds the
+   * lease nothing is sent again. Harelay restarts its own harness so it resumes the latest transcript.
+   */
+  takeover(sid: string): Promise<void> {
+    return this.inOrder(sid, async () => {
+      const l = this.get(sid), rec = this.reg.session(sid);
+      if (!rec?.resumeId) throw new HarelayError("bad_request", "这个会话还没有原生会话记录，无需接管");
+      const a = this.adapter(rec.harness);
+      if (!a.takeControl) throw new HarelayError("bad_request", `${rec.harness} 不支持接管`);
+      const was = await this.owner(rec);
+      if (was && l.session && l.state !== "idle" && l.state !== "dead") throw new HarelayError("busy", "a turn is already running; wait or interrupt");
+      await a.takeControl(rec.resumeId, TAKEOVER(sid));
+      if (was) {
+        // Our ring (and any idle harness) predate the other side's turns: start over from the transcript.
+        await this.waking.get(sid)?.catch(() => {});
+        await this.toDormant(l);
+        if (this.sessions.get(sid) === l) this.sessions.set(sid, { ...this.dormant(sid), control: l.control });
+      }
+      await this.control(rec);
+      await this.wake(sid);
+    });
+  }
+
+  /** Gives control back to the other live process: tells it so and puts harelay's own harness to sleep. */
+  handback(sid: string): Promise<void> {
+    return this.inOrder(sid, async () => {
+      const l = this.get(sid), rec = this.reg.session(sid);
+      if (!rec?.resumeId) throw new HarelayError("bad_request", "这个会话还没有原生会话记录");
+      const a = this.adapter(rec.harness);
+      if (!a.releaseControl) throw new HarelayError("bad_request", `${rec.harness} 不支持交还`);
+      if (!(await a.holdsControl?.(rec.resumeId))) return; // nothing to hand back (a second client, or never taken)
+      if (l.state === "running" || l.state === "waiting_approval") throw new HarelayError("busy", "a turn is already running; wait or interrupt");
+      await this.waking.get(sid)?.catch(() => {});
+      await this.toDormant(l);
+      try { await a.releaseControl(rec.resumeId, HANDBACK(sid)); } finally { await this.control(rec); }
+    });
+  }
+
+  async sync(sid: string, lastSeq: number, maxBytes = 512 * 1024, page: { limit?: number; before?: number } = {}): Promise<SyncResult> {
     const d = this.get(sid);
+    const rec = this.reg.session(sid), { readOnly: owner, leased } = this.leased(rec) ? await this.control(rec) : {};
+    if (owner && rec?.resumeId) {
+      // Read-only: show the native transcript as it is now, without starting a harness. Its own epoch keeps these seqs
+      // apart from the live ring's.
+      const a = this.adapter(rec.harness);
+      const ring = new RingBuffer<HarnessEvent>(this.bufferSize);
+      for (const ev of (await a.readHistory?.(rec.cwd, rec.resumeId)) ?? []) ring.push(clampEvent(ev));
+      return { ...this.slice(ring, [], `${d.epoch}-ro`, lastSeq, maxBytes, page), readOnly: owner };
+    }
     // Only an empty ring needs the harness's replay; otherwise reading must not respawn a closed harness.
     if (d.state === "dormant" && d.ring.lastSeq === 0) {
       // A paged reader will receive the requested suffix after wake. Keep replay out of the live stream.
@@ -505,8 +609,12 @@ export class SessionManager {
       await this.waking.get(sid);
     }
     const l = this.get(sid);
-    const r = l.ring.since(Math.floor(Number(lastSeq) || 0), page.before, page.limit);
-    let pendingApprovals = page.before === undefined ? [...l.pending.values()] : [];
+    return { ...this.slice(l.ring, [...l.pending.values()], l.epoch, lastSeq, maxBytes, page), ...(leased ? { leased } : {}) };
+  }
+
+  private slice(ring: RingBuffer<HarnessEvent>, pending: PendingApproval[], epoch: string, lastSeq: number, maxBytes: number, page: { limit?: number; before?: number }) {
+    const r = ring.since(Math.floor(Number(lastSeq) || 0), page.before, page.limit);
+    let pendingApprovals = page.before === undefined ? pending : [];
     if (Buffer.byteLength(JSON.stringify(pendingApprovals)) > maxBytes / 2) {
       pendingApprovals = pendingApprovals.map((p) => ({
         ...p, input: { truncated: true, preview: (JSON.stringify(p.input) ?? "").slice(0, 1024) },
@@ -523,8 +631,8 @@ export class SessionManager {
     }
     if (from > 0) truncated = true;
     const events = r.events.slice(from);
-    return { events, truncated, pendingApprovals, epoch: l.epoch,
-      ...(page.limit && { hasEarlier: events.length > 0 && events[0].seq > l.ring.firstSeq }) };
+    return { events, truncated, pendingApprovals, epoch,
+      ...(page.limit && { hasEarlier: events.length > 0 && events[0].seq > ring.firstSeq }) };
   }
 
   /** Closes the harness process; the session goes back to dormant (archive is what hides it). */

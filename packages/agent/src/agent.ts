@@ -611,6 +611,12 @@ export class Agent {
       case "close_session":
         await this.sessions.close(m.sid);
         return reply({ t: "ok", reqId: m.reqId });
+      case "takeover":
+        await this.sessions.takeover(m.sid);
+        return reply({ t: "ok", reqId: m.reqId });
+      case "handback":
+        await this.sessions.handback(m.sid);
+        return reply({ t: "ok", reqId: m.reqId });
       case "fs_list":
         return reply({ t: "fs_entries", reqId: m.reqId, ...(await this.workspace.list(m.root, m.path)) });
       case "fs_read":
