@@ -121,7 +121,8 @@ export class SessionManager {
   private reap() {
     const cutoff = Date.now() - this.idleMs;
     for (const l of this.sessions.values()) {
-      if (l.session && l.state === "idle" && l.pending.size === 0 && l.idleSince < cutoff) void this.toDormant(l).catch(() => {});
+      if (l.state !== "idle" || l.pending.size || l.idleSince >= cutoff || this.controls.has(l.sid) || this.waking.has(l.sid)) continue;
+      if (l.session && !l.session.keepAliveWhileIdle) void this.toDormant(l).catch(this.onError);
     }
   }
 

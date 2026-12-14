@@ -102,6 +102,24 @@ test("multiple photos become ordered native SDK image blocks in one turn without
   ] } });
 });
 
+test("native cron snapshots keep Claude awake until cleared; live background work is independent", async () => {
+  const background = (tasks: unknown[]) => ({ type: "system", subtype: "background_tasks_changed", tasks });
+  const end = { type: "result", subtype: "success", session_id: SID };
+  const f = fake([[background([{ task_id: "a" }]), end], [background([{ task_id: "watch", ambient: true }]), end]]);
+  s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/work" });
+  const stop = f.calls[0].options.hooks.Stop[0].hooks[0];
+  expect(s.keepAliveWhileIdle).toBe(false);
+  await stop({ hook_event_name: "Stop", session_crons: [{ id: "job" }] });
+  expect(s.keepAliveWhileIdle).toBe(true);
+  s.send("run a task");
+  await until(s, "turn_end");
+  await stop({ hook_event_name: "Stop", session_crons: [] });
+  expect(s.keepAliveWhileIdle).toBe(true);
+  s.send("task finished");
+  await until(s, "turn_end");
+  expect(s.keepAliveWhileIdle).toBe(false);
+});
+
 test("plain chat streams text and resolves resumeId from the first message", async () => {
   const f = fake(CHAT);
   s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/work" });

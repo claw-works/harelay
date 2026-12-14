@@ -111,6 +111,10 @@ class ClaudeSession implements HarnessSession {
   private pending = new Map<string, (d: Decision, message?: string, interrupt?: boolean) => void>();
   private interrupted = false;
   private closed = false;
+  private scheduled = false;
+  private background = false;
+  private nativeBusy = false;
+  get keepAliveWhileIdle() { return this.scheduled || this.background || this.nativeBusy; }
   private setId?: (id: string) => void;
   private group = process.platform === "win32" ? undefined : new ClaudeProcessGroup();
   private q: Query;
@@ -124,7 +128,13 @@ class ClaudeSession implements HarnessSession {
     // Stays pending if the process dies before reporting an id; SessionManager marks the session dead anyway.
     this.resumeId = resumeId ? Promise.resolve(resumeId) : new Promise((r) => (this.setId = r));
     for (const ev of history) this.events.push(ev);
-    this.q = run({ prompt: this.input, options: { ...options, spawnClaudeCodeProcess: this.group?.spawn, canUseTool: this.canUseTool, abortController: this.abort } });
+    this.q = run({ prompt: this.input, options: {
+      ...options, spawnClaudeCodeProcess: this.group?.spawn, canUseTool: this.canUseTool, abortController: this.abort,
+      hooks: { Stop: [{ hooks: [async input => {
+        if (input.hook_event_name === "Stop" && input.session_crons) this.scheduled = input.session_crons.length > 0;
+        return {};
+      }] }] },
+    } });
     void this.pump();
   }
 
@@ -132,6 +142,8 @@ class ClaudeSession implements HarnessSession {
     try {
       for await (const m of this.q) {
         if ("session_id" in m && m.session_id) this.setId?.(m.session_id);
+        if (m.type === "system" && m.subtype === "background_tasks_changed") this.background = m.tasks.some(task => !task.ambient);
+        if (m.type === "system" && m.subtype === "session_state_changed") this.nativeBusy = m.state !== "idle";
         for (const ev of mapSdkMessage(m, { interrupted: this.interrupted })) this.events.push(ev);
         if (m.type === "result") this.interrupted = false;
       }

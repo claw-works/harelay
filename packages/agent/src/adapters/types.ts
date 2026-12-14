@@ -36,6 +36,8 @@ export interface HarnessSession {
   readonly resumeId: Promise<string>;
   readonly nativeDefaultModel?: string;
   readonly supportsImages?: boolean;
+  /** The harness still has native work to run without another browser prompt. */
+  readonly keepAliveWhileIdle?: boolean;
   send(text: string, images?: ChatImage[]): void;
   interrupt(): Promise<void>;
   respondApproval(approvalId: string, decision: Decision, message?: string): void;

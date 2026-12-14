@@ -319,6 +319,21 @@ test("idle sessions go back to dormant after idleMs; busy ones stay", async () =
   await sm.closeAll();
 });
 
+test("the idle reaper leaves native scheduled work alone until the harness releases it", async () => {
+  const adapter = new FakeAdapter(), start = adapter.start.bind(adapter);
+  let hasWork = true;
+  adapter.start = async opts => Object.defineProperty(await start(opts), "keepAliveWhileIdle", { get: () => hasWork });
+  const { sm } = boot(newHome(), adapter, { idleMs: 20 });
+  try {
+    const { sid } = await sm.start("fake", CWD);
+    await Bun.sleep(100);
+    expect(state(sm, sid)).toBe("idle");
+    hasWork = false;
+    for (let i = 0; i < 50 && state(sm, sid) === "idle"; i++) await Bun.sleep(10);
+    expect(state(sm, sid)).toBe("dormant");
+  } finally { await sm.closeAll(); }
+});
+
 test("a cold paged sync keeps even multi-turn replay out of live broadcasts", async () => {
   const reg = new Registry({ home: newHome(), debounceMs: 0 });
   reg.upsertSession({ id: "s", harness: "h", cwd: CWD, title: "t", resumeId: "r", createdAt: 1, updatedAt: 1 });
