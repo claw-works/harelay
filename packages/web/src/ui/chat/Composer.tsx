@@ -1,6 +1,9 @@
+import { createPortal } from "preact/compat";
+import { LibraryDialog, useFileUploads } from "../FileLibrary";
+import { type FileRef, fileSize } from "../../lib/file-library";
 import { signal, type Signal } from "@preact/signals";
 import { isChatImage, MAX_IMAGES_PER_MESSAGE, type ChatImage } from "@harelay/protocol";
-import { useLayoutEffect, useMemo, useRef } from "preact/hooks";
+import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { getNet, getQueue, run, store } from "../../app";
 import { shouldSend } from "../../lib/desktop";
 import { fitChatImages, prepareChatImage } from "../../lib/chat-image";
@@ -8,7 +11,7 @@ import { sessionKey } from "../../lib/store";
 import { Icon } from "../desktop/icons";
 
 interface Draft {
-  text: Signal<string>; images: Signal<ChatImage[]>; sending: Signal<boolean>;
+  files: Signal<FileRef[]>; text: Signal<string>; images: Signal<ChatImage[]>; sending: Signal<boolean>;
   submission?: string; preparing: Signal<number>; pending: Promise<void>; imageNote: Signal<string>; revision: number;
 }
 const drafts = new Map<string, Draft>();
@@ -23,7 +26,12 @@ function getDraft(key: string): Draft {
     if (isChatImage(saved)) images = [saved]; // drafts from the single-image composer
     else if (Array.isArray(saved) && saved.length <= MAX_IMAGES_PER_MESSAGE && saved.every(isChatImage)) images = saved;
   } catch { /* Ignore a missing or damaged attachment. */ }
-  const draft: Draft = { text: signal(text), images: signal(images), sending: signal(false),
+  let files: FileRef[] = [];
+  try {
+    const saved=JSON.parse(sessionStorage.getItem(key+".files")??"[]");
+    if(Array.isArray(saved)) files=saved.filter(f=>f && typeof f.name==="string" && typeof f.id==="string" && Number.isSafeInteger(f.size));
+  } catch {}
+  const draft: Draft = { files:signal(files), text: signal(text), images: signal(images), sending: signal(false),
     preparing: signal(0), pending: Promise.resolve(), imageNote: signal(""), revision: 0 };
   try { draft.submission = sessionStorage.getItem(key + ".submission") ?? undefined; } catch {}
   drafts.set(key, draft);
@@ -53,6 +61,16 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
       else sessionStorage.removeItem(draftKey);
     } catch { /* The in-memory draft still survives navigation in this tab. */ }
   };
+  const [library,setLibrary]=useState(false);
+  const files=draft.files.value;
+  const setFiles=(items:FileRef[])=>{
+    draft.files.value=items; draft.revision++;resetSubmission();
+    try {if(items.length) sessionStorage.setItem(draftKey+".files",JSON.stringify(items)); else sessionStorage.removeItem(draftKey+".files");} catch {}
+  };
+  const addFile=(f:FileRef)=>{
+    if (!draft.files.peek().some(old=>old.id===f.id)) setFiles([...draft.files.peek(),{id:f.id,name:f.name,size:f.size}]);
+  };
+  const uploads=useFileUploads(a,addFile);
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const setImages = (value: ChatImage[]) => {
@@ -143,7 +161,7 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
   const idle = s.state === "idle" || s.state === "dormant";
   // while a turn runs, or others wait before it, a message joins the queue
   const queueing = !idle || queued.length > 0 || remote.length > 0;
-  const canSend = !draft.preparing.value && !draft.sending.value && (!!text.trim() || images.length > 0) && (a.reachable || (!a.workerQueue && queueing));
+  const canSend = !uploads.busy && (!files.length || !!a.libraryLimit) && !draft.preparing.value && !draft.sending.value && (!!text.trim() || images.length > 0 || files.length > 0) && (a.reachable || (!a.workerQueue && queueing));
   const send = async () => {
     const t = text.trim();
     if (!canSend || draft.sending.peek() || draft.preparing.peek()) return;
@@ -159,13 +177,13 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
       if (a.workerQueue) {
         draft.submission ??= Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
         try { sessionStorage.setItem(draftKey + ".submission", draft.submission); } catch {}
-        await net.enqueue(agentId, sid, draft.submission, t, images);
+        await net.enqueue(agentId, sid, draft.submission, t, images, files.map(f=>f.id));
       } else await net.send(agentId, sid, t, images);
       return true;
     };
     draft.pending = run(submit).then(ok => {
       // A paste arriving before the acknowledgement appends to the next draft.
-      if (ok && draft.revision === revision) setText("");
+      if (ok && draft.revision === revision) {setText("");setFiles([]);}
       if (ok) setImages([]);
     }).finally(() => { draft.sending.value = false; });
     await draft.pending;
@@ -174,7 +192,12 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
     if (shouldSend(e, !!props.enterToSend)) { e.preventDefault(); void send(); }
   };
   return (
-    <div class="composer">
+    <div class="composer" onDragOver={e=>{if(a.libraryLimit && e.dataTransfer?.types.includes("Files"))e.preventDefault();}}
+      onDrop={e=>{if(a.libraryLimit && e.dataTransfer?.files.length){e.preventDefault();if(!draft.sending.value)void uploads.upload(Array.from(e.dataTransfer.files));}}}>
+      {library && createPortal(<LibraryDialog agent={a} onAttach={addFile} onClose={()=>setLibrary(false)} />,document.body)}
+      {files.length>0 && <div class="lib-chips" aria-label="待发送的文件">{files.map(f=><button key={f.id} type="button" class="ghost" title={"移除 "+f.name}
+        disabled={draft.sending.value} onClick={()=>setFiles(files.filter(x=>x.id!==f.id))}>{f.name} · {fileSize(f.size)} ×</button>)}</div>}
+      {uploads.note && <div class="lib-chips sub" role="status">{uploads.note}{uploads.retry && <button type="button" onClick={uploads.retry}>重试上传</button>}</div>}
       {workerQueue}
       {queued.length > 0 && (
         <div class="queue" role="group" aria-label="排队的消息">
@@ -206,6 +229,8 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
       }} />
       <button type="button" class="ghost attach-image" aria-label="上传图片" title="上传图片" disabled={draft.sending.value}
         onClick={() => picker.current?.click()}><Icon name="image" size={20} /></button>
+      {!!a.libraryLimit && <button type="button" class="ghost attach-image" disabled={draft.sending.value} aria-label="添加文件附件" title="添加文件附件"
+        onClick={()=>setLibrary(true)}><Icon name="file" size={19}/></button>}
       <textarea
         ref={input}
         rows={1}

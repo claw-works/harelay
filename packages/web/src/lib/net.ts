@@ -452,8 +452,8 @@ export class Net {
       throw e;
     } finally { this.store.clearWaking(agentId, sid); } // the agent answers once the harness is up
   }
-  async enqueue(agentId: DeviceId, sid: string, id: string, text: string, images: ChatImage[]) {
-    const msg: Req = { t: "enqueue", sid, id, text, images };
+  async enqueue(agentId: DeviceId, sid: string, id: string, text: string, images: ChatImage[], files?: string[]) {
+    const msg: Req = { t: "enqueue", sid, id, text, images, ...(files?.length && {files}) };
     if (new TextEncoder().encode(JSON.stringify(msg)).length > 750 * 1024)
       throw new RequestError("too_large", "消息超出大小限制");
     await this.request(agentId, msg);

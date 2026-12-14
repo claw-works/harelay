@@ -37,6 +37,7 @@ function projectMenu(a: AgentView, p: Project): MenuItem[] {
   const edit = () => { dialog.value = { kind: "text", title: "编辑项目", label: "名称", value: p.name, color: p.color, maxLength: 60, onSubmit: (name, color) => net.updateProject(a.id, p.id, { name: name.trim(), color }) }; };
   return [
     { label: "新建会话", onSelect: () => { dialog.value = { kind: "new", target: `p:${p.id}` }; } },
+    { label: "项目产出", onSelect: () => { dialog.value = { kind: "library", agentId: a.id, project: p.id }; } },
     { label: "续接外部会话", onSelect: () => { dialog.value = { kind: "resume", agentId: a.id, project: p }; } },
     "sep",
     { label: "改名", onSelect: edit },

@@ -24,6 +24,7 @@ export function Sidebar(props: { agent: AgentView; hidden?: boolean; all: boolea
       },
     })),
     "sep",
+    { label: "工作机文件库", onSelect: () => {dialog.value={kind:"library",agentId:props.all?undefined:a.id};} },
     {
       label: "配对新工作机…", onSelect: () => {
         dialog.value = {
@@ -34,6 +35,7 @@ export function Sidebar(props: { agent: AgentView; hidden?: boolean; all: boolea
     },
   ], true);
   const settingsMenu = (el: Element) => openMenuAt(el, [
+    {label:"工作机文件库",onSelect:()=>{dialog.value={kind:"library",agentId:a.id};}},
     {
       label: "移除这台工作机", danger: true, onSelect: () => {
         if (confirm(`从当前客户端移除「${a.name}」？工作机上的配对记录需要用 harelay unpair 另行删除。`)) deleteAgent(a.id);

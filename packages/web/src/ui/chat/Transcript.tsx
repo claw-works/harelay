@@ -1,3 +1,5 @@
+import { splitAttachments } from "@harelay/protocol";
+import { DownloadCard, SessionOutputs } from "../FileLibrary";
 import { TransferCards } from "./TransferCards";
 import { approvalFocus } from "../Inbox";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -37,16 +39,18 @@ export function SessionPlaceholder({ agentId }: { agentId: string }) {
   return <div class="empty" role="status">{missing ? "找不到这个会话。" : "正在加载会话记录…"}</div>;
 }
 
-function ItemView(props: { item: Item; pendingIds: Set<string>; busy: Set<string>; onDecide: (approvalId: string, d: Decision, scope?: "session") => void }) {
+function ItemView(props: { agentId:string; sid:string; item: Item; pendingIds: Set<string>; busy: Set<string>; onDecide: (approvalId: string, d: Decision, scope?: "session") => void }) {
   const it = props.item;
   switch (it.kind) {
-    case "user":
+    case "user": {
+      const {text,files}=splitAttachments(it.text);
       return <div class="msg user">
         {it.images?.map((image, i) => image.preview
           ? <img key={i} class="chat-image" src={`data:image/jpeg;base64,${image.preview}`} alt="已发送的图片" />
           : <span key={i} class="sent-image-label">[图片]</span>)}
-        {it.text}{it.text && <CopyButton text={it.text} label="复制整条" />}
+        {text}{files.map(f=><DownloadCard key={f.id} file={f} agentId={props.agentId} sid={props.sid}/>)}{text && <CopyButton text={text} label="复制整条" />}
       </div>;
+    }
     case "assistant":
       return <div class="msg assistant"><Markdown text={it.text} /><CopyButton text={it.text} label="复制整条" /></div>;
     case "notice":
@@ -125,7 +129,7 @@ export function Transcript(props: { agentId: string; sid: string }) {
     try { await run(() => getNet().approve(agentId, sid, approvalId, d, scope)); }
     finally { setBusy((b) => { const n = new Set(b); n.delete(approvalId); return n; }); }
   };
-  const renderItem = (it: Item) => <ItemView key={it.key} item={it} pendingIds={pendingIds} busy={busy} onDecide={decide} />;
+  const renderItem = (it: Item) => <ItemView key={it.key} agentId={agentId} sid={sid} item={it} pendingIds={pendingIds} busy={busy} onDecide={decide} />;
   const ready = agentReady(store.agents.value[agentId]);
   const emptyNotice = () => {
     if (items.length || extra.length || waking) return null;
@@ -154,6 +158,7 @@ export function Transcript(props: { agentId: string; sid: string }) {
         row.kind === "tools"
           ? <ToolGroupView key={row.key} group={row} renderItem={renderItem} />
           : renderItem(row))}
+      {!page && <SessionOutputs key={sessionKey(agentId,sid)} agentId={agentId} sid={sid} refresh={s.epoch+"/"+s.state+"/"+(s.events.reduce((seq,e)=>e.ev.k==="tool_result"?e.seq:seq,0))} />}
       <TransferCards key={sessionKey(agentId, sid)} agentId={agentId} sid={sid} showInline={!page} />
       {waking && <div class="notice waking" role="status">正在唤醒 {s.harness}…</div>}
       {!waking && s.state === "running" && <div class="notice working" role="status">正在工作<span class="dots" aria-hidden="true" /></div>}

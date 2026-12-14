@@ -509,3 +509,18 @@ header.bar .mb-title h1 { flex: 0 1 auto; }
   .group-side h2 { font-size: 1rem; }
   .group-compose { grid-column: 1; }
 }
+
+.lib-toolbar, .lib-actions, .lib-chips { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.lib-toolbar select { min-width:0; max-width:100% }
+.lib-list { min-height:70px }
+.lib-row { padding:12px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere }
+.lib-row .sub { margin:4px 0 }
+.lib-actions .ghost { padding:4px 8px; font-size:13px; min-height:32px; max-width:100%; white-space:normal }
+.library-download { display:flex; align-items:center; text-align:left; gap:8px; max-width:100%; min-width:0; margin:4px 0 }
+.library-download svg,.library-download small { flex:none }
+.library-download span { overflow-wrap:anywhere; min-width:0 }
+.library-download small { color:var(--muted); white-space:nowrap }
+.lib-chips { flex-basis:100%; min-width:0 }
+.composer .lib-chips button { height:auto; max-width:100%; white-space:normal; overflow-wrap:anywhere; padding:4px 8px }
+.lib-outputs { margin:10px 0; min-width:0 }
+.lib-outputs summary { cursor:pointer; color:var(--muted) }

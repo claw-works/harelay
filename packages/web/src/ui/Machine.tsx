@@ -55,6 +55,7 @@ export function Machine(props: { agentId?: string }) {
         { label: "全部", icon: <Icon name="monitor" />, onSelect: () => navigate("/all") },
         ...agents.map((x) => ({ label: x.name, icon: <span class={`dot ${agentStatus(x).cls}`} />, onSelect: () => navigate(machinePath(x.id)) })),
         "sep",
+        { label: "工作机文件库", onSelect: () => {dialog.value={kind:"library",agentId:all?undefined:a.id};} },
         { label: "添加工作机", onSelect: () => navigate("/") },
       ],
     };
@@ -63,6 +64,7 @@ export function Machine(props: { agentId?: string }) {
     sheet.value = {
       title: a.name,
       items: [
+        { label:"工作机文件库",onSelect:()=>{dialog.value={kind:"library",agentId:a.id};} },
         ...(shortcut.available ? [{ label: "添加到主屏幕", onSelect: shortcut.add }] : []),
         {
           label: "移除这台工作机", danger: true, onSelect: () => {

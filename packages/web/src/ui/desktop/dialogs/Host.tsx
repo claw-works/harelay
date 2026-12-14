@@ -1,3 +1,4 @@
+import { LibraryDialog } from "../../FileLibrary";
 import type { AgentView } from "../../../lib/store";
 import { store } from "../../../app";
 import { path } from "../../../router";
@@ -17,7 +18,7 @@ export function Dialogs(props: { a: AgentView }) {
   const close = () => { dialog.value = null; };
   if (!d) return null;
   if (d.kind === "text") return <Rename req={d} onClose={close} />;
-  if (path.value === "/all" && !d.agentId && (d.kind === "new" || d.kind === "bot") && Object.keys(store.agents.value).length > 1) {
+  if (path.value === "/all" && !d.agentId && (d.kind === "new" || d.kind === "bot" || d.kind === "library") && Object.keys(store.agents.value).length > 1) {
     return (
       <Dialog title="选择工作机" onClose={close} footer={<button class="dk-btn ghost" onClick={close}>取消</button>}>
         {Object.values(store.agents.value).map(worker => (
@@ -31,6 +32,7 @@ export function Dialogs(props: { a: AgentView }) {
   }
   const a = d.agentId ? store.agents.value[d.agentId] : props.a;
   if (!a) return null;
+  if (d.kind === "library") return <LibraryDialog key={a.id+d.project} agent={a} project={d.project} onClose={close} />;
   if (d.kind === "task") {
     const task = a.tasks?.find(t => t.id === d.id);
     if (!task) return <Dialog title="任务已移除" onClose={close} footer={<button class="dk-btn" onClick={close}>关闭</button>}>{a.name}</Dialog>;
