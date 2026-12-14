@@ -112,6 +112,14 @@ function permissions(pi) {
   });
 }
 
+function setEffort(effort) {
+  if (effort === undefined) return;
+  if (effort && !session.getAvailableThinkingLevels().includes(effort)) throw Error("Pi 当前模型不支持这个思考强度");
+  const model = session.model;
+  const preferred = settings.getModelThinkingLevel(model.provider, model.id) ?? settings.getDefaultThinkingLevel() ?? "medium";
+  session.setThinkingLevel(effort || preferred, { persist: false });
+}
+
 async function start(params) {
   const manager = params.resumeId ? openHistory(params.resumeId) : SessionManager.create(cwd, customDir);
   const extensions = [permissions];
@@ -155,6 +163,7 @@ async function start(params) {
   session = created.session;
   originalDefault = configured ?? session.model;
   if (selected && modelKey(selected) !== modelKey(session.model)) await session.setModel(selected, { persist: false });
+  setEffort(params.effort);
   await session.bindExtensions({});
   if (params.resumeId) history(manager);
   if (!selected && created.modelFallbackMessage) notify("event", { k: "error", message: created.modelFallbackMessage });
@@ -219,16 +228,26 @@ async function command(method, p) {
   runtime ??= await ModelRuntime.create();
   if (method === "models") {
     const models = await pickerModels();
+    const preferred = settings.getDefaultProvider() + "/" + settings.getDefaultModel();
+    // Use the same model capability table as this installation of Pi.
+    let getLevels;
+    try {
+      const ai = await import(import.meta.resolve("@earendil-works/pi-ai/compat", pathToFileURL(process.argv[1]).href));
+      getLevels = ai.getSupportedThinkingLevels;
+    } catch { /* Older Pi installs still provide a model picker. */ }
     return models.map((m) => ({
       id: modelKey(m),
+      ...(modelKey(m) === preferred && { isDefault: true }),
+      ...(getLevels && m.reasoning && { efforts: getLevels(m) }),
       name: m.provider === "amazon-bedrock" ? "Bedrock · " + m.id : m.name + " · " + m.provider,
     }));
   }
   if (method === "start") return start(p);
   if (method === "model") {
-    const model = p.model ? findModel(p.model) : originalDefault;
+    const model = p.changeModel ? (p.model ? findModel(p.model) : originalDefault) : session.model;
     if (!model) throw Error("Pi 未配置默认模型");
-    await session.setModel(model, { persist: false });
+    if (p.changeModel) await session.setModel(model, { persist: false });
+    setEffort(p.effort);
     return { images: model.input.includes("image") };
   }
   if (method === "abort") {

@@ -1,5 +1,11 @@
 // Hand-written subset of the Codex app-server v2 protocol (field names from `codex app-server generate-ts`).
 
+export interface CodexModel {
+  model: string; displayName?: string; hidden?: boolean; isDefault?: boolean;
+  supportedReasoningEfforts?: { reasoningEffort: string }[];
+  defaultReasoningEffort?: string;
+}
+
 export type UserInput = { type: "text"; text: string } | { type: string };
 
 export type ThreadItem =

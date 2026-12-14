@@ -36,7 +36,7 @@ export interface NetOptions {
 }
 
 /** model "" = the harness default. */
-type Config = { model?: string; approval?: ApprovalLevel };
+type Config = { model?: string; effort?: string; approval?: ApprovalLevel };
 type BotFields = { name: string; avatar: string; color: string; harness: string; instructions: string } & Config;
 
 function randomPrefix(): string {
@@ -337,7 +337,7 @@ export class Net {
     const p = this.request(agentId, { t: "list_models", harness }).then((r) => {
       if (r.t !== "models" || !Array.isArray(r.items)) throw new RequestError("internal", "意外的回复");
       const items = r.items.filter((m) => m && typeof m.id === "string" && typeof m.name === "string"
-        && m.id.toLowerCase() !== "default" && m.name.toLowerCase() !== "default");
+        && (m.isDefault || (m.id.toLowerCase() !== "default" && m.name.toLowerCase() !== "default")));
       if (!items.length && this.models.get(k)?.p === p) this.models.delete(k);
       return items;
     });

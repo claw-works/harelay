@@ -457,3 +457,26 @@ test("a grantRoot file approval is declined outright, inside cwd or not, never c
     await s.close();
   }
 });
+
+test("model capabilities, explicit turn effort and reset to the configured default", async () => {
+  const a = fake({
+    ...newThread,
+    "model/list": [{ reply: { data: [{
+      model: "gpt-a", supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "ultra" }],
+      defaultReasoningEffort: "ultra", isDefault: true,
+    }] } }],
+    "config/read": [{ reply: { config: { model: "gpt-a", model_reasoning_effort: "low" } } }],
+    "turn/start": [{ reply: { turn: {} } }, N("item/agentMessage/delta", { delta: "$line" }),
+      N("turn/completed", { turn: { status: "completed", error: null } })],
+  });
+  expect(await a.models()).toEqual([{ id: "gpt-a", name: "gpt-a", efforts: ["low", "ultra"], isDefault: true }]);
+  const s = await a.start({ cwd: "/tmp/effort", effort: "ultra" });
+  const turnEffort = async () => {
+    s.send("go");
+    return JSON.parse(((await collect(s))[0] as { text: string }).text).params.effort;
+  };
+  expect(await turnEffort()).toBe("ultra");
+  await s.configure!({ effort: "" });
+  expect(await turnEffort()).toBe("low");
+  await s.close();
+});

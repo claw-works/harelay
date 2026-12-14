@@ -5,7 +5,7 @@ import { preparedTransfer, transferHistorySession } from "../../lib/transfers";
 import { PreparedTransfer, TransferDialog } from "./Transfer";
 import { Handoff } from "./Handoff";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { APPROVAL_LEVELS, type ApprovalLevel, type ModelInfo } from "@harelay/protocol";
+import { selectedModel, APPROVAL_LEVELS, type ApprovalLevel, type ModelInfo } from "@harelay/protocol";
 import { getNet, run, store } from "../../app";
 import { LEVEL_NAME, pickLevel } from "../../lib/approval";
 import { agentReady, sessionKey } from "../../lib/store";
@@ -33,9 +33,26 @@ export function ModelSelect(props: { agentId: string; harness: string; value: st
       onChange={(e) => props.onChange(e.currentTarget.value)}>
       <option value="">默认</option>
       {props.value && !items.some((m) => m.id === props.value) && <option value={props.value}>{props.value}</option>}
-      {items.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+      {items.filter((m) => m.id !== "default").map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
     </select>
   );
+}
+
+export function EffortSelect(props: {
+  agentId: string; harness: string; model: string; value: string;
+  onChange: (v: string) => void; disabled?: boolean; fieldClass?: string;
+}) {
+  const { items } = useModels(props.agentId, props.harness);
+  const levels = selectedModel(items, props.model)?.efforts;
+  if (!levels?.length && !props.value) return null;
+  return <label class={props.fieldClass}><span>思考强度</span>
+    <select aria-label="思考强度" value={props.value} disabled={props.disabled}
+      onChange={(e) => props.onChange(e.currentTarget.value)}>
+      <option value="">默认</option>
+      {props.value && !levels?.includes(props.value) && <option disabled value={props.value}>{props.value}</option>}
+      {levels?.map((level) => <option key={level} value={level}>{level}</option>)}
+    </select>
+  </label>;
 }
 
 /** Turning yolo on asks first; red while yolo. */
@@ -58,7 +75,7 @@ export function SessionControls(props: { agentId: string; sid: string }) {
   void store.sessionsListKey.value; // re-render on listed fields only, not every streamed event
   const s = store.sessions.peek()[sessionKey(agentId, sid)];
   // the change in flight is shown until it lands in the store; on failure the stored value comes back
-  const [sending, setSending] = useState<{ model?: string; approval?: ApprovalLevel } | null>(null);
+  const [sending, setSending] = useState<{ model?: string; effort?: string; approval?: ApprovalLevel } | null>(null);
   const prepared = preparedTransfer.value;
   const preset = prepared?.agentId === agentId && prepared.sid === sid ? prepared.id : undefined;
   const [transfer,setTransfer] = useState(false);
@@ -87,7 +104,7 @@ export function SessionControls(props: { agentId: string; sid: string }) {
   const project = s.projectId ?? a?.projects.find(p => p.path === s.cwd)?.id;
   const root = project ? { project } : s.botId ? { bot: s.botId } : undefined;
   const off = !!sending || !agentReady(store.agents.value[agentId]);
-  const update = async (p: { model?: string; approval?: ApprovalLevel }) => {
+  const update = async (p: { model?: string; effort?: string; approval?: ApprovalLevel }) => {
     setSending(p);
     try { await run(() => getNet().updateSession(agentId, sid, p)); } finally { setSending(null); }
   };
@@ -98,6 +115,8 @@ export function SessionControls(props: { agentId: string; sid: string }) {
         <label>模型
           <ModelSelect agentId={agentId} harness={s.harness} value={sending?.model ?? s.model ?? ""} disabled={off} onChange={(model) => void update({ model })} />
         </label>
+        <EffortSelect agentId={agentId} harness={s.harness} model={sending?.model ?? s.model ?? ""}
+          value={sending?.effort ?? s.effort ?? ""} disabled={off} onChange={(effort) => void update({ effort })} />
         <label>审批模式
           <LevelSelect value={sending?.approval ?? s.approval ?? "normal"} disabled={off} onChange={(approval) => void update({ approval })} />
         </label>

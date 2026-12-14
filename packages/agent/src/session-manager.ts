@@ -10,6 +10,7 @@ import type { AutomationServer, HarnessAdapter, HarnessSession } from "./adapter
 import { clampEvent } from "./clamp";
 import { HarelayError, withTimeout } from "./errors";
 import { clashesWithHome, realpathPlain } from "./paths";
+import { selectedModel } from "@harelay/protocol";
 import { checkApproval, checkModel, Registry } from "./registry";
 import { RingBuffer } from "./ring-buffer";
 
@@ -34,6 +35,8 @@ interface Live {
   allowKeys: Set<string>;
   state: SessionState;
   idleSince: number;
+  /** Model settings still in use by a running turn after the user has selected a new effort. */
+  activeSettings?: Pick<SessionRecord, "model" | "effort">;
   replaying?: boolean;
   bufferingPage?: boolean;
   flushDeltas?: () => void;
@@ -64,7 +67,9 @@ export interface SessionManagerOptions {
   onRecord?: (sid:string,ev:HarnessEvent) => void;
 }
 
-export interface StartOptions { handoffId?: string; resumeId?: string; projectId?: string; botId?: string; instructions?: string; sid?: string; model?: string; approval?: ApprovalLevel }
+type SessionUpdate = { title?: string; archived?: boolean; model?: string; effort?: string; approval?: ApprovalLevel };
+
+export interface StartOptions { handoffId?: string; resumeId?: string; projectId?: string; botId?: string; instructions?: string; sid?: string; model?: string; effort?: string; approval?: ApprovalLevel }
 
 export class SessionManager {
   private sessions = new Map<string, Live>();
@@ -142,13 +147,24 @@ export class SessionManager {
     let bytes = 0;
     for (const m of Array.isArray(list) ? list : []) {
       if (typeof m?.id !== "string" || !m.id || m.id.length > 200) continue;
-      const model = {id:m.id, name:typeof m.name === "string" && m.name ? m.name.slice(0,200) : m.id};
+      const efforts = Array.isArray(m.efforts) ? [...new Set(m.efforts.filter(
+        (v) => typeof v === "string" && /^[a-z0-9_-]{1,32}$/.test(v)
+      ))].slice(0, 32) : [];
+      const model: ModelInfo = { id: m.id, name: typeof m.name === "string" && m.name ? m.name.slice(0,200) : m.id,
+        ...(efforts.length && { efforts }), ...(m.isDefault === true && { isDefault: true }) };
       bytes += Buffer.byteLength(JSON.stringify(model)) + 1;
       if (bytes > 192 * 1024) break;
       models.push(model);
       if (models.length === 512) break;
     }
     return models;
+  }
+
+  async checkEffort(harness: string, model: string | undefined, effort: unknown) {
+    if (effort === undefined || effort === "") return;
+    if (typeof effort !== "string" || !/^[a-z0-9_-]{1,32}$/.test(effort) ||
+        !selectedModel(await this.models(harness), model)?.efforts?.includes(effort))
+      throw new HarelayError("bad_request", "当前模型不支持这个思考强度，请重新选择");
   }
 
   adapter(name: string): HarnessAdapter {
@@ -170,14 +186,14 @@ export class SessionManager {
     });
   }
 
-  prepare(runSid: string, name: string, sourceSid: string, context?: Pick<SessionRecord, "harness" | "cwd" | "projectId" | "botId" | "approval" | "model">, groupMember?: string) {
+  prepare(runSid: string, name: string, sourceSid: string, context?: Pick<SessionRecord, "harness" | "cwd" | "projectId" | "botId" | "approval" | "model" | "effort">, groupMember?: string) {
     if (this.sessions.has(runSid)) return;
     const source = context ?? this.reg.session(sourceSid);
     if (!source) throw new HarelayError("no_session", "找不到任务的工作目录和模型配置");
-    const { harness, cwd, projectId, botId, model, approval } = source;
+    const { harness, cwd, projectId, botId, model, effort, approval } = source;
     const now = Date.now();
     this.reg.upsertSession({ id: runSid, title: name, titleLocked: true, ...(groupMember ? {groupMember} : {automation:true as const}),
-      harness, cwd, projectId, botId, model, approval, createdAt: now, updatedAt: now });
+      harness, cwd, projectId, botId, model, effort, approval, createdAt: now, updatedAt: now });
     this.reg.flush();
     this.sessions.set(runSid, this.dormant(runSid));
   }
@@ -233,10 +249,11 @@ export class SessionManager {
       throw new HarelayError("harness_unavailable", `${harness} is not installed or not usable`);
     }
     const realCwd = this.checkCwd(cwd);
+    await this.checkEffort(harness, model, opts.effort);
     const now = Date.now();
     const rec: SessionRecord = {
       id: crypto.randomUUID(), harness, cwd, projectId, botId, ...(opts.handoffId ? {handoffId: opts.handoffId} : {}), title: DEFAULT_TITLE, resumeId, createdAt: now, updatedAt: now,
-      ...(model ? { model } : {}), ...(approval ? { approval } : {}),
+      ...(model ? { model } : {}), ...(opts.effort ? { effort: opts.effort } : {}), ...(approval ? { approval } : {}),
     };
     const session = await this.launch(a, rec, realCwd, opts.instructions);
     // Recorded only once the harness is up, so a failed start leaves nothing behind.
@@ -262,13 +279,14 @@ export class SessionManager {
 
   private launch(a: HarnessAdapter, rec: SessionRecord, cwd: string, instructions = this.resolveInstructions?.(rec)): Promise<HarnessSession> {
     return withTimeout(
-      a.start({ cwd, ...(this.automationServer && { automation: this.automationServer(rec.id, cwd, rec.projectId) }), resumeId: rec.resumeId, instructions, model: rec.model, approval: rec.approval }), this.timeouts.startMs, "harness_unavailable", `${a.name} did not start in time`,
+      a.start({ cwd, ...(this.automationServer && { automation: this.automationServer(rec.id, cwd, rec.projectId) }), resumeId: rec.resumeId, instructions, model: rec.model, effort: rec.effort, approval: rec.approval }), this.timeouts.startMs, "harness_unavailable", `${a.name} did not start in time`,
       (late) => void Promise.resolve(late.close()).catch(() => {}), // don't leave an orphan process behind
     );
   }
 
   private async attach(l: Live, session: HarnessSession) {
     l.session = session;
+    l.activeSettings = undefined;
     session.resumeId.then((id) => {
       const r = this.reg.session(l.sid);
       if (r && id !== r.resumeId) this.reg.patchSession(l.sid, { resumeId: id });
@@ -328,8 +346,22 @@ export class SessionManager {
     await s.close();
   }
 
+  private controls = new Map<string, Promise<void>>();
+
+  update(sid: string, patch: SessionUpdate): Promise<void> {
+    return this.inOrder(sid, () => this.applyUpdate(sid, patch));
+  }
+
+  // Settings and turn dispatch must agree on one order, even when two clients send requests.
+  private inOrder(sid: string, run: () => Promise<void>) {
+    const previous = this.controls.get(sid);
+    const next = previous ? previous.catch(() => {}).then(run) : run();
+    this.controls.set(sid, next);
+    return next.finally(() => { if (this.controls.get(sid) === next) this.controls.delete(sid); });
+  }
+
   /** Rename (locks the title), archive / unarchive, and/or change model ("" = harness default) and approval level. */
-  async update(sid: string, p: { title?: string; archived?: boolean; model?: string; approval?: ApprovalLevel }): Promise<void> {
+  private async applyUpdate(sid: string, p: SessionUpdate): Promise<void> {
     const { archived } = p;
     const title = typeof p.title === "string" ? p.title.trim() : p.title;
     if (title !== undefined && (typeof title !== "string" || !title || [...title].length > 80)) throw new HarelayError("bad_request", "title must be 1-80 chars");
@@ -337,8 +369,11 @@ export class SessionManager {
     const model = checkModel(p.model), approval = checkApproval(p.approval);
     const rec = this.reg.session(sid);
     if (!rec) throw new HarelayError("no_session", `no session ${sid}`);
+    const effort = p.effort !== undefined ? p.effort : (model !== undefined && model !== (rec.model ?? "") && rec.effort ? "" : undefined);
+    if (effort !== undefined) await this.checkEffort(rec.harness, model ?? rec.model, effort);
     if (title !== undefined) this.reg.patchSession(sid, { title, titleLocked: true });
-    if (model !== undefined || approval !== undefined) await this.reconfigure(sid, rec, model, approval);
+    if (model !== undefined || effort !== undefined || approval !== undefined)
+      await this.reconfigure(sid, rec, model, approval, effort);
     if (archived === true && !rec.archived) {
       const l = this.sessions.get(sid);
       this.sessions.delete(sid);
@@ -357,9 +392,11 @@ export class SessionManager {
    * (agent-side auto-allow tightens immediately) and, if the harness can't follow, the harness is closed so the
    * next wake starts it with the stored level.
    */
-  private async reconfigure(sid: string, rec: SessionRecord, model: string | undefined, approval: ApprovalLevel | undefined) {
-    const patch = { ...(model !== undefined ? { model: model || undefined } : {}), ...(approval ? { approval } : {}) };
-    const next = { model: rec.model, approval: rec.approval, ...patch };
+  private async reconfigure(sid: string, rec: SessionRecord, model: string | undefined, approval: ApprovalLevel | undefined, effort?: string) {
+    const patch = { ...(model !== undefined ? { model: model || undefined } : {}), ...(approval ? { approval } : {}), ...(effort !== undefined ? { effort } : {}) };
+    const waking = this.waking.get(sid);
+    if (waking) await waking;
+    const next = { model: rec.model, effort: rec.effort, approval: rec.approval, ...patch };
     const lowered = approval !== undefined && RANK[approval] < (RANK[rec.approval ?? "normal"] ?? 0);
     const l = this.sessions.get(sid);
     if (lowered) {
@@ -367,7 +404,15 @@ export class SessionManager {
       l?.allowKeys.clear();
     }
     try {
-      await l?.session?.configure?.(next);
+      const busy = l?.state === "running" || l?.state === "waiting_approval";
+      if (busy && (effort !== undefined || l.activeSettings)) {
+        const active = l.activeSettings ?? { model: rec.model, effort: rec.effort };
+        if (approval !== undefined) await l.session?.configure?.({ ...active, approval });
+        l.activeSettings = active;
+      } else if (l) {
+        await l.session?.configure?.(next);
+        l.activeSettings = undefined;
+      }
     } catch (e) {
       if (!lowered) throw e;
       if (l) await this.toDormant(l).catch(() => {});
@@ -378,13 +423,22 @@ export class SessionManager {
 
   async send(sid: string, text: string, images: ChatImage[] = [], onDispatch?: () => void): Promise<void> {
     if (typeof text !== "string") throw new HarelayError("bad_request", "text must be a string");
+    return this.inOrder(sid, () => this.dispatch(sid, text, images, onDispatch));
+  }
+
+  private async dispatch(sid: string, text: string, images: ChatImage[], onDispatch?: () => void) {
     const waking = this.waking.get(sid);
     if (waking) await waking;
     else if (this.get(sid).state === "dormant") await this.wake(sid);
     const l = this.alive(sid);
     if (l.state !== "idle") throw new HarelayError("busy", "a turn is already running; wait or interrupt");
     if (images.length && !l.session!.supportsImages) throw new HarelayError("bad_request", "当前 harness 不支持图片输入");
-    if (this.reg.session(sid)?.lastFailure) this.reg.patchSession(sid, {lastFailure: undefined});
+    const rec = this.reg.session(sid);
+    if (l.activeSettings && rec) {
+      await l.session!.configure?.({ model: rec.model, effort: rec.effort, approval: rec.approval });
+      l.activeSettings = undefined;
+    }
+    if (rec?.lastFailure) this.reg.patchSession(sid, {lastFailure: undefined});
     onDispatch?.();
     this.emit(l, { k: "user_text", text, ...imagePreviews(images.map(({ preview }) => ({ preview }))) });
     this.setState(l, "running");

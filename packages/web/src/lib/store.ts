@@ -48,7 +48,7 @@ export interface SessionView {
   botId?: string;
   resumeId?: string;
   /** "" or missing: the harness default. */
-  model?: string;
+  model?: string; effort?: string;
   approval?: ApprovalLevel;
   updatedAt: number;
   /** The agent's buffer `events`/`lastSeq` belong to; seq numbers restart under a new epoch (agent restart). */
@@ -135,7 +135,7 @@ export function createStore() {
 
   /** Changes only with what session lists show, not with every streamed event: lists subscribe to this and `peek()` sessions. */
   const sessionsListKey = computed(() => Object.values(sessions.value)
-    .map((s) => [s.agentId, s.sid, s.state, s.automation, sessionTitle(s), s.updatedAt, s.projectId, s.botId, s.cwd, s.harness, s.resumeId, s.model, s.approval].join("\u0000"))
+    .map((s) => [s.agentId, s.sid, s.state, s.automation, sessionTitle(s), s.updatedAt, s.projectId, s.botId, s.cwd, s.harness, s.resumeId, s.model, s.effort, s.approval].join("\u0000"))
     .join("\u0001"));
 
   // desktop UI state: tabs are kept per computer, the signals below show the active computer's
@@ -178,7 +178,7 @@ export function createStore() {
   const atEpoch = (s: SessionView, epoch: string | undefined): SessionView =>
     epoch !== undefined && epoch !== s.epoch ? resetTranscript({ ...s, epoch }) : s;
 
-  type Meta = { automation?: true; sid: string; harness: string; cwd: string; state?: SessionState; resumeId?: string; title?: string; projectId?: string; botId?: string; epoch?: string; updatedAt?: number; model?: string; approval?: ApprovalLevel };
+  type Meta = { automation?: true; sid: string; harness: string; cwd: string; state?: SessionState; resumeId?: string; title?: string; projectId?: string; botId?: string; epoch?: string; updatedAt?: number; model?: string; effort?: string; approval?: ApprovalLevel };
   /** Creates the session view if missing and refreshes its metadata. */
   const ensureSession = (agentId: DeviceId, l: Meta) => {
     const old = sessions.value[sessionKey(agentId, l.sid)];
@@ -190,7 +190,7 @@ export function createStore() {
       projectId: l.projectId ?? s?.projectId, botId: l.botId ?? s?.botId,
       updatedAt: l.updatedAt ?? s?.updatedAt ?? Date.now(),
       // the index says them always (absent = default); a bare start reply keeps what we had
-      model: "model" in l ? l.model : s?.model, approval: "approval" in l ? l.approval : s?.approval,
+      effort: "effort" in l ? l.effort : s?.effort, model: "model" in l ? l.model : s?.model, approval: "approval" in l ? l.approval : s?.approval,
       resumeId: l.resumeId ?? s?.resumeId, epoch: s ? s.epoch : l.epoch ?? "",
       transcriptStatus: s?.transcriptStatus ?? "loading",
       events: s?.events ?? [], lastSeq: s?.lastSeq ?? 0, pending: state === "dead" ? [] : s?.pending ?? [],
@@ -201,7 +201,7 @@ export function createStore() {
   const applySessions = (id: DeviceId, list: LiveSession[]): string[] => {
     const behind: string[] = [];
     for (const l of list) {
-      ensureSession(id, { ...l, model: l.model, approval: l.approval });
+      ensureSession(id, { ...l, model: l.model, effort: l.effort, approval: l.approval });
       if (typeof l.lastSeq === "number" && l.lastSeq > sessions.value[sessionKey(id, l.sid)].lastSeq) behind.push(l.sid);
     }
     for (const s of Object.values(sessions.value)) {

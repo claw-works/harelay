@@ -4,7 +4,7 @@ import { AsyncQueue } from "../util/async-queue";
 import { childEnv } from "../util/env";
 import { RpcError, StdioRpc } from "../util/jsonrpc";
 import { mapCodexHistory, mapCodexNotification } from "./codex-map";
-import type { CommandExecutionRequestApprovalParams, FileChangeRequestApprovalParams, Thread } from "./codex-types";
+import type { CodexModel, CommandExecutionRequestApprovalParams, FileChangeRequestApprovalParams, Thread } from "./codex-types";
 import type { HarnessAdapter, HarnessSession, HarnessStart, SessionConfig } from "./types";
 
 /** TurnStartParams overrides: yolo runs unsandboxed without asking. They stick to the thread, hence SAFE to undo one. */
@@ -43,11 +43,46 @@ export class CodexAdapter implements HarnessAdapter {
     }));
   }
 
+  private async catalog(): Promise<CodexModel[]> {
+    const rpc = await this.ensure();
+    const models: CodexModel[] = [];
+    const seen = new Set<string>();
+    let cursor: string | undefined;
+    do {
+      const page = await rpc.request("model/list", cursor ? { cursor } : {});
+      if (!Array.isArray(page?.data)) break;
+      for (const model of page.data) {
+        if (!model?.hidden && typeof model?.model === "string") models.push(model);
+      }
+      cursor = typeof page.nextCursor === "string" ? page.nextCursor : undefined;
+      if (!cursor || seen.has(cursor)) break;
+      seen.add(cursor);
+    } while (models.length < 512 && seen.size < 32);
+    return models;
+  }
+
+  private async defaults(cwd?: string) {
+    const r = await (await this.ensure()).request("config/read", cwd ? { cwd } : {}).catch(() => undefined);
+    return { model: r?.config?.model as string | undefined, effort: r?.config?.model_reasoning_effort as string | undefined };
+  }
+
   async models(): Promise<ModelInfo[]> {
-    // shortcut: first page only (ignores nextCursor); page through if a provider lists more than one page.
-    const r = await (await this.ensure()).request("model/list", {});
-    return (Array.isArray(r?.data) ? r.data : []).filter((m: any) => !m?.hidden && typeof m?.model === "string")
-      .map((m: any) => ({ id: m.model, name: typeof m.displayName === "string" ? m.displayName : m.model }));
+    const catalog = await this.catalog();
+    const configured = catalog.some((m) => m.supportedReasoningEfforts?.length) ? (await this.defaults()).model : undefined;
+    return catalog.map((m) => ({
+      id: m.model, name: m.displayName || m.model,
+      ...((configured ? m.model === configured : m.isDefault) && { isDefault: true }),
+      ...(Array.isArray(m.supportedReasoningEfforts) && { efforts: m.supportedReasoningEfforts.map((e) => e.reasoningEffort) }),
+    }));
+  }
+
+  private async defaultEffort(cwd: string, model?: string) {
+    const [config, catalog] = await Promise.all([this.defaults(cwd), this.catalog()]);
+    const id = model || config.model;
+    const entry = id ? catalog.find((m) => m.model === id) : catalog.find((m) => m.isDefault);
+    if (config.effort && (!entry || entry.supportedReasoningEfforts?.some((e) => e.reasoningEffort === config.effort)))
+      return config.effort;
+    return entry?.defaultReasoningEffort;
   }
 
   async readHistory(_cwd: string, resumeId: string) {
@@ -56,19 +91,20 @@ export class CodexAdapter implements HarnessAdapter {
   }
 
   async start(opts: HarnessStart): Promise<HarnessSession> {
-    const config = { model: opts.model, approval: opts.approval };
+    const config = { model: opts.model, approval: opts.approval, effort: opts.effort };
     const rpc = await this.ensure();
     // Also on resume: a thread created elsewhere may carry a looser policy or an automatic reviewer.
     const safety = { approvalPolicy: "on-request", sandbox: "workspace-write", approvalsReviewer: "user" };
     // developerInstructions is added to the developer message (baseInstructions would replace Codex's base prompt).
     const tools = opts.automation ? { config: { "mcp_servers.harelay_automation": {...opts.automation} } } : {};
     const dev = opts.instructions ? { developerInstructions: opts.instructions } : {};
-    if (!opts.resumeId) {
-      const r = await rpc.request("thread/start", { cwd: opts.cwd, ...safety, ...tools, ...dev });
-      return this.register(new CodexSession(rpc, r.thread.id, this.sessions, opts.cwd, config, !!opts.automation));
-    }
-    const r = await rpc.request("thread/resume", { threadId: opts.resumeId, cwd: opts.cwd, ...safety, ...tools, ...dev });
-    const s = new CodexSession(rpc, r?.thread?.id ?? opts.resumeId, this.sessions, opts.cwd, config, !!opts.automation);
+    const r = await rpc.request(opts.resumeId ? "thread/resume" : "thread/start", {
+      ...(opts.resumeId && { threadId: opts.resumeId }), cwd: opts.cwd, ...safety, ...tools, ...dev,
+    });
+    const s = new CodexSession(rpc, r.thread?.id ?? opts.resumeId, this.sessions, opts.cwd, config, !!opts.automation,
+      r.model, (model) => this.defaultEffort(opts.cwd, model));
+    if (opts.effort === "") await s.configure(config);
+    if (!opts.resumeId) return this.register(s);
     try {
       for (const ev of await this.readHistory(opts.cwd, s.threadId)) s.events.push(ev);
     } catch (e) {
@@ -158,7 +194,11 @@ class CodexSession implements HarnessSession {
   /** The open turn was started with the yolo policy. */
   private turnYolo = false;
 
-  constructor(readonly rpc: StdioRpc, readonly threadId: string, private registry: Map<string, CodexSession>, private cwd: string, private config: SessionConfig, readonly automation: boolean) {
+  private turnEffort?: string;
+  private restoreModel = false;
+  constructor(readonly rpc: StdioRpc, readonly threadId: string, private registry: Map<string, CodexSession>, private cwd: string, private config: SessionConfig, readonly automation: boolean,
+    private initialModel: string | undefined, private defaultEffort: (model?: string) => Promise<string | undefined>) {
+    this.turnEffort = config.effort || undefined;
     this.resumeId = Promise.resolve(threadId);
   }
 
@@ -225,8 +265,7 @@ class CodexSession implements HarnessSession {
   send(text: string, images: ChatImage[] = []) {
     this.turnOpen = true;
     this.lastError = undefined;
-    // shortcut: clearing the model omits it, so the thread keeps the last one until it is reopened; send the isDefault model if that matters.
-    const model = this.config.model ? { model: this.config.model } : {};
+    const model = this.config.model || (this.restoreModel ? this.initialModel : undefined);
     // Non-yolo turns send nothing until a yolo turn happened, so the thread keeps the sandbox its config gives it.
     const yolo = this.config.approval === "yolo", policy = yolo ? YOLO : this.wasYolo ? SAFE : {};
     this.wasYolo ||= yolo;
@@ -235,7 +274,7 @@ class CodexSession implements HarnessSession {
       ...(text || !images.length ? [{ type: "text", text, text_elements: [] }] : []),
       ...images.map(({ mimeType, data }) => ({ type: "image", url: `data:${mimeType};base64,${data}` })),
     ];
-    this.turnStart = this.rpc.request("turn/start", { threadId: this.threadId, input, ...policy, ...model }).then(
+    this.turnStart = this.rpc.request("turn/start", { threadId: this.threadId, input, ...policy, ...(model && { model }), ...(this.turnEffort && { effort: this.turnEffort }) }).then(
       (r) => { const id = r?.turn?.id; if (id && !this.ended.has(id)) this.currentTurnId ??= id; },
       (e) => this.endTurn({ k: "turn_end", status: "failed", error: e instanceof Error ? e.message : String(e) }),
     );
@@ -256,6 +295,11 @@ class CodexSession implements HarnessSession {
     // A running yolo turn keeps "never" + dangerFullAccess until it ends; lowering must not wait for that.
     // Throwing makes SessionManager close the session (close() interrupts the turn) and restart it with the new level.
     if (this.turnOpen && this.turnYolo && o.approval !== "yolo") throw new Error("Codex 正在以 yolo 运行这一回合，需要重启会话才能降级");
+    // Omitting effort on turn/start keeps the previous override in the Codex thread.
+    if (o.effort === "" && (this.config.effort !== "" || this.config.model !== o.model || !this.turnEffort))
+      this.turnEffort = await this.defaultEffort(o.model || this.initialModel);
+    else if (o.effort !== "") this.turnEffort = o.effort;
+    if (this.config.model && !o.model) this.restoreModel = true;
     this.config = { ...o }; // sent with the next turn/start
   }
 

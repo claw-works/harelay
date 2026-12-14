@@ -1,7 +1,7 @@
 import type { ApprovalLevel, ChatImage, Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
 
 /** Model and approval level of a session; model undefined = the harness's own default. */
-export interface SessionConfig { model?: string; approval?: ApprovalLevel }
+export interface SessionConfig { model?: string; effort?: string; approval?: ApprovalLevel }
 
 export interface AutomationServer { command: string; args: string[] }
 export type HarnessStart = { cwd: string; resumeId?: string; instructions?: string; automation?: AutomationServer } & SessionConfig;

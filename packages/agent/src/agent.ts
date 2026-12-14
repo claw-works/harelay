@@ -240,7 +240,7 @@ export class Agent {
     if (rec && !rec.archived) return Promise.resolve(rec.id);
     let p = this.opening.get(bot.id); // two quick opens must not make two main chats
     if (!p) {
-      p = this.sessions.start(bot.harness, this.registry.botHome(bot.id), { botId: bot.id, model: bot.model, approval: bot.approval }).then(async ({ sid }) => {
+      p = this.sessions.start(bot.harness, this.registry.botHome(bot.id), { botId: bot.id, model: bot.model, effort: bot.effort, approval: bot.approval }).then(async ({ sid }) => {
         try {
           this.registry.updateBot(bot.id, { mainSessionId: sid }, this.harnessNames());
         } catch (e) { // bot removed while its main chat was starting
@@ -384,9 +384,12 @@ export class Agent {
         const bot = m.botId === undefined ? undefined : this.bot(m.botId);
         const cwd = m.cwd ?? project?.path ?? (bot && this.registry.botHome(bot.id));
         if (cwd === undefined) throw new HarelayError("bad_request", "one of cwd, projectId or botId is required");
+        const botDefaults = bot?.harness === m.harness ? bot : undefined;
+        const model = m.model ?? botDefaults?.model;
+        const effort = m.effort ?? ((model || undefined) === botDefaults?.model ? botDefaults?.effort : undefined);
         const { sid } = await this.sessions.start(m.harness, cwd, {
           resumeId: m.resumeId, projectId: project?.id, botId: bot?.id, approval: m.approval ?? bot?.approval,
-          model: m.model ?? (bot?.harness === m.harness ? bot.model : undefined), // a model id means nothing to another harness
+          model, effort,
         });
         return reply({ t: "session_started", reqId: m.reqId, sid, harness: m.harness, cwd: this.sessions.index().find((s) => s.sid === sid)?.cwd ?? cwd, resumeId: m.resumeId });
       }
@@ -405,10 +408,15 @@ export class Agent {
         this.registry.removeProject(checkId(m.id));
         return reply({ t: "index", reqId: m.reqId, index: this.index() });
       case "bot_add":
-        this.registry.addBot({ name: m.name, avatar: m.avatar, color: m.color, harness: m.harness, instructions: m.instructions, model: m.model, approval: m.approval }, this.harnessNames());
+        await this.sessions.checkEffort(m.harness, m.model, m.effort);
+        this.registry.addBot({ name: m.name, avatar: m.avatar, color: m.color, harness: m.harness, instructions: m.instructions, model: m.model, effort: m.effort, approval: m.approval }, this.harnessNames());
         return reply({ t: "index", reqId: m.reqId, index: this.index() });
       case "bot_update": // fields picked one by one: mainSessionId is the agent's to set
-        this.registry.updateBot(checkId(m.id), { name: m.name, avatar: m.avatar, color: m.color, harness: m.harness, instructions: m.instructions, model: m.model, approval: m.approval }, this.harnessNames());
+        if (m.effort !== undefined) {
+          const bot = this.bot(checkId(m.id));
+          await this.sessions.checkEffort(m.harness ?? bot.harness, m.model ?? bot.model, m.effort);
+        }
+        this.registry.updateBot(checkId(m.id), { name: m.name, avatar: m.avatar, color: m.color, harness: m.harness, instructions: m.instructions, model: m.model, effort: m.effort, approval: m.approval }, this.harnessNames());
         return reply({ t: "index", reqId: m.reqId, index: this.index() });
       case "bot_remove":
         await this.removeBot(checkId(m.id));
@@ -419,7 +427,7 @@ export class Agent {
         return reply({ t: "session_started", reqId: m.reqId, sid, harness: rec.harness, cwd: rec.cwd, resumeId: rec.resumeId });
       }
       case "session_update":
-        await this.sessions.update(m.sid, { title: m.title, archived: m.archived, model: m.model, approval: m.approval });
+        await this.sessions.update(m.sid, { title: m.title, archived: m.archived, model: m.model, effort: m.effort, approval: m.approval });
         return reply({ t: "index", reqId: m.reqId, index: this.index() });
       case "task_create": {
         const project = this.project(m.projectId);

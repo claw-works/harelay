@@ -4,7 +4,7 @@ import { getNet, store } from "../../../app";
 import { path } from "../../../router";
 import type { AgentView } from "../../../lib/store";
 import { dialog, openSession } from "../state";
-import { LevelSelect, ModelSelect } from "../../chat/SessionControls";
+import { EffortSelect, LevelSelect, ModelSelect } from "../../chat/SessionControls";
 import { Dialog, useAction } from "./Dialog";
 
 /** Target is a project ("p:<id>") or a bot's home directory ("b:<id>"). */
@@ -19,6 +19,7 @@ export function NewSession(props: { a: AgentView; target?: string; onClose: () =
   const [harnessPick, setHarness] = useState("");
   const [asBot, setAsBot] = useState("");
   const [modelPick, setModel] = useState<string | null>(null); // null: the bot's default
+  const [effortPick, setEffort] = useState<string | null>(null);
   const [levelPick, setLevel] = useState<ApprovalLevel | null>(null);
   const { go, busy, err } = useAction();
 
@@ -29,11 +30,12 @@ export function NewSession(props: { a: AgentView; target?: string; onClose: () =
   const defBot = targetBot ?? a.bots.find((b) => b.id === asBot);
   // the bot's model belongs to its harness
   const model = modelPick ?? (defBot?.harness === harness ? defBot.model ?? "" : "");
+  const effort = effortPick ?? (defBot?.harness === harness && model === (defBot.model ?? "") ? defBot.effort ?? "" : "");
   const approval = levelPick ?? defBot?.approval ?? "normal";
 
   const start = async () => {
     if (!target || !harness) return;
-    const o = { ...(kind === "p" ? { projectId: id, botId: asBot || undefined } : { botId: id }), model, approval };
+    const o = { ...(kind === "p" ? { projectId: id, botId: asBot || undefined } : { botId: id }), model, effort, approval };
     await go(async () => {
       const sid = await getNet().startSession(a.id, harness, undefined, o);
       openSession(a.id, sid, true);
@@ -57,29 +59,30 @@ export function NewSession(props: { a: AgentView; target?: string; onClose: () =
       ) : (
         <>
           <label class="dk-field"><span>在哪里</span>
-            <select value={target} onChange={(e) => { setTarget(e.currentTarget.value); setHarness(""); setAsBot(""); setModel(null); setLevel(null); }}>
+            <select value={target} onChange={(e) => { setTarget(e.currentTarget.value); setHarness(""); setAsBot(""); setModel(null); setEffort(null); setLevel(null); }}>
               {a.projects.length > 0 && <optgroup label="项目">{a.projects.map((p) => <option key={p.id} value={`p:${p.id}`}>项目 · {p.name}</option>)}</optgroup>}
               {a.bots.length > 0 && <optgroup label="Bot 家目录">{a.bots.map((b) => <option key={b.id} value={`b:${b.id}`}>Bot · {b.name}</option>)}</optgroup>}
             </select>
           </label>
           <label class="dk-field"><span>harness</span>
-            <select value={harness} onChange={(e) => { setHarness(e.currentTarget.value); setModel(null); }} disabled={!a.harnesses.length}>
+            <select value={harness} onChange={(e) => { setHarness(e.currentTarget.value); setModel(null); setEffort(null); }} disabled={!a.harnesses.length}>
               {a.harnesses.map((h) => <option key={h} value={h}>{h}</option>)}
             </select>
           </label>
           {!a.harnesses.length && <div class="dk-err">工作机上没有可用的 harness。</div>}
           {kind === "p" && a.bots.length > 0 && (
             <label class="dk-field"><span>以 Bot 身份参与</span>
-              <select value={asBot} onChange={(e) => { setAsBot(e.currentTarget.value); setModel(null); setLevel(null); }}>
+              <select value={asBot} onChange={(e) => { setAsBot(e.currentTarget.value); setModel(null); setEffort(null); setLevel(null); }}>
                 <option value="">无</option>
                 {a.bots.map((b) => <option key={b.id} value={b.id}>{b.avatar} {b.name}</option>)}
               </select>
             </label>
           )}
+          <label class="dk-field"><span>模型</span>
+            <ModelSelect agentId={a.id} harness={harness} value={model} onChange={(m) => { setModel(m); setEffort(""); }} />
+          </label>
           <div class="dk-inline">
-            <label class="dk-field grow"><span>模型</span>
-              <ModelSelect agentId={a.id} harness={harness} value={model} onChange={setModel} />
-            </label>
+            <EffortSelect agentId={a.id} harness={harness} model={model} value={effort} onChange={setEffort} fieldClass="dk-field grow" />
             <label class="dk-field grow"><span>审批</span>
               <LevelSelect value={approval} onChange={setLevel} />
             </label>

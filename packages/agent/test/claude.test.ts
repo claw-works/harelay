@@ -67,6 +67,7 @@ function fake(script: any[][], opts: { interruptRejects?: boolean; refuseMode?: 
       },
       setModel: async (m?: string) => { controls.push(["setModel", m]); },
       setPermissionMode: async (m: string) => { controls.push(["setPermissionMode", m]); if (opts.refuseMode) throw new Error("refused"); return opts.modeReply ? opts.modeReply(m) : { mode: m }; },
+      applyFlagSettings: async (v: unknown) => { controls.push(["applyFlagSettings", v]); },
       supportedModels: async () => { controls.push(["supportedModels"]); if (opts.hangModels) await new Promise(() => {}); return [{ value: "opus", displayName: "Opus", description: "" }, { value: "x", displayName: "", description: "" }]; },
       close: () => { controls.push(["close"]); },
     });
@@ -355,4 +356,15 @@ test("models(): a probe that never answers times out, is closed, and the next ca
   expect(f.controls).toEqual([["supportedModels"], ["close"]]);
   await expect(a.models()).rejects.toThrow();
   expect(f.calls.length).toBe(2);
+});
+
+test("Claude starts with effort and changes or clears only the session setting", async () => {
+  const f = fake([]);
+  s = await new ClaudeAdapter({}, f.deps).start({ cwd: "/w", effort: "high" });
+  expect(f.calls[0].options).toMatchObject({ effort: "high" });
+  await s.configure!({ effort: "max" });
+  await s.configure!({ effort: "" });
+  expect(f.controls).toEqual([
+    ["applyFlagSettings", { effortLevel: "max" }], ["applyFlagSettings", { effortLevel: null }],
+  ]);
 });

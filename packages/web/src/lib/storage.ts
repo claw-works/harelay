@@ -66,7 +66,7 @@ export function cleanIndex(x: any): Index | null {
       .filter((l: any) => l && str(l.sid) && str(l.harness) && str(l.cwd) && str(l.state))
       .map((l: any): IndexSession => ({
         ...l, title: str(l.title) ? l.title : "", epoch: str(l.epoch) ? l.epoch : "", lastSeq: typeof l.lastSeq === "number" ? l.lastSeq : 0,
-        model: str(l.model) ? l.model : undefined, approval: APPROVAL_LEVELS.includes(l.approval) ? l.approval : undefined,
+        model: str(l.model) ? l.model : undefined, effort: str(l.effort) ? l.effort : undefined, approval: APPROVAL_LEVELS.includes(l.approval) ? l.approval : undefined,
       })),
   };
 }

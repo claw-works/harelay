@@ -1,6 +1,6 @@
 import { tmpdir } from "node:os";
 import type {
-  CanUseTool, Options, PermissionMode, PermissionResult, Query, SDKUserMessage, getSessionMessages, listSessions, query,
+  CanUseTool, EffortLevel, Options, PermissionMode, PermissionResult, Query, SDKUserMessage, getSessionMessages, listSessions, query,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { ApprovalLevel, ChatImage, Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
 import { withTimeout } from "../errors";
@@ -23,6 +23,11 @@ const mode = (a?: ApprovalLevel): PermissionMode => (a === "trust" ? "acceptEdit
 /** How much a mode lets through without canUseTool; a mode we don't map (auto, dontAsk...) counts as the widest. */
 const rank = (m: PermissionMode) => ({ default: 0, acceptEdits: 1, bypassPermissions: 2 } as Record<string, number>)[m] ?? 3;
 
+function claudeEffort(value: string): EffortLevel {
+  if (value === "low" || value === "medium" || value === "high" || value === "xhigh" || value === "max") return value;
+  throw Error("Claude Code 不支持这个思考强度");
+}
+
 export class ClaudeAdapter implements HarnessAdapter {
   readonly name = "claude";
   private modelList?: Promise<ModelInfo[]>;
@@ -35,7 +40,9 @@ export class ClaudeAdapter implements HarnessAdapter {
       const q = (await this.sdk()).query({ prompt: input, options: { cwd: tmpdir(), env: childEnv(), permissionMode: "default", pathToClaudeCodeExecutable: this.opts.executable, abortController: abort } });
       try {
         const list = await withTimeout(q.supportedModels(), this.deps.modelsTimeoutMs ?? 15_000, "harness_unavailable", "Claude did not list its models in time");
-        return list.map((m) => ({ id: m.value, name: m.displayName || m.value }));
+        return list.map((m) => ({ id: m.value, name: m.displayName || m.value,
+          ...(m.value === "default" && { isDefault: true }),
+          ...(m.supportsEffort !== false && m.supportedEffortLevels?.length && { efforts: m.supportedEffortLevels }) }));
       } finally {
         input.end();
         q.close();
@@ -64,7 +71,7 @@ export class ClaudeAdapter implements HarnessAdapter {
     return (await (await this.sdk()).getSessionMessages(resumeId, {dir:cwd})).flatMap(mapHistoryMessage);
   }
 
-  async start({ cwd, resumeId, instructions, model, approval, automation }: HarnessStart): Promise<HarnessSession> {
+  async start({ cwd, resumeId, instructions, model, effort, approval, automation }: HarnessStart): Promise<HarnessSession> {
     const sdk = await this.sdk();
     const history: HarnessEvent[] = [];
     if (resumeId) {
@@ -74,15 +81,19 @@ export class ClaudeAdapter implements HarnessAdapter {
         history.push({ k: "error", message: `could not load Claude history: ${msg(e)}` });
       }
     }
-    return new ClaudeSession(sdk.query, {
+    const session = new ClaudeSession(sdk.query, {
       ...(automation && { mcpServers: { harelay_automation: automation } }),
       cwd, resume: resumeId, env: childEnv(), includePartialMessages: true, permissionMode: mode(approval),
       // Only when asked for: it is what lets the session enter bypassPermissions at all.
       ...(approval === "yolo" ? { allowDangerouslySkipPermissions: true } : {}),
-      ...(model ? { model } : {}),
+      ...(model ? { model } : {}), ...(effort ? { effort: claudeEffort(effort) } : {}),
       pathToClaudeCodeExecutable: this.opts.executable,
       ...(instructions ? { systemPrompt: { type: "preset", preset: "claude_code", append: instructions } as const } : {}),
-    }, history, resumeId, { model, approval });
+    }, history, resumeId, { model, approval, effort: effort || undefined });
+    try {
+      if (effort === "") await session.configure({ model, approval, effort });
+      return session;
+    } catch (e) { await session.close(); throw e; }
   }
 }
 
@@ -164,7 +175,12 @@ class ClaudeSession implements HarnessSession {
   }
 
   async configure(o: SessionConfig) {
-    if (o.model !== this.config.model) {
+    if (o.effort !== this.config.effort) {
+      await this.q.applyFlagSettings({ effortLevel: o.effort ? claudeEffort(o.effort) : null,
+        ...(o.model !== this.config.model && { model: o.model ?? null }) });
+      this.config.effort = o.effort;
+      this.config.model = o.model;
+    } else if (o.model !== this.config.model) {
       await this.q.setModel(o.model);
       this.config.model = o.model;
     }

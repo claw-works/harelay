@@ -176,12 +176,12 @@ export class Registry {
     return { name, avatar, instructions, color: c, harness: f.harness, model: checkModel(f.model), approval: checkApproval(f.approval) };
   }
 
-  addBot(input: { name: string; avatar: string; color: string; harness: string; instructions: string; model?: string; approval?: ApprovalLevel }, harnesses: string[]): Bot {
+  addBot(input: { name: string; avatar: string; color: string; harness: string; instructions: string; model?: string; effort?: string; approval?: ApprovalLevel }, harnesses: string[]): Bot {
     if (this.data.bots.length >= MAX_BOTS) throw bad(`Bot 最多 ${MAX_BOTS} 个`);
     for (const k of ["name", "avatar", "color", "harness", "instructions"] as const) if (input[k] === undefined) throw bad(`缺少 ${k}`);
     const v = this.checkBot(input, harnesses);
     const b: Bot = { id: crypto.randomUUID(), name: v.name!, avatar: v.avatar!, color: v.color!, harness: v.harness!, instructions: v.instructions!, createdAt: Date.now(),
-      ...(v.model ? { model: v.model } : {}), ...(v.approval ? { approval: v.approval } : {}) };
+      ...(input.effort ? { effort: input.effort } : {}), ...(v.model ? { model: v.model } : {}), ...(v.approval ? { approval: v.approval } : {}) };
     const h = this.botHome(b.id);
     mkdirSync(h, { recursive: true, mode: 0o700 });
     chmodSync(h, 0o700);
@@ -191,10 +191,12 @@ export class Registry {
   }
 
   /** model "" clears the bot's default model. */
-  updateBot(id: string, patch: Partial<Pick<Bot, "name" | "avatar" | "color" | "harness" | "instructions" | "mainSessionId" | "model" | "approval">>, harnesses: string[]): Bot {
+  updateBot(id: string, patch: Partial<Pick<Bot, "name" | "avatar" | "color" | "harness" | "instructions" | "mainSessionId" | "model" | "effort" | "approval">>, harnesses: string[]): Bot {
     const b = this.data.bots.find((x) => x.id === id);
     if (!b) throw notFound("Bot 不存在");
     const v = this.checkBot(patch, harnesses);
+    if (patch.effort) b.effort = patch.effort;
+    else if (patch.effort === "" || (v.model !== undefined && v.model !== (b.model ?? "")) || (v.harness && v.harness !== b.harness)) delete b.effort;
     for (const k of ["name", "avatar", "color", "harness", "instructions"] as const) if (v[k] !== undefined) b[k] = v[k]!;
     if (v.approval !== undefined) b.approval = v.approval;
     if (v.model === "") delete b.model;

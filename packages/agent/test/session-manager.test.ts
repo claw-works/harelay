@@ -432,3 +432,30 @@ test("resumeId must be a plain identifier", async () => {
   const { sm } = setup();
   for (const id of ["../x", "a/b", "a b", "x".repeat(257)]) await expect(sm.start("fake", tmpdir(), { resumeId: id })).rejects.toMatchObject({ code: "bad_request" });
 });
+
+test("per-model effort is validated and simultaneous client updates reach the same session", async () => {
+  const fake = new FakeAdapter();
+  fake.models = async () => [{ id: "a", name: "A", isDefault: true, efforts: ["low", "max"] }, { id: "b", name: "B" }];
+  const sm = new SessionManager({ adapters: [fake], broadcast() {} });
+  try {
+    const { sid } = await sm.start("fake", tmpdir(), { effort: "low" });
+    expect(fake.started.at(-1)?.effort).toBe("low");
+    await Promise.all([sm.update(sid, { effort: "max" }), sm.update(sid, { approval: "read" })]);
+    expect(fake.configured.at(-1)).toMatchObject({ effort: "max", approval: "read" });
+    await expect(sm.update(sid, { model: "b", effort: "max" })).rejects.toMatchObject({ code: "bad_request" });
+    expect(sm.index()[0].effort).toBe("max");
+    await sm.send(sid, "ask exec Bash");
+    for (let i = 0; i < 200 && sm.state(sid) !== "waiting_approval"; i++) await Bun.sleep(5);
+    expect(sm.state(sid)).toBe("waiting_approval");
+    await sm.update(sid, { effort: "low" });
+    expect(sm.index()[0].effort).toBe("low");
+    expect(fake.configured.at(-1)?.effort).toBe("max");
+    sm.approve(sid, "ap-1", "deny");
+    for (let i = 0; i < 200 && sm.state(sid) !== "idle"; i++) await Bun.sleep(5);
+    await sm.send(sid, "next");
+    expect(fake.configured.at(-1)?.effort).toBe("low");
+    for (let i = 0; i < 200 && sm.state(sid) !== "idle"; i++) await Bun.sleep(5);
+    await sm.update(sid, { model: "b" });
+    expect(fake.configured.at(-1)).toMatchObject({ model: "b", effort: "" });
+  } finally { await sm.closeAll(); }
+});

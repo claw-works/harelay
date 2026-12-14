@@ -271,6 +271,7 @@ export class GroupService {
           projectId: b.project,
           botId: bot.id,
           model: bot.model,
+          effort: bot.effort,
           approval: bot.approval,
         },
         b.member,

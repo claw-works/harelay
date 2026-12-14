@@ -56,7 +56,7 @@ export class PiAdapter implements HarnessAdapter {
     if (!sdk) throw Error("请用 npm 安装 @earendil-works/pi-coding-agent，并将 pi 和 node 加入工作机 PATH");
     return new StdioRpc({
       command: "node",
-      args: ["--input-type=module", "--eval", workerSource, sdk],
+      args: ["--experimental-import-meta-resolve", "--input-type=module", "--eval", workerSource, sdk],
       cwd,
       env: childEnv(),
       ...hooks,
@@ -110,11 +110,13 @@ class PiSession implements HarnessSession {
   supportsImages = false;
   private rpc!: StdioRpc;
   private model?: string;
+  private effort?: string;
   private interrupted = false;
   private closed = false;
   private approvals = new Map<string, (answer: { decision: Decision; message?: string }) => void>();
   constructor(private opts: HarnessStart) {
     this.model = opts.model;
+    this.effort = opts.effort;
   }
 
   readonly hooks: Hooks = {
@@ -165,9 +167,10 @@ class PiSession implements HarnessSession {
           ),
       );
   }
-  async configure({ model }: SessionConfig) {
-    if (model === this.model) return;
-    const r = await this.rpc.request("model", { model });
+  async configure({ model, effort }: SessionConfig) {
+    if (model === this.model && effort === this.effort) return;
+    const r = await this.rpc.request("model", { model, effort, changeModel: model !== this.model });
+    this.effort = effort;
     this.model = model;
     this.supportsImages = r.images;
   }
