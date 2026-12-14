@@ -43,7 +43,7 @@ export function SessionPane(props: { agentId: string; sid: string; showAgent?: b
           </div>
         )}
       </div>
-      <Composer agentId={agentId} sid={sid} enterToSend />
+      <Composer key={agentId+"/"+sid} agentId={agentId} sid={sid} enterToSend />
     </div>
   );
 }

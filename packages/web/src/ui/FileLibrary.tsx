@@ -12,23 +12,32 @@ export function useFileUploads(agent: AgentView | undefined, done: (f: LibraryFi
     [busy, setBusy] = useState(false),
     [failed, setFailed] = useState<File[]>([]);
   const active = useRef(false);
+  const pending = useRef<File[]>([]);
   async function upload(batch: File[]) {
-    if (!agent?.libraryLimit || !batch.length || active.current) return;
+    if (!agent?.libraryLimit || !batch.length) return;
+    pending.current.push(...batch);
+    if (active.current) return;
     active.current = true;
     setBusy(true);
+    const errors: File[] = [];
+    let lastError = "";
     setFailed([]);
-    for (let i = 0; i < batch.length; i++) {
-      try {
-        done(await uploadFile(getNet(), agent.id, agent.libraryLimit, batch[i], setNote));
-      } catch (e) {
-        setFailed(batch.slice(i));
-        setNote(batch[i].name + " · " + String(e instanceof Error ? e.message : e));
-        break;
+    try {
+      while (pending.current.length) {
+        const file = pending.current.shift()!;
+        try {
+          done(await uploadFile(getNet(), agent.id, agent.libraryLimit, file, setNote));
+        } catch (e) {
+          errors.push(file);
+          lastError = file.name + " · " + (e instanceof Error ? e.message : String(e));
+        }
       }
-      if (i === batch.length - 1) setNote("");
+    } finally {
+      setFailed(errors);
+      setNote(lastError);
+      active.current = false;
+      setBusy(false);
     }
-    active.current = false;
-    setBusy(false);
   }
   return { upload, busy, note, retry: failed.length ? () => upload(failed) : undefined };
 }

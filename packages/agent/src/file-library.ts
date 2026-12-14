@@ -123,7 +123,7 @@ export class FileLibrary {
       throw invalid("无效上传编号或摘要");
     filename(name);
     this.size(size);
-    if (Date.now()-this.collectedAt > 86400_000) this.collect();
+    if (Date.now() - this.collectedAt > 86400_000) this.collect();
     return this.db
       .transaction(() => {
         const old = this.db.query<Row, [string]>("SELECT * FROM library_files WHERE id=?").get(id);
@@ -243,7 +243,12 @@ export class FileLibrary {
   read(id: string, offset: number, sid?: string) {
     const f = this.readable(id, sid);
     if (sid && !this.ownsRef(sid, id)) throw missing();
-    if (!Number.isSafeInteger(offset) || offset < 0 || offset >= Math.max(1,f.size) || offset % LIBRARY_CHUNK)
+    if (
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      offset >= Math.max(1, f.size) ||
+      offset % LIBRARY_CHUNK
+    )
       throw invalid("无效下载位置");
     const bytes = Buffer.alloc(Math.min(LIBRARY_CHUNK, f.size - offset));
     const fd = openSync(this.path(f), "r");
@@ -310,6 +315,7 @@ export class FileLibrary {
     return files.length ? text + ATTACHMENT_MARK + JSON.stringify(files) : text;
   }
   fetch(sid: string, cwd: string, id: string) {
+    if (realpathPlain(cwd) !== resolve(cwd)) throw invalid("会话工作目录已更改");
     if (!this.ownsRef(sid, id)) throw missing();
     const f = this.readable(id, sid);
     const path = join(mkdtempSync(join(cwd, ".harelay-attachment-")), f.name);
@@ -321,7 +327,7 @@ export class FileLibrary {
     if (typeof input !== "string" || !input.trim()) throw invalid("请提供文件路径");
     const root = realpathPlain(cwd),
       real = realpathPlain(resolve(root, input));
-    if (!isWithin(root, real) || hasGitSegment(real) || isWithin(this.dir, real))
+    if (root !== resolve(cwd) || !isWithin(root, real) || hasGitSegment(real) || isWithin(this.dir, real))
       throw invalid("请选择会话工作目录中的产出文件");
     const name = filename(basename(real));
     const fd = openSync(real, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);

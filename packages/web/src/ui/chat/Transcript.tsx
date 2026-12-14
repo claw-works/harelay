@@ -142,6 +142,13 @@ export function Transcript(props: { agentId: string; sid: string }) {
     return "发一条消息开始吧。";
   };
   const notice = emptyNotice();
+  // A turn end also covers adapters that omit the original MCP tool name.
+  const publishes = new Set<string>();
+  let outputSeq = 0;
+  for (const {seq,ev} of s.events) {
+    if (ev.k === "tool_call" && ev.tool.endsWith("publish_file")) publishes.add(ev.callId);
+    if (ev.k === "turn_end" || (ev.k === "tool_result" && publishes.has(ev.callId))) outputSeq = seq;
+  }
 
   return (
     <div class="transcript" ref={root}>
@@ -158,7 +165,7 @@ export function Transcript(props: { agentId: string; sid: string }) {
         row.kind === "tools"
           ? <ToolGroupView key={row.key} group={row} renderItem={renderItem} />
           : renderItem(row))}
-      {!page && <SessionOutputs key={sessionKey(agentId,sid)} agentId={agentId} sid={sid} refresh={s.epoch+"/"+s.state+"/"+(s.events.reduce((seq,e)=>e.ev.k==="tool_result"?e.seq:seq,0))} />}
+      {!page && <SessionOutputs key={sessionKey(agentId,sid)} agentId={agentId} sid={sid} refresh={s.epoch+"/"+outputSeq} />}
       <TransferCards key={sessionKey(agentId, sid)} agentId={agentId} sid={sid} showInline={!page} />
       {waking && <div class="notice waking" role="status">正在唤醒 {s.harness}…</div>}
       {!waking && s.state === "running" && <div class="notice working" role="status">正在工作<span class="dots" aria-hidden="true" /></div>}

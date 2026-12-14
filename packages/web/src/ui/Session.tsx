@@ -45,7 +45,7 @@ export function Session(props: { agentId: string; sid: string }) {
           </div>
         )}
       </main>
-      <Composer agentId={agentId} sid={sid} />
+      <Composer key={sessionKey(agentId,sid)} agentId={agentId} sid={sid} />
     </div>
   );
 }

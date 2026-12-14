@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -9,7 +9,7 @@ import { FileLibrary } from "../src/file-library";
 
 test("interrupted transfers resume, old chat references survive removal, and project deliverables are snapshots", () => {
   const home = mkdtempSync(join(tmpdir(), "library-test-")),
-    cwd = mkdtempSync(join(tmpdir(), "library-project-"));
+    cwd = realpathSync(mkdtempSync(join(tmpdir(), "library-project-")));
   const db = openPrivateDatabase(home, "queue.sqlite");
   const library = new FileLibrary(db, home);
   const bytes = Buffer.alloc(LIBRARY_CHUNK + 9, 37),
@@ -64,19 +64,29 @@ test("interrupted transfers resume, old chat references survive removal, and pro
 });
 
 test("checksum failures can retry, and an empty snapshot still requires a valid file reference", () => {
-  const home=mkdtempSync(join(tmpdir(),"library-retry-")), db=openPrivateDatabase(home,"queue.sqlite");
+  const home = mkdtempSync(join(tmpdir(), "library-retry-")),
+    db = openPrivateDatabase(home, "queue.sqlite");
   try {
-    const library=new FileLibrary(db,home,4), id=randomUUID(), hash=(s:string)=>createHash("sha256").update(s).digest("hex");
-    const start=()=>library.begin("p",id,"a.txt",4,hash("good"));
+    const library = new FileLibrary(db, home, 4),
+      id = randomUUID(),
+      hash = (s: string) => createHash("sha256").update(s).digest("hex");
+    const start = () => library.begin("p", id, "a.txt", 4, hash("good"));
     expect(start()).toBe(0);
-    library.chunk("p",id,0,Buffer.from("oops").toString("base64"));
-    expect(()=>library.finish("p",id)).toThrow("校验失败");expect(start()).toBe(0);
-    library.chunk("p",id,0,Buffer.from("good").toString("base64"));expect(library.finish("p",id).hash).toBe(hash("good"));
-    expect(()=>library.begin("p",randomUUID(),"big",5,hash("12345"))).toThrow();
-    const empty=randomUUID();
-    library.begin("p",empty,"empty.txt",0,hash(""));library.finish("p",empty);
-    expect(library.read(empty,0)).toBe("");
-    expect(()=>library.read(empty,0,"another-session")).toThrow();
-    library.remove(empty);expect(()=>library.read(empty,0)).toThrow();
-  } finally {db.close();rmSync(home,{recursive:true,force:true});}
+    library.chunk("p", id, 0, Buffer.from("oops").toString("base64"));
+    expect(() => library.finish("p", id)).toThrow("校验失败");
+    expect(start()).toBe(0);
+    library.chunk("p", id, 0, Buffer.from("good").toString("base64"));
+    expect(library.finish("p", id).hash).toBe(hash("good"));
+    expect(() => library.begin("p", randomUUID(), "big", 5, hash("12345"))).toThrow();
+    const empty = randomUUID();
+    library.begin("p", empty, "empty.txt", 0, hash(""));
+    library.finish("p", empty);
+    expect(library.read(empty, 0)).toBe("");
+    expect(() => library.read(empty, 0, "another-session")).toThrow();
+    library.remove(empty);
+    expect(() => library.read(empty, 0)).toThrow();
+  } finally {
+    db.close();
+    rmSync(home, { recursive: true, force: true });
+  }
 });
