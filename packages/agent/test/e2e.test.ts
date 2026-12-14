@@ -55,6 +55,8 @@ test("pairing: valid token pairs the phone and is recorded in peers.json", async
   const agentId = await p.pair(u, "my-phone");
   expect(await done).toEqual({ id: p.id, name: "my-phone" });
   expect(loadPeers(home).map((x) => x.id)).toEqual([p.id]);
+  const [peer] = loadPeers(home);
+  expect(peer.lastActiveAt).toBe(peer.pairedAt);
   expect(agentId).toBe(decodePairFragment(new URL(u).hash)!.agentId);
 });
 
@@ -121,6 +123,31 @@ test("hello returns agent_info with available harnesses", async () => {
   expect(await p.request(agentId, { t: "hello" })).toMatchObject({
     t: "agent_info", agentName: "box-hello", harnesses: ["fake"], liveSessions: [],
   });
+});
+
+test("peers CLI shows a legacy device's last activity after its first authenticated request", async () => {
+  const p = await phone();
+  const home = makeHome("peer-activity");
+  savePeers(home, [{ id: p.id, name: "work browser", pairedAt: 1 }]);
+  const { agent } = await bootAgent(home);
+  const peers = () => {
+    const result = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli.ts"), "peers"], {
+      env: { ...process.env, HARELAY_HOME: home },
+    });
+    expect(result.exitCode).toBe(0);
+    return result.stdout.toString().trim();
+  };
+  // A known sender with an unreadable envelope cannot advance the timestamp.
+  p.relay.send(agent.deviceId, "invalid");
+  await p.expectSilence(m => m.msg.t === "agent_info");
+  expect(peers()).toBe(`${p.id.slice(0, 12)}  work browser  1970-01-01T00:00:00.001Z  last active: unknown`);
+  const before = Date.now();
+  await p.request(agent.deviceId, { t: "hello" });
+  await agent.stop();
+  const at = loadPeers(home)[0].lastActiveAt!;
+  expect(at).toBeGreaterThanOrEqual(before);
+  expect(at).toBeLessThanOrEqual(Date.now());
+  expect(peers()).toEndWith("last active: " + new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z"));
 });
 
 test("projects and history listing", async () => {

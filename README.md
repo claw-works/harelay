@@ -54,9 +54,11 @@ bun run agent pair
 要接着在终端里开的 Kiro 对话，选择原项目的「⋯」→「续接外部会话」→ `kiro`。列表按最近更新时间显示该目录的本地会话。选中后会回放历史，接下来发送的消息会保存在原会话里。内置 Kiro 适配器支持 Kiro CLI 3.10.1 的 V2 和 V3 会话。
 
 ```sh
-bun run agent peers                 # 查看已配对的设备及 ID
+bun run agent peers                 # 查看已配对设备的 ID、名称、配对时间和最后活动时间（UTC）
 bun run agent unpair '我的浏览器'      # 可使用唯一的名称或 ID 前缀，撤销立即生效
 ```
+
+`last active` 显示工作机最近一次确认配对或收到该客户端请求的时间，精确到秒。浏览器的后台刷新也会更新它。升级前已配对的设备会先显示 `unknown`，下次与工作机通信后即显示时间。
 
 `init`、`start` 和 `pair` 共用 `~/.harelay`。如设置了 `HARELAY_HOME`，所有终端和后台服务都需要指向同一个目录。每个工作机身份只运行一个 `start` 进程。
 

@@ -20,7 +20,7 @@ import { MessageQueue } from "./message-queue";
 import { GroupService } from "./group-service";
 import { syncAdmission } from "./enrollment";
 import { Workspace } from "./workspace";
-import { loadConfig, loadIdentity, loadPeers, peersStamp, type Config, type Peer } from "./store";
+import { loadConfig, loadIdentity, loadPeers, peersStamp, recordPeerActivity, type Config, type Peer } from "./store";
 
 import { Automations, AutomationScheduler } from "./automations";
 declare const HARELAY_STANDALONE: boolean;
@@ -265,7 +265,8 @@ export class Agent {
   }
 
   private onEnvelope(from: DeviceId, box: string) {
-    if (!this.isPeer(from)) return this.log(`ignored message from unpaired device ${JSON.stringify(from.slice(0, 12))} (expected while a new client is pairing)`);
+    const peer = this.currentPeers().find(p => p.id === from);
+    if (!peer) return this.log(`ignored message from unpaired device ${JSON.stringify(from.slice(0, 12))} (expected while a new client is pairing)`);
     const m = this.crypto.open<PhoneToAgent>(from, box);
     if (!m || typeof m !== "object" || typeof m.t !== "string") return this.log(`dropped undecryptable message from ${JSON.stringify(from.slice(0, 12))}`);
     if (m.t === "pair_request") return; // only `harelay pair` handles these
@@ -274,6 +275,8 @@ export class Agent {
     if (bad(reqId) || bad(sid)) {
       return this.send(from, { t: "error", reqId: bad(reqId) ? undefined : (reqId as string | undefined), code: "bad_request", message: "reqId and sid must be strings up to 128 chars" });
     }
+    try { recordPeerActivity(this.home, peer); }
+    catch (e) { this.log(`cannot save peer activity: ${e instanceof Error ? e.message : String(e)}`); }
     this.subscribers.add(from);
     this.handle(from, m).catch((e) => {
       this.send(from, {

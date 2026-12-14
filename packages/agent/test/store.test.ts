@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ready, generateIdentity } from "@harelay/protocol";
 import {
-  defaultConfig, loadConfig, loadIdentity, loadPeers, peersStamp,
+  defaultConfig, loadConfig, loadIdentity, loadPeers, peersStamp, recordPeerActivity,
   saveConfig, saveIdentity, savePeers,
 } from "../src/store";
 
@@ -47,4 +47,25 @@ test("writes are atomic-style: existing 0644 file ends 0600, no .tmp left", () =
   saveConfig(home, defaultConfig("ws://r/ws", "box"));
   expect(statSync(join(home, "config.json")).mode & 0o777).toBe(0o600);
   expect(readdirSync(home).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+});
+
+test("peer activity advances once per second and belongs to the original pairing", () => {
+  const home = tmpHome();
+  const peer = { id: "p1", name: "browser", pairedAt: 1 };
+  const other = { id: "p2", name: "other", pairedAt: 2 };
+  savePeers(home, [peer, other]);
+  recordPeerActivity(home, peer, 2100);
+  const stamp = peersStamp(home);
+  recordPeerActivity(home, peer, 2900);
+  recordPeerActivity(home, peer, 1900);
+  expect(peersStamp(home)).toBe(stamp);
+  recordPeerActivity(home, peer, 3800);
+  expect(loadPeers(home)).toEqual([{ ...peer, lastActiveAt: 3800 }, other]);
+  savePeers(home, [other]);
+  recordPeerActivity(home, peer, 4500);
+  expect(loadPeers(home)).toEqual([other]);
+  const replacement = { ...peer, pairedAt: 5000 };
+  savePeers(home, [replacement, other]);
+  recordPeerActivity(home, peer, 6100);
+  expect(loadPeers(home)).toEqual([replacement, other]);
 });

@@ -11,7 +11,7 @@ export interface Config {
   claude?: { executable?: string };
   acp?: Record<string, { command: string; args?: string[] }>;
 }
-export interface Peer { id: string; name: string; pairedAt: number }
+export interface Peer { id: string; name: string; pairedAt: number; lastActiveAt?: number }
 
 export const DEFAULT_RELAY = "ws://127.0.0.1:15478/ws";
 export const homeDir = (): string => process.env.HARELAY_HOME ?? join(homedir(), ".harelay");
@@ -71,13 +71,28 @@ export const saveConfig = (home: string, c: Config) => writePrivate(home, "confi
 export const loadPeers = (home: string): Peer[] => readJson<Peer[]>(join(home, "peers.json")) ?? [];
 export const savePeers = (home: string, peers: Peer[]) => writePrivate(home, "peers.json", peers);
 
-/** Pair and unpair run in separate processes. Serialize their read-modify-write of peers.json. */
-export function updatePeers(home: string, change: (peers: Peer[]) => Peer[]) {
+/** Serialize peers.json updates across the agent and CLI. Returning undefined skips the write. */
+export function updatePeers(home: string, change: (peers: Peer[]) => Peer[] | undefined) {
   const lock = new Database(join(home, "peers-lock.sqlite"), { create: true });
   try {
     lock.exec("PRAGMA busy_timeout = 5000");
-    lock.transaction(() => savePeers(home, change(loadPeers(home)))).immediate();
+    lock.transaction(() => {
+      const peers = change(loadPeers(home));
+      if (peers) savePeers(home, peers);
+    }).immediate();
   } finally { lock.close(); }
+}
+
+export function recordPeerActivity(home: string, peer: Peer, now = Date.now()) {
+  const second = now - (now % 1000);
+  if ((peer.lastActiveAt ?? -1) >= second) return;
+  updatePeers(home, peers => {
+    // The CLI may have revoked or replaced this pairing since the message arrived.
+    const saved = peers.find(p => p.id === peer.id && p.pairedAt === peer.pairedAt);
+    if (!saved || (saved.lastActiveAt ?? -1) >= second) return;
+    saved.lastActiveAt = now;
+    return peers;
+  });
 }
 
 /** Changes whenever peers.json is replaced or edited; "" when it does not exist. */

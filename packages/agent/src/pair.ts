@@ -61,7 +61,8 @@ export function runPairing(
               throw new Error("pairing timed out");
             }
             try {
-              updatePeers(home, peers => [...peers.filter((p) => p.id !== from), { id: from, name, pairedAt: Date.now() }]);
+              const now = Date.now();
+              updatePeers(home, peers => [...peers.filter((p) => p.id !== from), { id: from, name, pairedAt: now, lastActiveAt: now }]);
             } catch (e) {
               fail("the computer could not save the pairing");
               throw e;

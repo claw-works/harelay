@@ -16,7 +16,7 @@ const USAGE = `usage: harelay <command>
   init [--relay <ws-url>] [--code <code>] [--name <name>]   initialize or enroll a work machine
   pair [--web <https-url>]                  show a one-time pairing QR code (5 min)
   start                                     connect to the relay and serve sessions
-  peers                                     list paired devices
+  peers                                     list paired devices and their last activity (UTC)
   unpair <id-prefix|name>                   revoke a paired device
 env: HARELAY_HOME (default ~/.harelay)`;
 
@@ -105,7 +105,10 @@ switch (cmd) {
   case "peers": {
     const peers = loadPeers(home);
     if (!peers.length) console.log("no paired devices");
-    for (const p of peers) console.log(`${p.id.slice(0, 12)}  ${p.name}  ${new Date(p.pairedAt).toISOString()}`);
+    for (const p of peers) {
+      const active = p.lastActiveAt === undefined ? "unknown" : new Date(p.lastActiveAt).toISOString().replace(/\.\d{3}Z$/, "Z");
+      console.log(`${p.id.slice(0, 12)}  ${p.name}  ${new Date(p.pairedAt).toISOString()}  last active: ${active}`);
+    }
     break;
   }
   case "unpair": {
