@@ -3,7 +3,7 @@ import type {
   CanUseTool, EffortLevel, Options, PermissionMode, PermissionResult, Query, SDKUserMessage, getSessionMessages, listSessions, query,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { ApprovalLevel, ChatImage, ControlOwner, Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
-import { holdsLease, liveLease, processGroupOf, procStartOf, readLease, releaseLease, takeLease } from "../control-lease";
+import { holdsLease, leaseToHarelay, leaseToTerminal, liveLease, processGroupOf, procStartOf } from "../control-lease";
 import { HarelayError, withTimeout } from "../errors";
 import { AsyncQueue } from "../util/async-queue";
 import { childEnv } from "../util/env";
@@ -106,38 +106,20 @@ export class ClaudeAdapter implements HarnessAdapter {
       ...(typeof r.entrypoint === "string" ? { entrypoint: r.entrypoint.slice(0, 40) } : {}) };
   }
 
-  /**
-   * Leases the conversation to this agent and tells every other live CLI of it to stay read-only. Fails closed: if a
-   * notice can't be delivered the previous lease is put back. false = this agent already held it (nothing sent).
-   */
+  private self() { return { pid: process.pid, procStart: procStartOf(process.pid) }; }
+
+  /** Leases the conversation to this agent and tells the other live CLIs (fails closed); false = already held. */
   async takeControl(resumeId: string, notice: string): Promise<boolean> {
     const home = this.opts.leaseHome;
     if (!home) throw new HarelayError("bad_request", "这台工作机未启用控制权租约");
-    if (await holdsLease(home, resumeId)) return false;
-    const previous = readLease(home, resumeId);
-    takeLease(home, resumeId, process.pid, procStartOf(process.pid), "harelay");
-    try {
-      for (const r of await this.foreign(resumeId)) await this.notifier.notify(r, notice);
-    } catch (e) {
-      if (previous) takeLease(home, resumeId, previous.owner_pid, previous.owner_procStart, previous.by);
-      else releaseLease(home, resumeId);
-      throw new HarelayError("internal", `未能通知终端，未接管：${msg(e)}`);
-    }
-    return true;
+    return leaseToHarelay({ home, resumeId, agent: this.self(), others: await this.foreign(resumeId), notifier: this.notifier, notice });
   }
 
   /** Hands the lease to the other live CLI (or frees it) and tells it so. false = this agent did not hold it. */
   async releaseControl(resumeId: string, notice: string): Promise<boolean> {
     const home = this.opts.leaseHome;
-    if (!home || !(await holdsLease(home, resumeId))) return false;
-    const foreign = await this.foreign(resumeId);
-    if (foreign.length === 1) takeLease(home, resumeId, foreign[0].pid, foreign[0].procStart, "terminal");
-    else releaseLease(home, resumeId);
-    // Control is back with the terminal either way; a lost notice only means its model hasn't heard yet.
-    const failed: string[] = [];
-    for (const r of foreign) await this.notifier.notify(r, notice).catch((e) => failed.push(msg(e)));
-    if (failed.length) throw new HarelayError("internal", `已交还，但未能通知终端：${failed.join("; ")}`);
-    return true;
+    if (!home) return false;
+    return leaseToTerminal({ home, resumeId, agent: this.self(), others: await this.foreign(resumeId), notifier: this.notifier, notice });
   }
 
   async readHistory(cwd: string, resumeId: string) {

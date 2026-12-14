@@ -100,3 +100,28 @@ test("a harness without control leases can't be taken over and is never read-onl
   expect(await code(plain.takeover(sid))).toBe("bad_request");
   expect((await plain.sync(sid, 0)).readOnly).toBeUndefined();
 });
+
+test("a lease changed from a shell (harelay lease takeover / handback) is followed on the next send and sync", async () => {
+  const { sm, fake, controls } = setup();
+  const { sid } = await sm.start("fake", tmpdir(), { resumeId: RID });
+  expect((await sm.sync(sid, 0)).readOnly).toBeDefined();
+  fake.held = true; // `harelay lease takeover`
+  await sm.send(sid, "hi");
+  expect(fake.started).toHaveLength(1);
+  expect(controls(sid).at(-1)).toEqual({ t: "control", sid, leased: true });
+  for (let i = 0; i < 100 && sm.state(sid) !== "idle"; i++) await Bun.sleep(5);
+
+  fake.held = false; // `harelay lease handback`
+  const ro = await sm.sync(sid, 0);
+  expect(ro.readOnly).toMatchObject({ pid: 4242 });
+  expect(sm.state(sid)).toBe("dormant"); // our idle harness went to sleep
+
+  fake.held = true; // taken over again: the ring that missed the terminal's turns is dropped
+  const before = (await sm.sync(sid, 0)).epoch;
+  await sm.send(sid, "again");
+  expect(fake.started).toHaveLength(2);
+  const r = await sm.sync(sid, 0);
+  expect(r.epoch).toBe(before);
+  expect(r.events.map((e) => e.ev)).toContainEqual({ k: "user_text", text: "[history]" }); // replayed from the transcript
+  expect(r.events.map((e) => e.ev)).not.toContainEqual({ k: "user_text", text: "hi" });
+});

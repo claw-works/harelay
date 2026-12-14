@@ -42,7 +42,16 @@
 harelay lease show <claude-session-id>              # 租约持有者，以及正在运行这个对话的 Claude 进程
 harelay lease take <claude-session-id> [--pid N]    # 把控制权交给终端里的 Claude（默认取唯一一个 entrypoint=cli 的进程）
 harelay lease release <claude-session-id>           # 清除租约
+harelay lease takeover <claude-session-id>          # 不经网页做「接管」：正在运行的 harelay start 接管，并通知终端
+harelay lease handback <claude-session-id>          # 不经网页做「交还」：把控制权交还终端，并通知它
 ```
+
+`takeover` / `handback` 用于网页还没更新的情况，例如 relay 上的旧网页没有「接管」按钮。命令会先找到这个 `HARELAY_HOME` 下正在运行的 `harelay start`：优先读 `harelay start` 写入的 `$HARELAY_HOME/agent.pid`；旧版本没有这个文件，就扫描 `/proc` 中 `harelay start` 进程的命令行和 `HARELAY_HOME`。随后把租约写成 `by:"harelay"`、所有者为该 agent 的 pid（带 procStart），并像网页一样通过消息通道通知终端。通知失败会恢复原租约并以非零状态退出。正在运行的 agent 每次发送和同步都会重新读取租约文件，不需要重启：
+
+- 被接管后的第一次发送会按最新对话记录续接。之前只读期间的旧缓冲会被丢弃。
+- 交还后的第一次同步会让 harelay 自己空闲的 Claude 进程休眠，页面变回只读。正在运行的一轮不受影响。
+
+注意：`lease take --pid <harelay 的 pid>` 会把 harelay 记成“终端”所有者，harelay 反而只读。要让 harelay 接管，请用 `lease takeover`。
 
 终端执行 `lease take` 后，harelay 在下次发送或同步时发现自己已变成只读，返回 `read_only`，并向所有客户端广播 `control` 消息。
 

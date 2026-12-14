@@ -1,7 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { isLive } from "./adapters/claude-live";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join, resolve } from "node:path";
+import { type ClaudeLiveRecord, isLive } from "./adapters/claude-live";
+import type { ClaudeNotifier } from "./adapters/claude-peer";
 import { HarelayError } from "./errors";
 
 /**
@@ -82,4 +84,99 @@ export function takeLease(home: string, resumeId: string, pid: number, procStart
 /** Removes the lease: nobody holds it. */
 export function releaseLease(home: string, resumeId: string) {
   rmSync(leasePath(home, resumeId), { force: true });
+}
+
+/** What the other live CLI is told when harelay takes control / gives it back (sid: harelay's session id). */
+export const TAKEOVER_NOTICE = (sid: string) => `控制权已由 harelay 网页端接管（会话 ${sid}）。请停止修改文件、启动程序或操作角色，只做只读观察，直到收到交还通知。`;
+export const HANDBACK_NOTICE = (sid: string) => `harelay 网页端已交还控制权（会话 ${sid}）。你可以恢复正常工作。`;
+
+const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** The process that owns harelay's side of a session: a running `harelay start`. */
+export interface AgentProc { pid: number; procStart?: string }
+
+/**
+ * Leases the conversation to agent (by "harelay") and tells every CLI in `others` to stay read-only. Fails closed:
+ * if a notice can't be delivered the previous lease is put back. false = agent already held it (nothing sent).
+ */
+export async function leaseToHarelay(o: { home: string; resumeId: string; agent: AgentProc; others: ClaudeLiveRecord[]; notifier: ClaudeNotifier; notice: string }): Promise<boolean> {
+  if (await holdsLease(o.home, o.resumeId, o.agent.pid)) return false;
+  const previous = readLease(o.home, o.resumeId);
+  takeLease(o.home, o.resumeId, o.agent.pid, o.agent.procStart, "harelay");
+  try {
+    for (const r of o.others) await o.notifier.notify(r, o.notice);
+  } catch (e) {
+    if (previous) takeLease(o.home, o.resumeId, previous.owner_pid, previous.owner_procStart, previous.by);
+    else releaseLease(o.home, o.resumeId);
+    throw new HarelayError("internal", `未能通知终端，未接管：${msg(e)}`);
+  }
+  return true;
+}
+
+/** Hands the lease from agent to the only other live CLI (or frees it) and tells them. false = agent did not hold it. */
+export async function leaseToTerminal(o: { home: string; resumeId: string; agent: AgentProc; others: ClaudeLiveRecord[]; notifier: ClaudeNotifier; notice: string }): Promise<boolean> {
+  if (!(await holdsLease(o.home, o.resumeId, o.agent.pid))) return false;
+  if (o.others.length === 1) takeLease(o.home, o.resumeId, o.others[0].pid, o.others[0].procStart, "terminal");
+  else releaseLease(o.home, o.resumeId);
+  // Control is back with the terminal either way; a lost notice only means its model hasn't heard yet.
+  const failed: string[] = [];
+  for (const r of o.others) await o.notifier.notify(r, o.notice).catch((e) => failed.push(msg(e)));
+  if (failed.length) throw new HarelayError("internal", `已交还，但未能通知终端：${failed.join("; ")}`);
+  return true;
+}
+
+/** ppid of pid on Linux; undefined elsewhere or when it can't be read. */
+export function parentOf(pid: number): number | undefined {
+  if (process.platform !== "linux") return undefined;
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+    return Number.isSafeInteger(ppid) ? ppid : undefined;
+  } catch { return undefined; }
+}
+
+/**
+ * pid is the agent, runs under it, or sits in a process group whose leader (a launcher) the agent spawned — what an
+ * agent-spawned CLI looks like even when seen from another process (the CLI's own `harelay lease` commands).
+ */
+export function belongsToAgent(pid: number, agentPid: number): boolean {
+  for (let p: number | undefined = pid, n = 0; p && p > 1 && n < 64; p = parentOf(p), n++) if (p === agentPid) return true;
+  const pgid = processGroupOf(pid);
+  return pgid !== undefined && pgid !== pid && parentOf(pgid) === agentPid;
+}
+
+const agentPidFile = (home: string) => join(home, "agent.pid");
+
+/** Written by `harelay start` so shell commands can find the running agent of this HARELAY_HOME. */
+export function writeAgentPid(home: string, pid = process.pid) {
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const path = agentPidFile(home), tmp = `${path}.${pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify({ pid, procStart: procStartOf(pid) }) + "\n", { mode: 0o600 });
+  renameSync(tmp, path);
+}
+
+/** Running `harelay start` processes of this home: the pid file if it is live, else a /proc scan (Linux). */
+export async function findRunningAgents(home: string, env: Record<string, string | undefined> = process.env, proc = "/proc"): Promise<AgentProc[]> {
+  try {
+    const a = JSON.parse(readFileSync(agentPidFile(home), "utf8"));
+    if (Number.isSafeInteger(a?.pid) && a.pid !== process.pid && await isAlive(a.pid, a.procStart)) return [{ pid: a.pid, procStart: a.procStart }];
+  } catch { /* none, or an older agent that writes no pid file */ }
+  if (process.platform !== "linux") return [];
+  const want = resolve(home), found: AgentProc[] = [];
+  let entries: string[] = [];
+  try { entries = readdirSync(proc); } catch { return []; }
+  for (const name of entries) {
+    const pid = Number(name);
+    if (!/^\d+$/.test(name) || pid === process.pid) continue;
+    try {
+      const argv = readFileSync(join(proc, name, "cmdline"), "utf8").split("\0").filter(Boolean);
+      const i = argv.findIndex((a) => basename(a) === "harelay" || a.endsWith("/agent/src/cli.ts"));
+      if (i < 0 || argv[i + 1] !== "start") continue;
+      const environ = readFileSync(join(proc, name, "environ"), "utf8").split("\0");
+      const h = environ.find((e) => e.startsWith("HARELAY_HOME="))?.slice("HARELAY_HOME=".length);
+      const home2 = resolve(h || join(env.HOME || homedir(), ".harelay"));
+      if (home2 === want) found.push({ pid, procStart: procStartOf(pid) });
+    } catch { /* gone, or not ours to read */ }
+  }
+  return found;
 }

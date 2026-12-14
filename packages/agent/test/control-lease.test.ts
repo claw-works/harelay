@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -7,7 +7,9 @@ import { join } from "node:path";
 import { ClaudeAdapter } from "../src/adapters/claude";
 import { liveClaudeSessions } from "../src/adapters/claude-live";
 import { ClaudePeerNotifier } from "../src/adapters/claude-peer";
-import { holdsLease, isAlive, leasePath, liveLease, procStartOf, readLease, releaseLease, takeLease } from "../src/control-lease";
+import {
+  belongsToAgent, findRunningAgents, holdsLease, isAlive, leasePath, liveLease, procStartOf, readLease, releaseLease, takeLease, writeAgentPid,
+} from "../src/control-lease";
 import { runLease } from "../src/lease-cli";
 
 const linux = process.platform === "linux";
@@ -171,4 +173,59 @@ test.skipIf(!linux)("a CLI in a process group this agent spawned is never a fore
   expect(await a.controlOwner(RID)).toBeUndefined();
   child.kill("SIGKILL");
   await group.close();
+});
+
+test("findRunningAgents: a live pid file wins; otherwise a /proc scan finds `harelay start` of this home only", async () => {
+  const root = tmp("harelay-proc-"), home = join(root, ".harelay");
+  const put = (pid: number, argv: string[], env: string[]) => {
+    const d = join(root, "proc", String(pid));
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, "cmdline"), argv.join("\0") + "\0");
+    writeFileSync(join(d, "environ"), env.join("\0") + "\0");
+  };
+  put(111, ["/home/u/.local/bin/harelay", "start"], [`HARELAY_HOME=${home}`]);
+  put(222, ["/home/u/.local/bin/harelay", "start"], [`HARELAY_HOME=${join(root, "other")}`]);
+  put(333, ["/home/u/.local/bin/harelay", "pair"], [`HARELAY_HOME=${home}`]);
+  put(444, ["bun", "packages/agent/src/cli.ts", "start"], ["PATH=/bin"]); // default home = $HOME/.harelay
+  const proc = join(root, "proc"), env = { HOME: root };
+  if (linux) expect((await findRunningAgents(home, env, proc)).map((a) => a.pid).sort()).toEqual([111, 444]);
+  const agent = Bun.spawn(["sleep", "30"]);
+  cleanup.push(() => agent.kill("SIGKILL"));
+  writeAgentPid(home, agent.pid);
+  expect(await findRunningAgents(home, env, proc)).toEqual([{ pid: agent.pid, procStart: procStartOf(agent.pid) }]);
+});
+
+test.skipIf(!linux)("belongsToAgent: descendants of the agent are its own, other processes are not", () => {
+  const child = Bun.spawn(["sleep", "30"]);
+  cleanup.push(() => child.kill("SIGKILL"));
+  expect(belongsToAgent(child.pid, process.pid)).toBe(true);
+  expect(belongsToAgent(process.pid, child.pid)).toBe(false);
+});
+
+test.skipIf(!linux)("harelay lease takeover / handback act for the running agent and tell the terminal", async () => {
+  const home = tmp("harelay-lease-"), dir = tmp("harelay-cc-"), notifier = recorder(), lines: string[] = [];
+  const out = (s: string) => lines.push(s);
+  const agent = Bun.spawn(["sleep", "30"]);
+  cleanup.push(() => agent.kill("SIGKILL"));
+  const me = { pid: agent.pid, procStart: procStartOf(agent.pid) };
+  writeFileSync(join(home, "sessions.json"), JSON.stringify([{ id: "hsid-1", harness: "claude", cwd: "/x", title: "t", resumeId: RID, createdAt: 1, updatedAt: 1 }]));
+  const t = terminal(dir);
+  const deps = { notifier, sessionsDir: dir, agents: async () => [me] };
+
+  notifier.fail = true;
+  expect(await runLease(home, ["takeover", RID], undefined, out, out, deps)).toBe(1);
+  expect(readLease(home, RID)).toBeUndefined(); // failed closed
+  notifier.fail = false;
+  expect(await runLease(home, ["takeover", RID], undefined, out, out, deps)).toBe(0);
+  expect(readLease(home, RID)).toMatchObject({ owner_pid: agent.pid, owner_procStart: me.procStart, by: "harelay" });
+  expect(notifier.sent).toEqual([{ pid: t.pid, text: expect.stringContaining("会话 hsid-1") }]);
+  expect(await runLease(home, ["takeover", RID], undefined, out, out, deps)).toBe(0);
+  expect(notifier.sent).toHaveLength(1);
+
+  expect(await runLease(home, ["handback", RID], undefined, out, out, deps)).toBe(0);
+  expect(readLease(home, RID)).toMatchObject({ owner_pid: t.pid, by: "terminal" });
+  expect(notifier.sent.at(-1)!.text).toContain("交还");
+  expect(await runLease(home, ["handback", RID], undefined, out, out, deps)).toBe(0);
+  expect(notifier.sent).toHaveLength(2);
+  expect(await runLease(home, ["takeover", RID], undefined, out, out, { ...deps, agents: async () => [] })).toBe(1);
 });

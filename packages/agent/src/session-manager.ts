@@ -8,6 +8,7 @@ import type {
 } from "@harelay/protocol";
 import type { AutomationServer, HarnessAdapter, HarnessSession, ModelContext } from "./adapters/types";
 import { clampEvent } from "./clamp";
+import { HANDBACK_NOTICE, TAKEOVER_NOTICE } from "./control-lease";
 import { HarelayError, withTimeout } from "./errors";
 import { clashesWithHome, realpathPlain } from "./paths";
 import { selectedModel } from "@harelay/protocol";
@@ -18,8 +19,7 @@ export { HarelayError };
 
 const DEFAULT_TITLE = "新会话";
 const READ_ONLY = "终端持有控制权；点“接管”后再发";
-const TAKEOVER = (sid: string) => `控制权已由 harelay 网页端接管（会话 ${sid}）。请停止修改文件、启动程序或操作角色，只做只读观察，直到收到交还通知。`;
-const HANDBACK = (sid: string) => `harelay 网页端已交还控制权（会话 ${sid}）。你可以恢复正常工作。`;
+
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** Kinds each level lets through without asking (spec §2). */
 const AUTO: Record<ApprovalLevel, ApprovalKind[]> = { normal: [], read: ["read"], trust: ["read", "edit"], yolo: ["read", "edit", "exec", "other"] };
@@ -46,6 +46,8 @@ interface Live {
   flushDeltas?: () => void;
   /** The control state last announced to clients (JSON), so a change is broadcast once. */
   control?: string;
+  /** Whether the last control check found the session read-only (undefined = not checked in this Live yet). */
+  readOnly?: boolean;
 }
 
 export interface SessionManagerOptions {
@@ -537,7 +539,9 @@ export class SessionManager {
       const readOnly = await a.controlOwner!(rec.resumeId), leased = await a.holdsControl?.(rec.resumeId);
       c = { ...(readOnly ? { readOnly } : {}), ...(leased ? { leased } : {}) };
     } catch (e) { this.onError(e); return {}; }
-    const l = this.sessions.get(rec.id), key = JSON.stringify([c.readOnly?.pid, c.readOnly?.by, !!c.leased]);
+    let l = this.sessions.get(rec.id);
+    if (l) l = await this.followControl(l, !!c.readOnly);
+    const key = JSON.stringify([c.readOnly?.pid, c.readOnly?.by, !!c.leased]);
     if (l && l.control !== key) {
       // The first look only records the state: clients learn it from their sync reply.
       const announce = l.control !== undefined || !!c.readOnly || !!c.leased;
@@ -550,19 +554,41 @@ export class SessionManager {
   }
 
   /**
+   * Catches up with a lease changed behind our back (`harelay lease takeover|handback` from a shell, or a terminal's
+   * `lease take`): read-only -> ours drops the ring that missed the other side's turns, so the next wake replays the
+   * transcript; ours -> read-only puts an idle harness of ours to sleep. A running turn is left alone.
+   */
+  private async followControl(l: Live, readOnly: boolean): Promise<Live> {
+    const was = l.readOnly;
+    l.readOnly = readOnly;
+    if (was === undefined || was === readOnly || l.state === "running" || l.state === "waiting_approval") return l;
+    await this.waking.get(l.sid)?.catch(() => {});
+    if (readOnly) {
+      if (l.session && l.state === "idle") await this.toDormant(l).catch(this.onError);
+      return l;
+    }
+    await this.toDormant(l).catch(this.onError);
+    if (this.sessions.get(l.sid) !== l || l.session) return l;
+    const fresh = { ...this.dormant(l.sid), control: l.control, readOnly };
+    this.sessions.set(l.sid, fresh);
+    return fresh;
+  }
+
+  /**
    * Makes harelay the controller of a session another process drives. Nothing is stopped: the other process keeps
    * running and is told (over its cross-session socket) to stay read-only. Idempotent: when harelay already holds the
    * lease nothing is sent again. Harelay restarts its own harness so it resumes the latest transcript.
    */
   takeover(sid: string): Promise<void> {
     return this.inOrder(sid, async () => {
-      const l = this.get(sid), rec = this.reg.session(sid);
+      this.get(sid);
+      const rec = this.reg.session(sid);
       if (!rec?.resumeId) throw new HarelayError("bad_request", "这个会话还没有原生会话记录，无需接管");
       const a = this.adapter(rec.harness);
       if (!a.takeControl) throw new HarelayError("bad_request", `${rec.harness} 不支持接管`);
-      const was = await this.owner(rec);
+      const was = await this.owner(rec), l = this.get(sid);
       if (was && l.session && l.state !== "idle" && l.state !== "dead") throw new HarelayError("busy", "a turn is already running; wait or interrupt");
-      await a.takeControl(rec.resumeId, TAKEOVER(sid));
+      await a.takeControl(rec.resumeId, TAKEOVER_NOTICE(sid));
       if (was) {
         // Our ring (and any idle harness) predate the other side's turns: start over from the transcript.
         await this.waking.get(sid)?.catch(() => {});
@@ -585,13 +611,13 @@ export class SessionManager {
       if (l.state === "running" || l.state === "waiting_approval") throw new HarelayError("busy", "a turn is already running; wait or interrupt");
       await this.waking.get(sid)?.catch(() => {});
       await this.toDormant(l);
-      try { await a.releaseControl(rec.resumeId, HANDBACK(sid)); } finally { await this.control(rec); }
+      try { await a.releaseControl(rec.resumeId, HANDBACK_NOTICE(sid)); } finally { await this.control(rec); }
     });
   }
 
   async sync(sid: string, lastSeq: number, maxBytes = 512 * 1024, page: { limit?: number; before?: number } = {}): Promise<SyncResult> {
-    const d = this.get(sid);
     const rec = this.reg.session(sid), { readOnly: owner, leased } = this.leased(rec) ? await this.control(rec) : {};
+    const d = this.get(sid); // after control(): catching up with a lease change may have replaced the Live
     if (owner && rec?.resumeId) {
       // Read-only: show the native transcript as it is now, without starting a harness. Its own epoch keeps these seqs
       // apart from the live ring's.
