@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { LibraryEntry, LibraryOperation } from "@harelay/protocol";
 import { banner, getNet, run, store } from "../../app";
 import { libraryNames, type LibraryTab } from "../../lib/desktop";
+import { droppedUploads, hasDroppedFiles, pickedFolder } from "../../lib/library-upload";
 import { downloadFile, fileSize } from "../../lib/file-library";
 import { agentReady, type AgentView } from "../../lib/store";
 import { copyText, CopyButton } from "../CopyButton";
@@ -20,6 +21,19 @@ import { LibraryPreview } from "./Preview";
 
 const ancestors = (folder: string) => folder.split("/").map((_, i, a) => a.slice(0, i + 1).join("/"));
 type Moving = { name: string; folder: string; id?: string };
+
+function hiddenFileHelp() {
+  const platform = navigator.platform;
+  if (/Android/i.test(navigator.userAgent))
+    return "在系统文件选择器的菜单里查找「显示隐藏文件」。可见的目录取决于所用的文件管理器。";
+  if (/iPhone|iPad|iPod/i.test(platform) || (/Mac/i.test(platform) && navigator.maxTouchPoints > 1))
+    return "系统「文件」中可选择的目录取决于文件提供方。";
+  if (/Mac/i.test(platform))
+    return "在选择窗口按 ⌘ + Shift + . 显示隐藏项目，也可以按 ⌘ + Shift + G 输入目录路径。";
+  if (/Win/i.test(platform))
+    return "在文件名栏粘贴完整路径，或在资源管理器的「查看 → 显示 → 隐藏的项目」中开启显示，再将文件拖入。";
+  return "在 Linux 文件选择器中，通常按 Ctrl + H 显示隐藏项目，或按 Ctrl + L 输入完整路径。";
+}
 
 export function LibraryWorkspace({
   agent,
@@ -47,6 +61,9 @@ export function LibraryWorkspace({
     [assign, setAssign] = useState(false),
     [busy, setBusy] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
+  const folderPicker = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const [readingDrops, setReadingDrops] = useState(0);
   const browser = useMemo(
     () =>
       directoryBrowser(
@@ -76,7 +93,7 @@ export function LibraryWorkspace({
     setAssign(false);
   }, [folder, fileId]);
   const refresh = () => refreshLibrary(agent.id);
-  const uploads = useFileUploads(agent, refresh, folder);
+  const uploads = useFileUploads(agent, undefined, folder, refresh);
   const select = (dir: string, id?: string, replace = false) => {
     onSelect({ ...tab, folder: dir, fileId: id }, replace);
   };
@@ -89,7 +106,23 @@ export function LibraryWorkspace({
     : page?.path;
   const canManage = capable && !busy && !!page && !page.loading && !page.error && (!fileId || !!file);
   const canFolder = canManage && !!agent.libraryFolders;
-  const canUpload = canManage && category === "upload" && !uploads.busy;
+  const canUpload =
+    capable && category === "upload" && !busy && !page?.error && (!folder || !!agent.libraryFolders);
+  useEffect(() => {
+    setDragging(false);
+  }, [folder, category, canUpload]);
+  useEffect(() => {
+    if (!dragging) return;
+    const reset = () => setDragging(false);
+    window.addEventListener("dragend", reset);
+    window.addEventListener("drop", reset);
+    window.addEventListener("blur", reset);
+    return () => {
+      window.removeEventListener("dragend", reset);
+      window.removeEventListener("drop", reset);
+      window.removeEventListener("blur", reset);
+    };
+  }, [dragging]);
   const canDelete = canManage && (!!file || (!!folder && !fileId && canFolder));
   const mutate = async (op: LibraryOperation) => {
     const result = await getNet().request(agent.id, { t: "library_manage", operation: op });
@@ -218,15 +251,33 @@ export function LibraryWorkspace({
       class={`dk-pane lb-pane ${mobile ? "lb-mobile" : ""}`}
       aria-label={libraryNames[category]}
       onDragOver={(e) => {
-        if (canUpload && e.dataTransfer?.types.includes("Files")) e.preventDefault();
+        if (!hasDroppedFiles(e.dataTransfer)) return;
+        e.preventDefault();
+        e.dataTransfer!.dropEffect = canUpload ? "copy" : "none";
+        setDragging(canUpload);
+      }}
+      onDragLeave={(e) => {
+        if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)))
+          setDragging(false);
       }}
       onDrop={(e) => {
-        if (e.dataTransfer?.files.length) {
-          e.preventDefault();
-          if (canUpload) void uploads.upload(Array.from(e.dataTransfer.files));
-        }
+        setDragging(false);
+        const transfer = e.dataTransfer;
+        if (!transfer || !hasDroppedFiles(transfer)) return;
+        e.preventDefault();
+        if (!canUpload) return;
+        setReadingDrops((n) => n + 1);
+        const items = droppedUploads(transfer).finally(() => setReadingDrops((n) => n - 1));
+        void run(async () => {
+          await uploads.uploadItems(await items);
+        });
       }}
     >
+      {dragging && (
+        <div class="lb-drop-overlay" role="status">
+          松开以上传到「{folder || "根目录"}」
+        </div>
+      )}
       <header class="lb-head">
         {mobile && (
           <button type="button" class="lb-back" aria-label="返回上一级" onClick={up}>
@@ -294,6 +345,27 @@ export function LibraryWorkspace({
             void uploads.upload(files);
           }}
         />
+        {agent.libraryFolders && (
+          <input
+            hidden
+            type="file"
+            multiple
+            ref={(el) => {
+              folderPicker.current = el;
+              if (el) el.webkitdirectory = true;
+            }}
+            aria-label="选择本地文件夹上传"
+            onChange={(e) => {
+              const files = Array.from(e.currentTarget.files ?? []);
+              e.currentTarget.value = "";
+              if (files.length)
+                void run(async () => {
+                  await uploads.uploadItems(pickedFolder(files));
+                });
+              else banner.value = { tone: "info", text: "选择器没有返回文件。可将空文件夹直接拖入目录。" };
+            }}
+          />
+        )}
       </header>
       {(folder || fileId) && (
         <nav class="lb-breadcrumb" aria-label="文件夹位置">
@@ -359,6 +431,11 @@ export function LibraryWorkspace({
           </button>
         </div>
       )}
+      {readingDrops > 0 && (
+        <div class="lb-operation" role="status">
+          正在读取拖入的文件…
+        </div>
+      )}
       {uploads.note && (
         <div class="lb-operation" role="status">
           {uploads.note}{" "}
@@ -375,6 +452,33 @@ export function LibraryWorkspace({
         <div class="empty">更新工作机后可使用文件库。</div>
       ) : !fileId ? (
         <div class="lb-list" aria-label="文件夹内容">
+          {category === "upload" && (
+            <div class="lb-upload-guide">
+              <div class="lb-drop-label">
+                <Icon name="upload" size={17} />
+                <span>
+                  {mobile
+                    ? "上传到当前目录"
+                    : agent.libraryFolders
+                      ? "将文件或文件夹拖到此处上传"
+                      : "将文件拖到此处上传"}
+                </span>
+                {agent.libraryFolders && "webkitdirectory" in HTMLInputElement.prototype && (
+                  <button
+                    class="ghost dk-btn sm"
+                    disabled={!canUpload}
+                    onClick={() => folderPicker.current?.click()}
+                  >
+                    选择文件夹
+                  </button>
+                )}
+              </div>
+              <details>
+                <summary>找不到隐藏文件夹？</summary>
+                <p>{hiddenFileHelp()}</p>
+              </details>
+            </div>
+          )}
           <Entries browser={browser} folder={folder} tab={tab} select={select} />
         </div>
       ) : file ? (

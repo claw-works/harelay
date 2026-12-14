@@ -2,45 +2,68 @@ import { useRef, useState } from "preact/hooks";
 import type { LibraryFile } from "@harelay/protocol";
 import { getNet, run } from "../app";
 import { downloadFile, fileSize, uploadFile, type FileRef } from "../lib/file-library";
+import { ensureUploadFolder, type LocalUpload } from "../lib/library-upload";
 import type { AgentView } from "../lib/store";
 import { Icon } from "./desktop/icons";
 
-type Upload = { file: File; folder: string };
+type Upload = LocalUpload & { base: string };
+type FailedUpload = { item: Upload; message: string };
 
-export function useFileUploads(agent: AgentView | undefined, done: (f: LibraryFile) => void, folder = "") {
-  const [note, setNote] = useState(""),
+export function useFileUploads(
+  agent: AgentView | undefined,
+  done?: (f: LibraryFile) => void,
+  folder = "",
+  changed?: () => void,
+) {
+  const [progress, setProgress] = useState(""),
     [busy, setBusy] = useState(false),
-    [failed, setFailed] = useState<Upload[]>([]);
+    [failed, setFailed] = useState<FailedUpload[]>([]);
   const active = useRef(false);
   const pending = useRef<Upload[]>([]);
   async function send(batch: Upload[]) {
     if (!agent?.libraryLimit || !batch.length) return;
-    pending.current.push(...batch);
+    for (const item of batch) pending.current.push(item);
     if (active.current) return;
     active.current = true;
     setBusy(true);
-    const errors: Upload[] = [];
-    let lastError = "";
-    setFailed([]);
+    const known = new Set<string>();
+    let completed = false;
     try {
       while (pending.current.length) {
         const item = pending.current.shift()!;
         try {
-          done(await uploadFile(getNet(), agent.id, agent.libraryLimit, item.file, setNote, item.folder));
+          if (item.folders.length && !agent.libraryFolders) throw Error("请先更新工作机以支持文件夹上传");
+          const dest = await ensureUploadFolder(getNet(), agent.id, item.base, item.folders, known);
+          if (item.file) {
+            const f = await uploadFile(getNet(), agent.id, agent.libraryLimit, item.file, setProgress, dest);
+            done?.(f);
+          }
+          completed = true;
         } catch (e) {
-          errors.push(item);
-          lastError = item.file.name + " · " + (e instanceof Error ? e.message : String(e));
+          const path = [...item.folders, item.file?.name].filter(Boolean).join("/");
+          setFailed((old) => [
+            ...old,
+            { item, message: path + " · " + (e instanceof Error ? e.message : String(e)) },
+          ]);
         }
       }
     } finally {
-      setFailed(errors);
-      setNote(lastError);
       active.current = false;
       setBusy(false);
+      setProgress("");
+      if (completed || known.size) changed?.();
     }
   }
-  const upload = (files: File[]) => send(files.map((file) => ({ file, folder })));
-  return { upload, busy, note, retry: failed.length ? () => send(failed) : undefined };
+  const uploadItems = (items: LocalUpload[]) => send(items.map((item) => ({ ...item, base: folder })));
+  const upload = (files: File[]) => uploadItems(files.map((file) => ({ file, folders: [] })));
+  const retry =
+    !busy && failed.length
+      ? () => {
+          setFailed([]);
+          return send(failed.map((f) => f.item));
+        }
+      : undefined;
+  return { upload, uploadItems, busy, note: busy ? progress : (failed.at(-1)?.message ?? ""), retry };
 }
 export function DownloadCard({
   agentId,
