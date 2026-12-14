@@ -107,7 +107,7 @@ switch (cmd) {
     if (!peers.length) console.log("no paired devices");
     for (const p of peers) {
       const active = p.lastActiveAt === undefined ? "unknown" : new Date(p.lastActiveAt).toISOString().replace(/\.\d{3}Z$/, "Z");
-      console.log(`${p.id.slice(0, 12)}  ${p.name}  ${new Date(p.pairedAt).toISOString()}  last active: ${active}`);
+      console.log(`${p.id.slice(0, 12)} ${p.name}：\ncreated：${new Date(p.pairedAt).toISOString()}\nlast active：${active}\n---`);
     }
     break;
   }

@@ -140,14 +140,14 @@ test("peers CLI shows a legacy device's last activity after its first authentica
   // A known sender with an unreadable envelope cannot advance the timestamp.
   p.relay.send(agent.deviceId, "invalid");
   await p.expectSilence(m => m.msg.t === "agent_info");
-  expect(peers()).toBe(`${p.id.slice(0, 12)}  work browser  1970-01-01T00:00:00.001Z  last active: unknown`);
+  expect(peers()).toBe(`${p.id.slice(0, 12)} work browser：\ncreated：1970-01-01T00:00:00.001Z\nlast active：unknown\n---`);
   const before = Date.now();
   await p.request(agent.deviceId, { t: "hello" });
   await agent.stop();
   const at = loadPeers(home)[0].lastActiveAt!;
   expect(at).toBeGreaterThanOrEqual(before);
   expect(at).toBeLessThanOrEqual(Date.now());
-  expect(peers()).toEndWith("last active: " + new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z"));
+  expect(peers()).toEndWith(`\nlast active：${new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z")}\n---`);
 });
 
 test("projects and history listing", async () => {
