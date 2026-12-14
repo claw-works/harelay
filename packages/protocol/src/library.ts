@@ -20,7 +20,14 @@ export type LibraryRequest =
   | { t: "library_begin"; reqId: string; id: string; name: string; size: number; hash: string }
   | { t: "library_chunk"; reqId: string; id: string; offset: number; data: string }
   | { t: "library_finish"; reqId: string; id: string }
-  | { t: "library_list"; reqId: string; kind: LibraryKind; project?: string | null; sid?: string; before?: number }
+  | {
+      t: "library_list";
+      reqId: string;
+      kind: LibraryKind;
+      project?: string | null;
+      sid?: string;
+      before?: number;
+    }
   | { t: "library_read"; reqId: string; id: string; offset: number; sid?: string }
   | { t: "library_remove"; reqId: string; id: string }
   | { t: "library_assign"; reqId: string; id: string; project: string };
@@ -33,16 +40,33 @@ export type LibraryResponse =
 // Native harnesses replay their own user messages after restart. Keep a small, readable
 // manifest in that text so references survive replay and the UI can rebuild file cards.
 export const ATTACHMENT_MARK = "\n\n[harelay 附件 · 本机只读路径，可用 fetch_attachment 取到工作目录]\n";
-export interface Attachment { id: string; name: string; size: number; path: string }
+export interface Attachment {
+  id: string;
+  name: string;
+  size: number;
+  path: string;
+}
 export function splitAttachments(text: string): { text: string; files: Attachment[] } {
   const index = text.lastIndexOf(ATTACHMENT_MARK);
   if (index >= 0) {
     try {
       const files = JSON.parse(text.slice(index + ATTACHMENT_MARK.length));
-      if (Array.isArray(files) && files.length && files.every(f => f && typeof f.name === "string" &&
-        /^[a-f0-9-]{36}$/.test(f.id) && Number.isSafeInteger(f.size) && typeof f.path === "string"))
+      if (
+        Array.isArray(files) &&
+        files.length &&
+        files.every(
+          (f) =>
+            f &&
+            typeof f.name === "string" &&
+            /^[a-f0-9-]{36}$/.test(f.id) &&
+            Number.isSafeInteger(f.size) &&
+            typeof f.path === "string",
+        )
+      )
         return { text: text.slice(0, index), files };
-    } catch { /* ordinary user text */ }
+    } catch {
+      /* ordinary user text */
+    }
   }
   return { text, files: [] };
 }
