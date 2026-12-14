@@ -3,6 +3,7 @@ import { openPrivateDatabase } from "./store";
 import type { ChatImage, QueueEntry, SessionState, Transfer } from "@harelay/protocol";
 import { HarelayError } from "./errors";
 
+import { FileLibrary } from "./file-library";
 import { Transfers } from "./transfers";
 
 interface Row {
@@ -24,6 +25,7 @@ interface QueueHost {
 /** The durable sending marker makes an ambiguous delivery visible after a crash. Never automatically replay it. */
 export class MessageQueue {
   private db: Database;
+  readonly library: FileLibrary;
   readonly transfers: Transfers;
   private running = false;
   private again = new Set<string>();
@@ -31,6 +33,7 @@ export class MessageQueue {
   constructor(
     home: string,
     private host: QueueHost,
+    libraryLimit?: number,
   ) {
     this.db = openPrivateDatabase(home, "queue.sqlite");
     this.db.exec(`PRAGMA journal_mode=WAL;
@@ -39,6 +42,8 @@ export class MessageQueue {
         imageCount INTEGER NOT NULL, state TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS by_session ON messages(sid, state);
       UPDATE messages SET state='failed', error='工作机重启，无法确认是否已发送。请核对会话记录后重试。' WHERE state='sending';`);
+    this.library = new FileLibrary(this.db,home,libraryLimit);
+    this.library.collect();
     this.transfers = new Transfers(this.db);
   }
   start() {
@@ -95,12 +100,12 @@ export class MessageQueue {
       )
       .all(sid);
   }
-  add(sid: string, sender: string, id: string, text: string, images: ChatImage[]) {
+  add(sid: string, sender: string, id: string, text: string, images: ChatImage[], files: string[] = []) {
     if (
       typeof id !== "string" ||
       !/^[\w-]{16,80}$/.test(id) ||
       typeof text !== "string" ||
-      (!text.trim() && !images.length)
+      (!text.trim() && !images.length && !files.length)
     )
       throw new HarelayError("bad_request", "排队消息无效");
     const existing = this.db
@@ -115,10 +120,13 @@ export class MessageQueue {
     const count = this.db.query<{ n: number }, []>("SELECT count(*) AS n FROM messages WHERE state!='done'").get()!
       .n;
     if (count >= 128 || this.entries(sid).length >= 24) throw new HarelayError("busy", "工作机的消息队列已满");
-    this.db.run(
+    this.db.transaction(() => {
+      const content = this.library.attach(sid,text,files);
+      this.db.run(
       "INSERT INTO messages(id,sid,sender,text,images,imageCount,state,created) VALUES (?,?,?,?,?,?,'waiting',?)",
-      [id, sid, sender, text, JSON.stringify(images), images.length, Date.now()],
-    );
+      [id, sid, sender, content, JSON.stringify(images), images.length, Date.now()],
+      );
+    }).immediate();
     this.host.changed();
     this.schedule(sid);
   }

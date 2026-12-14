@@ -107,7 +107,7 @@ export interface TransferReceipt {
 }
 export type TransferCard = Omit<Transfer, "text"> & TransferReceipt;
 
-export type PhoneToAgent = import("./groups").GroupRequest
+export type PhoneToAgent = import("./library").LibraryRequest | import("./groups").GroupRequest
   | { t: "transfer_template"; reqId: string; sid: string; id: string }
   | { t: "transfer_save" | "transfer_receive"; reqId: string; transfer: Transfer }
   | { t: "transfer_status" | "transfer_draft" | "transfer_new_session"; reqId: string; id: string }
@@ -145,7 +145,7 @@ export type PhoneToAgent = import("./groups").GroupRequest
   | { t: "history_message"; reqId: string; sid: string; id: number; query: string }
   | { t: "handoff_preview"; reqId: string; sid: string }
   | { t: "handoff_start"; reqId: string; sid: string; id: string; harness: string; text: string }
-  | { t: "enqueue"; reqId: string; sid: string; id: string; text: string; images?: ChatImage[] }
+  | { t: "enqueue"; reqId: string; sid: string; id: string; text: string; files?: string[]; images?: ChatImage[] }
   | { t: "queue_edit"; reqId: string; sid: string; id: string; retry: boolean }
   | { t: "send"; reqId: string; sid: string; text: string }
   | { t: "send_images"; reqId: string; sid: string; text: string; images: ChatImage[] }
@@ -165,7 +165,7 @@ export type ErrorCode =
   | "session_dead" | "no_approval" | "resume_unsupported" | "resume_failed" | "not_found" | "pair_rejected" | "internal"
   | "forbidden" | "conflict" | "too_large" | "not_git";
 
-export type AgentToPhone = import("./groups").GroupResponse
+export type AgentToPhone = import("./library").LibraryResponse | import("./groups").GroupResponse
   | { t: "transfer_template_details"; reqId: string; draft: TransferDraft }
   | { t: "transfer_cards"; reqId: string; cards: TransferCard[]; more: boolean }
   | { t: "transfer_details"; reqId: string; transfer: Transfer; receipt?: TransferReceipt }
@@ -180,7 +180,7 @@ export type AgentToPhone = import("./groups").GroupResponse
   | { t: "history_opened"; reqId: string; session: IndexSession }
   | { t: "message_text"; reqId: string; text: string; truncated: boolean }
   | { t: "handoff_text"; reqId: string; text: string; commit?: string; dirty?: boolean }
-  | { t: "agent_info"; reqId: string; agentName: string; push?: PushSettings; automations?: boolean; workerQueue?: boolean; historySearch?: boolean; handoff?: boolean; groups?: boolean; transfers?: boolean; transferNewSession?: boolean; harnesses: string[]; liveSessions: LiveSession[]; indexTag?: string; index?: Index }
+  | { t: "agent_info"; reqId: string; agentName: string; push?: PushSettings; automations?: boolean; workerQueue?: boolean; libraryLimit?: number; historySearch?: boolean; handoff?: boolean; groups?: boolean; transfers?: boolean; transferNewSession?: boolean; harnesses: string[]; liveSessions: LiveSession[]; indexTag?: string; index?: Index }
   | { t: "projects"; reqId: string; items: { path: string; lastUsed?: number }[] }
   | { t: "sessions"; reqId: string; harness: string; items: SessionInfo[] }
   | { t: "session_started"; reqId: string; sid: string; harness: string; cwd: string; resumeId?: string }

@@ -82,7 +82,7 @@ export class Agent {
     this.queue = new MessageQueue(home, {
       state: sid => this.sessions.state(sid), paired: id => this.isPeer(id),
       send: (sid,text,images,onDispatch) => this.sessions.send(sid,text,images,onDispatch), changed: () => this.indexChanged(),
-    });
+    }, this.config.libraryMaxBytes);
     this.groups = new GroupService({
       home,identity:id,registry:this.registry,workspace:this.workspace,sessions:this.sessions,log:this.log,
       send:(to,box)=>{ this.relay.send(to,box,"group_env"); }, changed:()=>this.indexChanged(),
@@ -317,10 +317,32 @@ export class Agent {
   private async handle(from: DeviceId, m: PhoneToAgent): Promise<void> {
     const reply = (r: AgentToPhone) => this.send(from, r);
     switch (m.t) {
+      case "library_begin":
+        return reply({t:"library_offset",reqId:m.reqId,offset:this.queue.library.begin(from,m.id,m.name,m.size,m.hash)});
+      case "library_chunk":
+        return reply({t:"library_offset",reqId:m.reqId,offset:this.queue.library.chunk(from,m.id,m.offset,m.data)});
+      case "library_finish":
+        return reply({t:"library_file",reqId:m.reqId,file:this.queue.library.finish(from,m.id)});
+      case "library_read":
+        return reply({t:"library_data",reqId:m.reqId,data:this.queue.library.read(m.id,m.offset,m.sid)});
+      case "library_list": {
+        const page = this.queue.library.list(m.kind,m.project,m.sid,m.before);
+        for (const f of page.files) {
+          const src = f.sid && this.registry.session(f.sid);
+          if (src) { f.sourceTitle = src.title; f.task = src.automation; }
+        }
+        return reply({t:"library_page",reqId:m.reqId,...page});
+      }
+      case "library_remove":
+        this.queue.library.remove(m.id);
+        return reply({t:"ok",reqId:m.reqId});
+      case "library_assign":
+        this.queue.library.assign(m.id,this.project(m.project).id);
+        return reply({t:"ok",reqId:m.reqId});
       case "group_cancel": case "group_list": case "group_read": case "group_member": case "group_post": case "group_bind": case "group_create": case "group_file":
         return reply(await this.groups.request(from,m));
       case "hello": {
-        const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, push: this.push.settings(from), automations: true, workerQueue: true, groups: true, handoff: true, transfers: true, transferNewSession: true, historySearch: true, harnesses: await this.sessions.harnesses() };
+        const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, push: this.push.settings(from), automations: true, workerQueue: true, libraryLimit: this.queue.library.limit, groups: true, handoff: true, transfers: true, transferNewSession: true, historySearch: true, harnesses: await this.sessions.harnesses() };
         if (!m.includeIndex) return reply({ ...info, liveSessions: this.sessionIndex() });
         const index = this.index();
         const indexTag = createHash("sha256").update(JSON.stringify(index)).digest("base64url");
@@ -526,7 +548,7 @@ export class Agent {
         if (!Array.isArray(images) || images.length > MAX_IMAGES_PER_MESSAGE || !images.every(isChatImage))
           throw new HarelayError("bad_request", "图片数量、格式或大小无效");
         this.registry.flush(); // Persist the session before acknowledging a durable queue entry.
-        this.queue.add(checkId(m.sid), from, m.id, m.text, images);
+        this.queue.add(checkId(m.sid), from, m.id, m.text, images, m.files);
         return reply({ t: "ok", reqId: m.reqId });
       }
       case "queue_edit":

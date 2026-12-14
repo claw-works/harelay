@@ -7,3 +7,4 @@ export * from "./image";
 export * from "./pairing";
 export * from "./relay-client";
 export * from "./groups";
+export * from "./library";

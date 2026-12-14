@@ -2,6 +2,8 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import { MAX_IMAGES_PER_MESSAGE } from "@harelay/protocol";
+import { FileLibrary } from "./file-library";
+import { loadConfig, openPrivateDatabase } from "./store";
 import { readInboxImages } from "./inbox-images";
 import { prepareTransfer } from "./transfer-draft";
 import { Automations } from "./automations";
@@ -83,6 +85,13 @@ const tools: Tool[] = [
   },
 ];
 
+const libraryTools: Tool[] = [
+  {name:"publish_file",description:"Publish a finished deliverable from this session working directory. The user receives a downloadable snapshot in this chat and the project outputs library. Publish each final file when asked to produce a document, report, or other artifact.",
+    inputSchema:{type:"object",properties:{path:{type:"string"}},required:["path"],additionalProperties:false}},
+  {name:"fetch_attachment",description:"Copy a file attached to this session into its working directory. Use the attachment ID from the user message when the original path is inaccessible to the sandbox.",
+    inputSchema:{type:"object",properties:{id:{type:"string"}},required:["id"],additionalProperties:false}},
+];
+
 const sendImages: Tool = {
   name: "send_images",
   description: "Send image files from this session's working directory to the paired user's harelay inbox. In a scheduled run they are attached to the execution result. Pass file paths, not URLs or base64.",
@@ -101,12 +110,21 @@ const sendImages: Tool = {
 export async function serveAutomationTools(home: string, sid: string, cwd?: string, projectId?: string) {
   const db = new Automations(home);
   const groupWorker = new GroupWorkerStore(home);
+  let library: FileLibrary | undefined;
+  let libraryDb: ReturnType<typeof openPrivateDatabase> | undefined;
   let notebook: ProjectNotebook | undefined;
   const server = new Server({ name: "harelay-automation", version: "1.0.0" }, { capabilities: { tools: {} } });
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...tools,...(projectId?projectNoteTools:[]),...(cwd?[sendImages]:[]),...(groupWorker.forSession(sid)?groupTools:[])] }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...tools,...(projectId?projectNoteTools:[]),...(cwd?[sendImages,...libraryTools]:[]),...(groupWorker.forSession(sid)?groupTools:[])] }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     const args = params.arguments ?? {};
     try {
+      if (cwd && (params.name === "publish_file" || params.name === "fetch_attachment")) {
+        libraryDb ??= openPrivateDatabase(home,"queue.sqlite");
+        library ??= new FileLibrary(libraryDb,home,loadConfig(home).libraryMaxBytes);
+        const result = params.name === "publish_file" ? library.publish(cwd,sid,projectId??null,args.path as string)
+          : library.fetch(sid,cwd,args.id as string);
+        return {content:[{type:"text",text:JSON.stringify(result)}]};
+      }
       if(projectId && projectNoteTools.some(t => t.name === params.name)) {
         notebook ??= new ProjectNotebook(home);
         const result = notebook.use(projectId,sid,params.name,args.text);
@@ -169,6 +187,6 @@ export async function serveAutomationTools(home: string, sid: string, cwd?: stri
       return { isError: true, content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }] };
     }
   });
-  server.onclose = () => {notebook?.close(); groupWorker.db.close();db.close();};
+  server.onclose = () => {libraryDb?.close();notebook?.close(); groupWorker.db.close();db.close();};
   await server.connect(new StdioServerTransport());
 }
