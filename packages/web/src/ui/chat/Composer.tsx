@@ -194,7 +194,7 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
   return (
     <div class="composer" onDragOver={e=>{if(a.libraryLimit && e.dataTransfer?.types.includes("Files"))e.preventDefault();}}
       onDrop={e=>{if(a.libraryLimit && e.dataTransfer?.files.length){e.preventDefault();if(!draft.sending.value)void uploads.upload(Array.from(e.dataTransfer.files));}}}>
-      {library && createPortal(<LibraryDialog agent={a} onAttach={addFile} onClose={()=>setLibrary(false)} />,document.body)}
+      {library && createPortal(<LibraryDialog agent={a} sid={sid} onAttach={addFile} onClose={()=>setLibrary(false)} />,document.body)}
       {files.length>0 && <div class="lib-chips" aria-label="待发送的文件">{files.map(f=><button key={f.id} type="button" class="ghost" title={"移除 "+f.name}
         disabled={draft.sending.value} onClick={()=>setFiles(files.filter(x=>x.id!==f.id))}>{f.name} · {fileSize(f.size)} ×</button>)}</div>}
       {uploads.note && <div class="lib-chips sub" role="status">{uploads.note}{uploads.retry && <button type="button" onClick={uploads.retry}>重试上传</button>}</div>}

@@ -63,6 +63,7 @@ function writeAll(fd: number, bytes: Buffer, offset: number) {
 export class FileLibrary {
   readonly limit: number;
   readonly dir: string;
+  private collectedAt = 0;
   constructor(
     private db: Database,
     home: string,
@@ -70,7 +71,7 @@ export class FileLibrary {
   ) {
     if (!Number.isSafeInteger(limit) || limit <= 0) throw Error("libraryMaxBytes 必须是正整数");
     this.limit = limit;
-    this.dir = join(home, "library");
+    this.dir = resolve(home, "library");
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     this.db.exec(`PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS library_files(
@@ -122,6 +123,7 @@ export class FileLibrary {
       throw invalid("无效上传编号或摘要");
     filename(name);
     this.size(size);
+    if (Date.now()-this.collectedAt > 86400_000) this.collect();
     return this.db
       .transaction(() => {
         const old = this.db.query<Row, [string]>("SELECT * FROM library_files WHERE id=?").get(id);
@@ -133,7 +135,7 @@ export class FileLibrary {
             old.hash !== hash ||
             old.removed
           )
-            throw invalid("上传编号与文件不匹配");
+            throw new HarelayError("conflict", "上传编号与文件不匹配");
           return old.received;
         }
         this.db.run(
@@ -205,25 +207,33 @@ export class FileLibrary {
       })
       .immediate();
   }
-  list(kind: LibraryKind, project?: string | null, sid?: string, before?: number) {
-    if (kind !== "upload" && kind !== "output") throw invalid("无效文件分类");
+  list(kind: LibraryKind | "references", project?: string | null, sid?: string, before?: number) {
+    const predicates = ["ready=1", "rowid<?"];
+    const params: (number | string | null)[] = [before ?? Number.MAX_SAFE_INTEGER];
     if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) throw invalid("无效页码");
+    if (kind !== "references") {
+      if (kind !== "upload" && kind !== "output") throw invalid("无效文件分类");
+      predicates.push("kind=?");
+      params.push(kind);
+      if (project !== undefined) {
+        predicates.push("project IS ?");
+        params.push(project);
+      }
+      if (sid) {
+        predicates.push("sid=?");
+        params.push(sid);
+      }
+    } else if (!sid) throw invalid("缺少会话编号");
+    if (sid) {
+      predicates.push("EXISTS(SELECT 1 FROM library_refs WHERE file=library_files.id AND sid=?)");
+      params.push(sid);
+    } else predicates.push("removed=0");
     const rows = this.db
-      .query<LibraryFile & { cursor: number }, any[]>(
-        `SELECT rowid cursor,${columns} FROM library_files
-      WHERE ready=1 AND kind=? AND (removed=0 OR (sid=? AND ? IS NOT NULL))
-      AND (? OR project IS ?) AND (? IS NULL OR sid=?) AND rowid<? ORDER BY rowid DESC LIMIT 41`,
-      )
-      .all(
-        kind,
-        sid ?? null,
-        sid ?? null,
-        project === undefined ? 1 : 0,
-        project ?? null,
-        sid ?? null,
-        sid ?? null,
-        before ?? Number.MAX_SAFE_INTEGER,
-      );
+      .query<
+        LibraryFile & { cursor: number },
+        (number | string | null)[]
+      >(`SELECT rowid cursor,${columns} FROM library_files WHERE ${predicates.join(" AND ")} ORDER BY rowid DESC LIMIT 41`)
+      .all(...params);
     const page = rows.slice(0, 40);
     return {
       files: page.map(({ cursor, ...file }) => file),
@@ -232,7 +242,8 @@ export class FileLibrary {
   }
   read(id: string, offset: number, sid?: string) {
     const f = this.readable(id, sid);
-    if (!Number.isSafeInteger(offset) || offset < 0 || offset >= f.size || offset % LIBRARY_CHUNK)
+    if (sid && !this.ownsRef(sid, id)) throw missing();
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset >= Math.max(1,f.size) || offset % LIBRARY_CHUNK)
       throw invalid("无效下载位置");
     const bytes = Buffer.alloc(Math.min(LIBRARY_CHUNK, f.size - offset));
     const fd = openSync(this.path(f), "r");
@@ -242,6 +253,10 @@ export class FileLibrary {
       closeSync(fd);
     }
     return bytes.toString("base64");
+  }
+  detach(id: string, sid: string) {
+    this.db.run("DELETE FROM library_refs WHERE sid=? AND file=?", [sid, id]);
+    this.collect();
   }
   remove(id: string) {
     this.db
@@ -254,6 +269,7 @@ export class FileLibrary {
     this.collect();
   }
   collect() {
+    this.collectedAt = Date.now();
     this.db
       .transaction(() => {
         const stale = this.db
@@ -289,7 +305,7 @@ export class FileLibrary {
     const files = [...new Set(ids)].map((id) => {
       const f = this.readable(id, sid);
       this.db.run("INSERT OR IGNORE INTO library_refs VALUES(?,?)", [sid, id]);
-      return { id, name: f.name, size: f.size, path: this.path(f) };
+      return { id, name: f.name, size: f.size, hash: f.hash, path: this.path(f) };
     });
     return files.length ? text + ATTACHMENT_MARK + JSON.stringify(files) : text;
   }

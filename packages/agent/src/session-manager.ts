@@ -478,7 +478,7 @@ export class SessionManager {
     if (!clamped) ev = clampEvent(ev);
     if (ev.k === "user_text") {
       const r = this.reg.session(l.sid);
-      const title = [...ev.text.replace(/\s+/g, " ").trim()].slice(0, 40).join("") || (ev.image || ev.images?.length ? "图片" : "");
+      const title = [...ev.text.replace(/\s+/g, " ").trim()].slice(0, 40).join("") || ev.files?.[0]?.name?.slice(0,40) || (ev.image || ev.images?.length ? "图片" : "");
       if (r && !r.titleLocked && r.title === DEFAULT_TITLE && title) this.reg.patchSession(l.sid, { title });
     }
     if (ev.k === "turn_end" && ev.status === "failed" && this.reg.session(l.sid))

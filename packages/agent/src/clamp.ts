@@ -1,4 +1,4 @@
-import type { HarnessEvent } from "@harelay/protocol";
+import { splitAttachments, type HarnessEvent } from "@harelay/protocol";
 
 const MARK = "\n…[truncated]";
 const cut = (s: string, max: number) => (s.length > max ? s.slice(0, max) + MARK : s);
@@ -14,8 +14,11 @@ export function clampEvent(ev: HarnessEvent): HarnessEvent {
   switch (ev.k) {
     case "tool_result": return { ...ev, output: cut(ev.output, 8192) };
     case "text":
-    case "text_delta":
-    case "user_text": return { ...ev, text: cut(ev.text, 65536) };
+    case "text_delta": return { ...ev, text: cut(ev.text, 65536) };
+    case "user_text": {
+      const {text, files} = splitAttachments(ev.text);
+      return {...ev, text:cut(text,65536), ...(files.length && {files:files.map(({id,name,size,hash})=>({id,name,size,hash}))})};
+    }
     case "error": return { ...ev, message: cut(ev.message, 4096) };
     case "turn_end": return ev.error === undefined ? ev : { ...ev, error: cut(ev.error, 4096) };
     case "approval_request":

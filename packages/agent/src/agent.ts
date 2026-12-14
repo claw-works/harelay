@@ -329,9 +329,16 @@ export class Agent {
         const page = this.queue.library.list(m.kind,m.project,m.sid,m.before);
         for (const f of page.files) {
           const src = f.sid && this.registry.session(f.sid);
-          if (src) { f.sourceTitle = src.title; f.task = src.automation; }
+          if (src) { f.sourceTitle = src.title; f.sourceArchived = src.archived; f.task = src.automation; }
         }
         return reply({t:"library_page",reqId:m.reqId,...page});
+      }
+      case "library_detach": {
+        const state=this.sessions.state(m.sid);
+        if (state==="running" || state==="waiting_approval" || this.queue.entries(m.sid).length)
+          throw new HarelayError("busy","请在会话和消息队列空闲后移除引用");
+        this.queue.library.detach(m.id,m.sid);
+        return reply({t:"ok",reqId:m.reqId});
       }
       case "library_remove":
         this.queue.library.remove(m.id);

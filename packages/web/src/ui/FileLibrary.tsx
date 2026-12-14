@@ -66,15 +66,17 @@ export function DownloadCard({
 export function LibraryDialog({
   agent,
   project,
+  sid,
   onAttach,
   onClose,
 }: {
   agent: AgentView;
   project?: string;
+  sid?: string;
   onAttach?: (f: LibraryFile) => void;
   onClose: () => void;
 }) {
-  const [kind, setKind] = useState<LibraryKind>(project !== undefined ? "output" : "upload");
+  const [kind, setKind] = useState<LibraryKind | "references">(project !== undefined ? "output" : "upload");
   const [filter, setFilter] = useState(project ?? "*"),
     [files, setFiles] = useState<LibraryFile[]>([]);
   const [next, setNext] = useState<number>(),
@@ -98,6 +100,7 @@ export function LibraryDialog({
         const r = await getNet().request(agent.id, {
           t: "library_list",
           kind,
+          ...(kind === "references" && { sid }),
           ...(kind === "output" && filter !== "*" && { project: filter || null }),
           before,
         });
@@ -112,7 +115,7 @@ export function LibraryDialog({
         if (n === generation.current) setBusy(false);
       }
     },
-    [agent.id, kind, filter],
+    [agent.id, kind, filter, sid],
   );
   useEffect(() => {
     if (online && agent.libraryLimit) void load();
@@ -130,6 +133,10 @@ export function LibraryDialog({
   });
   const source = async (f: LibraryFile) => {
     if (!f.sid) return;
+    if (f.sourceArchived) {
+      if (!confirm("来源会话已归档。恢复并打开这个会话？")) return;
+      await getNet().updateSession(agent.id, f.sid, { archived: false });
+    }
     const r = await getNet().request(agent.id, { t: "history_open", sid: f.sid });
     if (r.t !== "history_opened") throw Error("找不到来源会话");
     store.ensureSession(agent.id, r.session);
@@ -155,10 +162,11 @@ export function LibraryDialog({
             <select
               aria-label="文件分类"
               value={kind}
-              onChange={(e) => setKind(e.currentTarget.value as LibraryKind)}
+              onChange={(e) => setKind(e.currentTarget.value as typeof kind)}
             >
               <option value="upload">资料库</option>
               <option value="output">项目产出</option>
+              {sid && <option value="references">本会话引用</option>}
             </select>
             {kind === "output" ? (
               <select aria-label="筛选项目" value={filter} onChange={(e) => setFilter(e.currentTarget.value)}>
@@ -171,14 +179,16 @@ export function LibraryDialog({
                 ))}
               </select>
             ) : (
-              <button
-                type="button"
-                class="dk-btn"
-                disabled={!online || uploads.busy}
-                onClick={() => picker.current?.click()}
-              >
-                上传文件
-              </button>
+              kind === "upload" && (
+                <button
+                  type="button"
+                  class="dk-btn"
+                  disabled={!online || uploads.busy}
+                  onClick={() => picker.current?.click()}
+                >
+                  上传文件
+                </button>
+              )
             )}
             <input
               hidden
@@ -225,12 +235,12 @@ export function LibraryDialog({
           >
             {!files.length && online && !error && (
               <div class="empty">
-                {busy ? "正在加载…" : kind === "upload" ? "暂无资料，可选择或拖入文件" : "暂无产出"}
+                {busy ? "正在加载…" : kind === "upload" ? "暂无资料，可选择或拖入文件" : "暂无文件"}
               </div>
             )}
             {files.map((f) => (
               <div key={f.id} class="lib-row">
-                <DownloadCard agentId={agent.id} file={f} />
+                <DownloadCard agentId={agent.id} file={f} sid={kind === "references" ? sid : undefined} />
                 <div class="sub">
                   {f.project
                     ? (agent.projects.find((p) => p.id === f.project)?.name ?? "已移除项目") + " · "
@@ -253,6 +263,25 @@ export function LibraryDialog({
                   {f.sid && (
                     <button type="button" class="ghost" onClick={() => run(() => source(f))}>
                       {f.task ? "来源任务" : "来源会话"} · {f.sourceTitle || f.sid.slice(0, 8)}
+                    </button>
+                  )}
+                  {sid && kind === "references" && (
+                    <button
+                      type="button"
+                      class="ghost"
+                      onClick={() => {
+                        if (
+                          confirm(
+                            "移除本会话对「" + f.name + "」的引用？历史消息会保留，附件将无法从该消息下载。",
+                          )
+                        )
+                          void run(async () => {
+                            await getNet().request(agent.id, { t: "library_detach", id: f.id, sid });
+                            await load();
+                          });
+                      }}
+                    >
+                      移除引用
                     </button>
                   )}
                   {!onAttach && f.kind === "output" && agent.projects.length > 0 && (

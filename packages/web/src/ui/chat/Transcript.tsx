@@ -43,7 +43,7 @@ function ItemView(props: { agentId:string; sid:string; item: Item; pendingIds: S
   const it = props.item;
   switch (it.kind) {
     case "user": {
-      const {text,files}=splitAttachments(it.text);
+      const {text,files}=it.files ? {text:it.text,files:it.files} : splitAttachments(it.text);
       return <div class="msg user">
         {it.images?.map((image, i) => image.preview
           ? <img key={i} class="chat-image" src={`data:image/jpeg;base64,${image.preview}`} alt="已发送的图片" />

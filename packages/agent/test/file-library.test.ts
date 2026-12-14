@@ -38,6 +38,7 @@ test("interrupted transfers resume, old chat references survive removal, and pro
       bytes.subarray(LIBRARY_CHUNK).toString("base64"),
     );
     expect(() => library.fetch("session-2", cwd, id)).toThrow();
+    expect(library.list("references", undefined, "session-1").files.map((f) => f.id)).toEqual([id]);
     const report = join(cwd, "报告.pdf");
     writeFileSync(report, "first report");
     const f1 = library.publish(cwd, "session-1", "project", report);
@@ -53,9 +54,29 @@ test("interrupted transfers resume, old chat references survive removal, and pro
     expect(library.list("output", null).files).toEqual([]);
     symlinkSync(files[0].path, join(cwd, "outside"));
     expect(() => library.publish(cwd, "session-1", "project", "outside")).toThrow();
+    library.detach(id, "session-1");
+    expect(() => library.read(id, 0, "session-1")).toThrow();
   } finally {
     db.close();
     rmSync(home, { recursive: true, force: true });
     rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+test("checksum failures can retry, and an empty snapshot still requires a valid file reference", () => {
+  const home=mkdtempSync(join(tmpdir(),"library-retry-")), db=openPrivateDatabase(home,"queue.sqlite");
+  try {
+    const library=new FileLibrary(db,home,4), id=randomUUID(), hash=(s:string)=>createHash("sha256").update(s).digest("hex");
+    const start=()=>library.begin("p",id,"a.txt",4,hash("good"));
+    expect(start()).toBe(0);
+    library.chunk("p",id,0,Buffer.from("oops").toString("base64"));
+    expect(()=>library.finish("p",id)).toThrow("校验失败");expect(start()).toBe(0);
+    library.chunk("p",id,0,Buffer.from("good").toString("base64"));expect(library.finish("p",id).hash).toBe(hash("good"));
+    expect(()=>library.begin("p",randomUUID(),"big",5,hash("12345"))).toThrow();
+    const empty=randomUUID();
+    library.begin("p",empty,"empty.txt",0,hash(""));library.finish("p",empty);
+    expect(library.read(empty,0)).toBe("");
+    expect(()=>library.read(empty,0,"another-session")).toThrow();
+    library.remove(empty);expect(()=>library.read(empty,0)).toThrow();
+  } finally {db.close();rmSync(home,{recursive:true,force:true});}
 });

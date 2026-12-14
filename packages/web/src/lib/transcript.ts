@@ -1,10 +1,10 @@
-import type { Decision, ImagePreview, SeqEvent } from "@harelay/protocol";
+import type { Decision, FileRef, ImagePreview, SeqEvent } from "@harelay/protocol";
 import { autoLabel, scopeLabel } from "./approval";
 
 export type ApprovalStatus = "pending" | Decision | "expired";
 
 export type Item =
-  | { kind: "user"; key: string; text: string; images?: ImagePreview[] }
+  | { kind: "user"; key: string; text: string; files?: FileRef[]; images?: ImagePreview[] }
   | { kind: "assistant"; key: string; text: string }
   | { kind: "tool"; key: string; callId: string; tool: string; input: unknown; result?: { ok: boolean; output: string }; stopped?: true }
   /** `scope`: names what "allow for this session" would cover; missing from older agents, which cannot do it. */
@@ -56,7 +56,7 @@ export function buildTranscript(events: SeqEvent[]): Item[] {
     switch (ev.k) {
       case "user_text":
         streaming = null;
-        items.push({ kind: "user", key, text: ev.text, images: ev.images ?? (ev.image ? [ev.image] : undefined) });
+        items.push({ kind: "user", key, text: ev.text, ...(ev.files?.length && {files:ev.files}), images: ev.images ?? (ev.image ? [ev.image] : undefined) });
         break;
       case "text_delta":
         if (!streaming) {

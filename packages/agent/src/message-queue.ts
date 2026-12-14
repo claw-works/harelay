@@ -104,6 +104,7 @@ export class MessageQueue {
     if (
       typeof id !== "string" ||
       !/^[\w-]{16,80}$/.test(id) ||
+      !Array.isArray(files) ||
       typeof text !== "string" ||
       (!text.trim() && !images.length && !files.length)
     )
@@ -121,10 +122,10 @@ export class MessageQueue {
       .n;
     if (count >= 128 || this.entries(sid).length >= 24) throw new HarelayError("busy", "工作机的消息队列已满");
     this.db.transaction(() => {
-      const content = this.library.attach(sid,text,files);
+      const content = this.library.attach(sid, text, files);
       this.db.run(
-      "INSERT INTO messages(id,sid,sender,text,images,imageCount,state,created) VALUES (?,?,?,?,?,?,'waiting',?)",
-      [id, sid, sender, content, JSON.stringify(images), images.length, Date.now()],
+        "INSERT INTO messages(id,sid,sender,text,images,imageCount,state,created) VALUES (?,?,?,?,?,?,'waiting',?)",
+        [id, sid, sender, content, JSON.stringify(images), images.length, Date.now()],
       );
     }).immediate();
     this.host.changed();

@@ -1,5 +1,5 @@
 import { LIBRARY_CHUNK, ready, sodium, type LibraryFile } from "@harelay/protocol";
-import type { Net } from "./net";
+import { RequestError, type Net } from "./net";
 
 export type FileRef = Pick<LibraryFile, "id" | "name" | "size">;
 export function fileSize(n: number) {
@@ -39,7 +39,16 @@ export async function uploadFile(
     id = localStorage.getItem(key) ?? id;
     localStorage.setItem(key, id);
   } catch {}
-  const begin = await net.request(worker, { t: "library_begin", id, name: file.name, size: file.size, hash });
+  const resume = () =>
+    net.request(worker, { t: "library_begin", id, name: file.name, size: file.size, hash });
+  const begin = await resume().catch(async (e) => {
+    if (!(e instanceof RequestError && e.code === "conflict")) throw e;
+    id = crypto.randomUUID();
+    try {
+      localStorage.setItem(key, id);
+    } catch {}
+    return resume();
+  });
   if (begin.t !== "library_offset") throw Error("工作机未确认上传");
   let offset = begin.offset;
   while (offset < file.size) {
@@ -71,7 +80,7 @@ export async function downloadFile(
 ) {
   await ready;
   const parts: ArrayBuffer[] = [];
-  for (let offset = 0; offset < file.size; offset += LIBRARY_CHUNK) {
+  for (let offset = 0; offset < Math.max(1,file.size); offset += LIBRARY_CHUNK) {
     const r = await net.request(worker, { t: "library_read", id: file.id, offset, sid });
     if (r.t !== "library_data") throw Error("工作机未返回文件数据");
     const bytes = sodium.from_base64(r.data, variant());

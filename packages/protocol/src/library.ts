@@ -13,6 +13,7 @@ export interface LibraryFile {
   project: string | null;
   sid: string | null;
   sourceTitle?: string;
+  sourceArchived?: boolean;
   task?: boolean;
 }
 
@@ -23,12 +24,13 @@ export type LibraryRequest =
   | {
       t: "library_list";
       reqId: string;
-      kind: LibraryKind;
+      kind: LibraryKind | "references";
       project?: string | null;
       sid?: string;
       before?: number;
     }
   | { t: "library_read"; reqId: string; id: string; offset: number; sid?: string }
+  | { t: "library_detach"; reqId: string; sid: string; id: string }
   | { t: "library_remove"; reqId: string; id: string }
   | { t: "library_assign"; reqId: string; id: string; project: string };
 export type LibraryResponse =
@@ -40,13 +42,13 @@ export type LibraryResponse =
 // Native harnesses replay their own user messages after restart. Keep a small, readable
 // manifest in that text so references survive replay and the UI can rebuild file cards.
 export const ATTACHMENT_MARK = "\n\n[harelay 附件 · 本机只读路径，可用 fetch_attachment 取到工作目录]\n";
-export interface Attachment {
-  id: string;
-  name: string;
-  size: number;
+export type FileRef = Pick<LibraryFile, "id" | "name" | "size" | "hash">;
+export interface Attachment extends FileRef {
   path: string;
 }
 export function splitAttachments(text: string): { text: string; files: Attachment[] } {
+  // Some native histories trim leading whitespace on an attachment-only message.
+  if (text.startsWith(ATTACHMENT_MARK.trimStart())) text = "\n\n" + text;
   const index = text.lastIndexOf(ATTACHMENT_MARK);
   if (index >= 0) {
     try {
@@ -58,8 +60,12 @@ export function splitAttachments(text: string): { text: string; files: Attachmen
           (f) =>
             f &&
             typeof f.name === "string" &&
+            f.name.length <= 240 &&
             /^[a-f0-9-]{36}$/.test(f.id) &&
+            typeof f.hash === "string" &&
+            /^[0-9a-f]{64}$/.test(f.hash) &&
             Number.isSafeInteger(f.size) &&
+            f.size >= 0 &&
             typeof f.path === "string",
         )
       )

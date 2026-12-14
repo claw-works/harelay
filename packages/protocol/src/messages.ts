@@ -35,7 +35,7 @@ export interface ModelInfo { id: string; name: string }
 export type SessionState = "idle" | "running" | "waiting_approval" | "dead" | "dormant";
 
 export type HarnessEvent =
-  | { k: "user_text"; text: string; image?: ImagePreview; images?: ImagePreview[] }
+  | { k: "user_text"; text: string; files?: import("./library").FileRef[]; image?: ImagePreview; images?: ImagePreview[] }
   | { k: "text_delta"; text: string }
   | { k: "text"; text: string }
   | { k: "tool_call"; callId: string; tool: string; input: unknown }
