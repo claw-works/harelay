@@ -6,9 +6,9 @@ import { isAbsolute, join, resolve } from "node:path";
 import type {
   AgentToPhone, ApprovalKind, ControlOwner, TerminalWait, ApprovalLevel, ChatImage, Decision, HarnessEvent, IndexSession, ModelInfo, PendingApproval, SeqEvent, SessionRecord, SessionState,
 } from "@harelay/protocol";
-import type { AutomationServer, HarnessAdapter, HarnessSession, ModelContext, TranscriptFollow } from "./adapters/types";
+import type { AutomationServer, HarnessAdapter, HarnessSession, ModelContext, TerminalActivity, TranscriptFollow } from "./adapters/types";
 import { clampEvent } from "./clamp";
-import { HANDBACK_NOTICE, QUEUED_NOTICE, TAKEOVER_NOTICE } from "./control-lease";
+import { FORCE_TAKEOVER_NOTICE, HANDBACK_NOTICE, INTERJECT_DONE_NOTICE, INTERJECT_NOTICE, QUEUED_NOTICE, TAKEOVER_NOTICE } from "./control-lease";
 import { HarelayError, withTimeout } from "./errors";
 import { clashesWithHome, realpathPlain } from "./paths";
 import { selectedModel } from "@harelay/protocol";
@@ -87,6 +87,11 @@ export interface SessionManagerOptions {
   onRecord?: (sid:string,ev:HarnessEvent) => void;
   /** A web message waits this long for a busy terminal before clients hear "still busy" (it keeps waiting). */
   terminalWait?: { pollMs?: number; timeoutMs?: number };
+  /**
+   * After an interjected web turn ends, harelay waits this long for the next web message (the durable queue sends it
+   * right after the turn) before it hands control back to the terminal.
+   */
+  interjectGraceMs?: number;
 }
 
 type SessionUpdate = { title?: string; archived?: boolean; model?: string; effort?: string; approval?: ApprovalLevel };
@@ -94,7 +99,7 @@ type SessionUpdate = { title?: string; archived?: boolean; model?: string; effor
 export interface StartOptions { handoffId?: string; resumeId?: string; projectId?: string; botId?: string; instructions?: string; sid?: string; model?: string; effort?: string; approval?: ApprovalLevel }
 
 /** One page of a session's events; readOnly: another process drives it (events come from its transcript). */
-export type SyncResult = { events: SeqEvent[]; truncated: boolean; pendingApprovals: PendingApproval[]; epoch: string; hasEarlier?: boolean; readOnly?: ControlOwner; leased?: boolean; waitingForTerminal?: TerminalWait };
+export type SyncResult = { events: SeqEvent[]; truncated: boolean; pendingApprovals: PendingApproval[]; epoch: string; hasEarlier?: boolean; readOnly?: ControlOwner; leased?: boolean; interjecting?: boolean; waitingForTerminal?: TerminalWait };
 
 export interface SendOptions { /** Take control now even while the terminal is mid-turn (it is not interrupted). */ force?: boolean }
 
@@ -122,6 +127,15 @@ export class SessionManager {
   /** Web messages waiting for the terminal's turn to end, by sid; `noticed`: the terminal was warned already. */
   private waits = new Map<string, TerminalWait & { turn: () => Promise<void>; cancel: (e: Error) => void }>();
   private noticed = new Set<string>();
+  /**
+   * Sessions harelay took over only for web turns while the terminal's subagents run: control goes back to the
+   * terminal by itself once those turns are done (endInterjection).
+   */
+  private interjecting = new Set<string>();
+  private interjectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private interjectGraceMs: number;
+  /** send() calls in flight per session (an interjection lasts while one is). */
+  private sending = new Map<string, number>();
 
   constructor(o: SessionManagerOptions) {
     this.adapters = new Map(o.adapters.map((a) => [a.name, a]));
@@ -141,6 +155,7 @@ export class SessionManager {
     this.onRecord = o.onRecord;
     this.onStateChange = o.onStateChange;
     this.terminalWait = { pollMs: 1000, timeoutMs: 10 * 60_000, ...o.terminalWait };
+    this.interjectGraceMs = o.interjectGraceMs ?? 1500;
     for (const r of this.reg.sessions()) if (!r.archived) this.sessions.set(r.id, this.dormant(r.id));
     this.reaper = setInterval(() => this.reap(), Math.min(60_000, this.idleMs));
     (this.reaper as { unref?: () => void }).unref?.();
@@ -498,14 +513,28 @@ export class SessionManager {
     if (typeof text !== "string") throw new HarelayError("bad_request", "text must be a string");
     // Harnesses without control leases skip every await, so a close() right after send() still sees the wake.
     if (!this.leased(this.reg.session(sid))) return this.inOrder(sid, () => this.dispatch(sid, text, images, onDispatch, opts));
-    for (;;) {
-      await this.awaitTerminal(sid, !!opts.force);
-      try {
-        return await this.inOrder(sid, () => this.dispatch(sid, text, images, onDispatch, opts));
-      } catch (e) {
-        if (!(e instanceof TerminalBusy)) throw e;
+    this.sending.set(sid, (this.sending.get(sid) ?? 0) + 1);
+    try {
+      for (;;) {
+        await this.awaitTerminal(sid, !!opts.force);
+        try {
+          return await this.inOrder(sid, () => this.dispatch(sid, text, images, onDispatch, opts));
+        } catch (e) {
+          if (!(e instanceof TerminalBusy)) throw e;
+        }
       }
+    } finally {
+      const n = (this.sending.get(sid) ?? 1) - 1;
+      if (n > 0) this.sending.set(sid, n);
+      else this.sending.delete(sid);
+      if (this.interjecting.has(sid)) this.scheduleInterjectEnd(sid);
     }
+  }
+
+  /** What the terminal is doing; a failed check counts as "subagent" (an interjection hands control back anyway). */
+  private async activity(a: HarnessAdapter, resumeId: string): Promise<TerminalActivity> {
+    if (!a.controlBusy) return false;
+    return a.controlBusy(resumeId).catch(() => "subagent" as const);
   }
 
   /**
@@ -520,7 +549,8 @@ export class SessionManager {
       const rec = this.reg.session(sid);
       if (!this.leased(rec)) return;
       const a = this.adapter(rec.harness);
-      if (!(await this.owner(rec)) || !a.controlBusy || !(await a.controlBusy(rec.resumeId).catch(() => false))) return;
+      // Only the terminal's main turn makes a web message wait; running subagents are interjected (see dispatch).
+      if (!(await this.owner(rec)) || (await this.activity(a, rec.resumeId)) !== "turn") return;
       if (!this.waits.has(sid)) this.startWait(sid, rec, a);
     }
   }
@@ -552,7 +582,7 @@ export class SessionManager {
       for (;;) {
         await Promise.race([Bun.sleep(this.terminalWait.pollMs), cancelled]);
         const owner = await this.owner(rec);
-        if (!owner || !(await a.controlBusy!(rec.resumeId).catch(() => false))) return;
+        if (!owner || (await this.activity(a, rec.resumeId)) !== "turn") return;
         if (!w.stillBusy && Date.now() - w.since >= this.terminalWait.timeoutMs) { w.stillBusy = true; announce(owner); }
       }
     })().then(() => {
@@ -572,15 +602,18 @@ export class SessionManager {
    * undelivered notice leaves the lease alone and the send fails read_only), then a fresh harness on the latest
    * transcript. Runs inside inOrder.
    */
-  private async autoTakeover(sid: string, rec: SessionRecord & { resumeId: string }) {
+  private async autoTakeover(sid: string, rec: SessionRecord & { resumeId: string }, mode: "normal" | "interject" | "force") {
     const a = this.adapter(rec.harness);
     if (!a.takeControl) throw new HarelayError("read_only", READ_ONLY);
+    const notice = mode === "force" ? FORCE_TAKEOVER_NOTICE(sid) : mode === "interject" ? INTERJECT_NOTICE(sid) : this.noticed.has(sid) ? undefined : TAKEOVER_NOTICE(sid);
     try {
-      await a.takeControl(rec.resumeId, this.noticed.has(sid) ? undefined : TAKEOVER_NOTICE(sid));
+      await a.takeControl(rec.resumeId, notice);
     } catch (e) {
       throw new HarelayError("read_only", e instanceof HarelayError && e.code === "internal" ? e.message : `${READ_ONLY}：${msg(e)}`);
     }
     this.noticed.delete(sid);
+    if (mode === "interject") this.interjecting.add(sid);
+    else this.interjecting.delete(sid);
     await this.restartFromTranscript(sid);
     await this.control(rec);
   }
@@ -598,8 +631,12 @@ export class SessionManager {
     const rec0 = this.reg.session(sid);
     if (this.leased(rec0) && await this.owner(rec0)) {
       const a = this.adapter(rec0.harness);
-      if (!opts.force && a.controlBusy && await a.controlBusy(rec0.resumeId).catch(() => false)) throw new TerminalBusy();
-      await this.autoTakeover(sid, rec0);
+      // Main turn running: wait for it. Main turn idle but subagents at work: interject (control comes back by itself).
+      const why = opts.force ? false : await this.activity(a, rec0.resumeId);
+      if (why === "turn") throw new TerminalBusy();
+      await this.autoTakeover(sid, rec0, opts.force ? "force" : why === "subagent" ? "interject" : "normal");
+    } else if (opts.force && this.leased(rec0) && this.interjecting.has(sid)) {
+      await this.forceDuringInterjection(sid, rec0);
     }
     const waking = this.waking.get(sid);
     if (waking) await waking;
@@ -662,18 +699,20 @@ export class SessionManager {
     return !!rec?.resumeId && !!this.adapters.get(rec.harness)?.controlOwner;
   }
 
-  private async control(rec: SessionRecord | undefined): Promise<{ readOnly?: ControlOwner; leased?: boolean }> {
+  private async control(rec: SessionRecord | undefined): Promise<{ readOnly?: ControlOwner; leased?: boolean; interjecting?: boolean }> {
     if (!this.leased(rec)) return {};
     const a = this.adapters.get(rec.harness)!;
-    let c: { readOnly?: ControlOwner; leased?: boolean };
+    let c: { readOnly?: ControlOwner; leased?: boolean; interjecting?: boolean };
     try {
       const readOnly = await a.controlOwner!(rec.resumeId), leased = await a.holdsControl?.(rec.resumeId);
       c = { ...(readOnly ? { readOnly } : {}), ...(leased ? { leased } : {}) };
     } catch (e) { this.onError(e); return {}; }
+    if (!c.leased) this.interjecting.delete(rec.id); // the lease moved some other way: nothing to hand back
+    else if (this.interjecting.has(rec.id)) c.interjecting = true;
     let l = this.sessions.get(rec.id);
     if (l) l = await this.followControl(l, !!c.readOnly);
     if (l) this.follow(l, rec, c.readOnly ? "ro" : c.leased ? "lease" : undefined);
-    const key = JSON.stringify([c.readOnly?.pid, c.readOnly?.by, !!c.leased]);
+    const key = JSON.stringify([c.readOnly?.pid, c.readOnly?.by, !!c.leased, !!c.interjecting]);
     if (l && l.control !== key) {
       // The first look only records the state: clients learn it from their sync reply.
       const announce = l.control !== undefined || !!c.readOnly || !!c.leased;
@@ -733,6 +772,7 @@ export class SessionManager {
    * of ours that is running is never cut short: control moves once it ends. No notice: the human is there.
    */
   private autoTakeback(sid: string): Promise<void> {
+    this.interjecting.delete(sid); // the human is at the terminal: no "interjection over" notice
     return this.inOrder(sid, async () => {
       const rec = this.reg.session(sid);
       if (!this.leased(rec)) return;
@@ -791,11 +831,53 @@ export class SessionManager {
       if (!a.takeControl) throw new HarelayError("bad_request", `${rec.harness} 不支持接管`);
       const was = await this.owner(rec), l = this.get(sid);
       if (was && l.session && l.state !== "idle" && l.state !== "dead") throw new HarelayError("busy", "a turn is already running; wait or interrupt");
-      await a.takeControl(rec.resumeId, TAKEOVER_NOTICE(sid));
+      const interjected = this.interjecting.delete(sid);
+      // 强制接管 keeps the lease (no handback after the turn) and asks the terminal to stop its subagents.
+      if (!(await a.takeControl(rec.resumeId, FORCE_TAKEOVER_NOTICE(sid))) && interjected) await a.notifyControl?.(rec.resumeId, FORCE_TAKEOVER_NOTICE(sid));
       this.noticed.delete(sid);
       if (was) await this.restartFromTranscript(sid);
       await this.control(rec);
       await this.wake(sid);
+    });
+  }
+
+  /** 强制接管 while interjecting: harelay keeps the lease after all and asks the terminal to stop its subagents. */
+  private async forceDuringInterjection(sid: string, rec: SessionRecord & { resumeId: string }) {
+    if (!this.interjecting.delete(sid)) return;
+    const a = this.adapter(rec.harness);
+    try { await a.notifyControl?.(rec.resumeId, FORCE_TAKEOVER_NOTICE(sid)); } catch (e) { this.onError(e); }
+    await this.control(rec);
+  }
+
+  private scheduleInterjectEnd(sid: string) {
+    clearTimeout(this.interjectTimers.get(sid));
+    const t = setTimeout(() => {
+      if (this.interjectTimers.get(sid) === t) this.interjectTimers.delete(sid);
+      void this.endInterjection(sid).catch(this.onError);
+    }, this.interjectGraceMs);
+    (t as { unref?: () => void }).unref?.();
+    this.interjectTimers.set(sid, t);
+  }
+
+  /**
+   * The interjected web turns are done (none running, none being sent): harelay's harness goes dormant and the lease
+   * goes back to the terminal, with a notice, so the terminal handles its subagents' results with full control. A
+   * turn or send still in flight reschedules this when it ends.
+   */
+  private endInterjection(sid: string): Promise<void> {
+    return this.inOrder(sid, async () => {
+      if (!this.interjecting.has(sid)) return;
+      const l = this.sessions.get(sid);
+      if (l && (l.state === "running" || l.state === "waiting_approval")) return;
+      if ((this.sending.get(sid) ?? 0) > 0) return;
+      this.interjecting.delete(sid);
+      const rec = this.reg.session(sid);
+      if (!this.leased(rec)) return;
+      const a = this.adapter(rec.harness);
+      if (!a.releaseControl || !(await a.holdsControl?.(rec.resumeId))) { await this.control(rec); return; }
+      await this.waking.get(sid)?.catch(() => {});
+      if (l) await this.toDormant(l).catch(this.onError);
+      try { await a.releaseControl(rec.resumeId, INTERJECT_DONE_NOTICE(sid)); } catch (e) { this.onError(e); } finally { await this.control(rec); }
     });
   }
 
@@ -806,6 +888,7 @@ export class SessionManager {
       if (!rec?.resumeId) throw new HarelayError("bad_request", "这个会话还没有原生会话记录");
       const a = this.adapter(rec.harness);
       if (!a.releaseControl) throw new HarelayError("bad_request", `${rec.harness} 不支持交还`);
+      this.interjecting.delete(sid);
       if (!(await a.holdsControl?.(rec.resumeId))) return; // nothing to hand back (a second client, or never taken)
       if (l.state === "running" || l.state === "waiting_approval") throw new HarelayError("busy", "a turn is already running; wait or interrupt");
       await this.waking.get(sid)?.catch(() => {});
@@ -815,7 +898,7 @@ export class SessionManager {
   }
 
   async sync(sid: string, lastSeq: number, maxBytes = 512 * 1024, page: { limit?: number; before?: number } = {}): Promise<SyncResult> {
-    const rec = this.reg.session(sid), { readOnly: owner, leased } = this.leased(rec) ? await this.control(rec) : {};
+    const rec = this.reg.session(sid), { readOnly: owner, leased, interjecting } = this.leased(rec) ? await this.control(rec) : {};
     const d = this.get(sid); // after control(): catching up with a lease change may have replaced the Live
     if (owner && rec?.resumeId) {
       // Read-only: show the native transcript without starting a harness, under the Live's own epoch (the one the
@@ -838,7 +921,7 @@ export class SessionManager {
       await this.waking.get(sid);
     }
     const l = this.get(sid);
-    return { ...this.slice(l.ring, [...l.pending.values()], l.epoch, lastSeq, maxBytes, page), ...(leased ? { leased } : {}) };
+    return { ...this.slice(l.ring, [...l.pending.values()], l.epoch, lastSeq, maxBytes, page), ...(leased ? { leased } : {}), ...(interjecting ? { interjecting } : {}) };
   }
 
   private slice(ring: RingBuffer<HarnessEvent>, pending: PendingApproval[], epoch: string, lastSeq: number, maxBytes: number, page: { limit?: number; before?: number }) {
@@ -971,6 +1054,7 @@ export class SessionManager {
           if (this.sessions.get(l.sid) === l) this.reg.patchSession(l.sid, { updatedAt: Date.now() });
           // The lease may have moved during the turn (a shell's lease take): follow it now that the turn is over.
           if (this.follows.has(l.sid) && !this.controls.has(l.sid)) void this.control(this.reg.session(l.sid)).catch(this.onError);
+          if (this.interjecting.has(l.sid)) this.scheduleInterjectEnd(l.sid);
         }
       }
     } catch (e) {

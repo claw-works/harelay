@@ -14,6 +14,8 @@ export class ControlledFake extends FakeAdapter {
   held = false;
   /** The terminal is mid-turn. */
   busy = false;
+  /** The terminal's main turn is idle but its subagents still run. */
+  subagent = false;
   /** When set, delivering a notice fails with this message. */
   noticeError?: string;
   readonly notices: string[] = [];
@@ -46,7 +48,7 @@ export class ControlledFake extends FakeAdapter {
     return true;
   }
   async notifyControl(_id: string, notice: string) { this.deliver(notice); }
-  async controlBusy() { return this.foreign !== undefined && this.busy; }
+  async controlBusy() { return this.foreign === undefined ? false as const : this.busy ? "turn" as const : this.subagent ? "subagent" as const : false as const; }
   async yieldControl() {
     if (!this.held) return false;
     this.held = false;

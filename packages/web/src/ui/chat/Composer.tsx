@@ -209,7 +209,7 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
         <button type="button" class="ghost" title="立即取得控制权，不等终端这一轮结束；不会中断终端" disabled={!a.reachable} onClick={() => run(() => net.takeover(agentId, sid))}>强制接管</button>
       </div>}
       {!readOnly && s.leased && <div class="control-banner sub" role="status">
-        <span>harelay 正在控制 · 终端里有人输入会自动交还</span>
+        <span>{s.interjecting ? "harelay 正在插播 · 终端的子代理仍在运行，这一轮结束后自动交还终端" : "harelay 正在控制 · 终端里有人输入会自动交还"}</span>
         <button type="button" class="ghost" disabled={!a.reachable || !idle} onClick={() => run(() => net.handback(agentId, sid))}>交还终端</button>
       </div>}
       {workerQueue}

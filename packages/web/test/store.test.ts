@@ -382,6 +382,19 @@ test("a queued send's wait for the terminal comes from control broadcasts and sy
   expect(s.sessions.value[k]).toMatchObject({ readOnly: undefined, leased: true, waitingForTerminal: undefined });
 });
 
+test("an interjection (harelay drives only while the terminal's subagents run) comes from control broadcasts and sync replies", () => {
+  const s = setup();
+  s.applyAgentInfo("A", info([{ sid: "s1", state: "idle", resumeId: "R1" }]));
+  const k = sessionKey("A", "s1");
+  s.applyControl("A", { sid: "s1", leased: true, interjecting: true });
+  expect(s.sessions.value[k]).toMatchObject({ leased: true, interjecting: true });
+  s.applySync("A", { t: "sync_reply", reqId: "r", sid: "s1", truncated: false, pendingApprovals: [], events: [], leased: true });
+  expect(s.sessions.value[k].interjecting).toBeUndefined();
+  s.applyControl("A", { sid: "s1", leased: true, interjecting: true });
+  s.applyControl("A", { sid: "s1", readOnly: { pid: 4242, by: "terminal" } });
+  expect(s.sessions.value[k]).toMatchObject({ leased: undefined, interjecting: undefined });
+});
+
 test("a read-only transcript under the index's epoch survives index refreshes and takes live-tailed events", () => {
   // The reply epoch must equal the index epoch: a "-ro" epoch made each index refresh reset the view to loading.
   const s = setup(), k = sessionKey("A", "s1");

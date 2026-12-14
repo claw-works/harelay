@@ -86,10 +86,22 @@ export function releaseLease(home: string, resumeId: string) {
   rmSync(leasePath(home, resumeId), { force: true });
 }
 
-/** What the other live CLI is told when harelay takes control / gives it back (sid: harelay's session id). */
-export const TAKEOVER_NOTICE = (sid: string) => `控制权已由 harelay 网页端接管（会话 ${sid}）。请停止修改文件、启动程序或操作角色，只做只读观察，直到收到交还通知，或终端里有人输入新消息（那时控制权自动回到终端）。`;
+/**
+ * What the other live CLI is told when harelay takes control / gives it back (sid: harelay's session id). Background
+ * tasks (background Bash, Monitor) keep running either way; their completions reach the terminal, which only reports
+ * them read-only while harelay holds the lease.
+ */
+export const TAKEOVER_NOTICE = (sid: string) => `控制权已由 harelay 网页端接管（会话 ${sid}）。请停止修改文件、启动程序或操作角色，只做只读观察，直到收到交还通知，或终端里有人输入新消息（那时控制权自动回到终端）。后台任务（后台 Bash、Monitor 等）可以继续运行，它们的结果只做只读汇报，不要据此修改文件或开始新的操作。`;
+/** 强制接管: the lease stays with harelay; the terminal is asked to stop its subagents first (background tasks may run on). */
+export const FORCE_TAKEOVER_NOTICE = (sid: string) => `控制权已由 harelay 网页端强制接管（会话 ${sid}）。请先用 TaskStop 停止你正在运行的子代理（Agent / Task 工具启动的），再做别的；后台任务（后台 Bash、Monitor 等）不用停，它们的结果只做只读汇报。之后请停止修改文件、启动程序或操作角色，只做只读观察，直到收到交还通知，或终端里有人输入新消息（那时控制权自动回到终端）。`;
 /** Sent while a web message waits for the terminal's running turn: harelay takes over once that turn ends. */
 export const QUEUED_NOTICE = (sid: string) => `harelay 网页端有一条消息在排队（会话 ${sid}）。这一轮结束后控制权交给 harelay：请收尾当前操作，不要开始新的操作。`;
+/**
+ * The terminal's main turn is idle but its subagents still run: harelay runs the web turn(s) in between and hands
+ * control back by itself. Informational only — the subagents are not asked to change anything.
+ */
+export const INTERJECT_NOTICE = (sid: string) => `harelay 网页端插播一轮（会话 ${sid}），完成后自动交还控制权给你。你的子代理照常继续工作。`;
+export const INTERJECT_DONE_NOTICE = (sid: string) => `harelay 网页端的插播已结束（会话 ${sid}），控制权已交还给你，你可以恢复正常工作。`;
 export const HANDBACK_NOTICE = (sid: string) => `harelay 网页端已交还控制权（会话 ${sid}）。你可以恢复正常工作。`;
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));

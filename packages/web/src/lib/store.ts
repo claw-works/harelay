@@ -61,6 +61,8 @@ export interface SessionView {
   readOnly?: ControlOwner;
   /** Harelay holds the session's control lease (it took it over); "交还" gives it back. */
   leased?: boolean;
+  /** Harelay holds the lease only for web turns while the terminal's subagents run; it hands back after them. */
+  interjecting?: boolean;
   /** A message sent here waits for the terminal's running turn to end; harelay takes over then. */
   waitingForTerminal?: TerminalWait;
 }
@@ -200,7 +202,7 @@ export function createStore() {
       resumeId: l.resumeId ?? s?.resumeId, epoch: s ? s.epoch : l.epoch ?? "",
       transcriptStatus: s?.transcriptStatus ?? "loading",
       events: s?.events ?? [], lastSeq: s?.lastSeq ?? 0, pending: state === "dead" ? [] : s?.pending ?? [],
-      readOnly: s?.readOnly, leased: s?.leased, waitingForTerminal: s?.waitingForTerminal,
+      readOnly: s?.readOnly, leased: s?.leased, interjecting: s?.interjecting, waitingForTerminal: s?.waitingForTerminal,
     });
   };
 
@@ -375,14 +377,14 @@ export function createStore() {
       const s = atEpoch(old, r.epoch);
       const base: SessionView = r.truncated ? { ...s, events: [], lastSeq: 0 } : s;
       const fresh = r.truncated ? r.events : r.events.filter((e) => e.seq > s.lastSeq);
-      putSession({ ...reduce(base, fresh), transcriptStatus: "ready", pending: r.pendingApprovals, readOnly: r.readOnly, leased: r.leased || undefined, waitingForTerminal: r.waitingForTerminal });
+      putSession({ ...reduce(base, fresh), transcriptStatus: "ready", pending: r.pendingApprovals, readOnly: r.readOnly, leased: r.leased || undefined, interjecting: r.interjecting || undefined, waitingForTerminal: r.waitingForTerminal });
       return false;
     },
 
     /** Who drives the session changed (another client took over or handed back, or a terminal took the lease). */
-    applyControl(agentId: DeviceId, m: { sid: string; readOnly?: ControlOwner; leased?: boolean; waitingForTerminal?: TerminalWait }) {
+    applyControl(agentId: DeviceId, m: { sid: string; readOnly?: ControlOwner; leased?: boolean; interjecting?: boolean; waitingForTerminal?: TerminalWait }) {
       const s = sessions.value[sessionKey(agentId, m.sid)];
-      if (s) putSession({ ...s, readOnly: m.readOnly, leased: m.leased || undefined, waitingForTerminal: m.waitingForTerminal });
+      if (s) putSession({ ...s, readOnly: m.readOnly, leased: m.leased || undefined, interjecting: m.interjecting || undefined, waitingForTerminal: m.waitingForTerminal });
     },
   };
 }

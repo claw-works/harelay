@@ -2,8 +2,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { claudeSessionsDir, liveClaudeSessions } from "./adapters/claude-live";
 import { ClaudePeerNotifier, type ClaudeNotifier } from "./adapters/claude-peer";
+import { SubagentWatch } from "./adapters/claude-subagents";
+import { claudeProjectsDir, findTranscript } from "./adapters/claude-transcript";
 import {
-  belongsToAgent, findRunningAgents, HANDBACK_NOTICE, isAlive, leasePath, leaseToHarelay, leaseToTerminal, liveLease, procStartOf,
+  belongsToAgent, findRunningAgents, FORCE_TAKEOVER_NOTICE, HANDBACK_NOTICE, isAlive, leasePath, leaseToHarelay, leaseToTerminal, liveLease, procStartOf,
   readLease, releaseLease, takeLease, TAKEOVER_NOTICE, type AgentProc,
 } from "./control-lease";
 
@@ -21,7 +23,7 @@ function harelaySid(home: string, resumeId: string): string {
   return resumeId;
 }
 
-export interface LeaseDeps { notifier?: ClaudeNotifier; agents?: () => Promise<AgentProc[]>; sessionsDir?: string }
+export interface LeaseDeps { notifier?: ClaudeNotifier; agents?: () => Promise<AgentProc[]>; sessionsDir?: string; projectsDir?: string }
 
 /**
  * `harelay lease show|take|release|takeover|handback <claude-session-id> [--pid N]`; returns the exit code.
@@ -55,7 +57,19 @@ export async function runLease(home: string, args: string[], pidFlag?: string, o
           err(`terminal Claude ${busy.map((r) => `pid ${r.pid}`).join(", ")} is in the middle of a turn; retry when it is idle, or pass --force (it is not interrupted)`);
           return 1;
         }
-        const changed = await leaseToHarelay({ ...o, notice: TAKEOVER_NOTICE(sid) });
+        // A shell takeover keeps the lease (no handback after one turn), so running subagents need --force as well,
+        // whose notice asks the terminal to stop them.
+        if (!force && others.length) {
+          const path = await findTranscript(resumeId, others[0].cwd, deps.projectsDir ?? claudeProjectsDir()), watch = new SubagentWatch();
+          for (const r of others) {
+            const running = await watch.active(path, { since: r.startedAt, entrypoint: r.entrypoint });
+            if (running.length) {
+              err(`terminal Claude pid ${r.pid} still has subagents at work (${running.slice(0, 3).join("; ")}); send from the web instead (it interjects and hands back), or pass --force (its notice asks the terminal to stop them)`);
+              return 1;
+            }
+          }
+        }
+        const changed = await leaseToHarelay({ ...o, notice: force ? FORCE_TAKEOVER_NOTICE(sid) : TAKEOVER_NOTICE(sid) });
         out(changed ? `lease: harelay pid ${agent.pid}; notified ${others.map((r) => `pid ${r.pid}`).join(", ") || "no other Claude"}; harelay drives ${sid} from its next send`
           : `lease: harelay pid ${agent.pid} already holds it; nothing sent`);
       } else {

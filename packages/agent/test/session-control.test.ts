@@ -7,9 +7,9 @@ import { ControlledFake } from "./controlled-fake";
 
 const RID = "native-1";
 
-function setup(o: { timeoutMs?: number } = {}) {
+function setup(o: { timeoutMs?: number; graceMs?: number } = {}) {
   const out: AgentToPhone[] = [], fake = new ControlledFake();
-  const sm = new SessionManager({ adapters: [fake], broadcast: (m) => out.push(m), terminalWait: { pollMs: 5, timeoutMs: o.timeoutMs ?? 60_000 } });
+  const sm = new SessionManager({ adapters: [fake], broadcast: (m) => out.push(m), terminalWait: { pollMs: 5, timeoutMs: o.timeoutMs ?? 60_000 }, interjectGraceMs: o.graceMs ?? 20 });
   const controls = (sid: string) => out.filter((m) => m.t === "control" && m.sid === sid);
   return { sm, fake, out, controls };
 }
@@ -295,4 +295,140 @@ test("a lease changed from a shell (harelay lease takeover / handback) is follow
   expect(r.epoch).toBe(before);
   expect(r.events.map((e) => e.ev)).toContainEqual({ k: "user_text", text: "[history]" }); // replayed from the transcript
   expect(r.events.map((e) => e.ev)).not.toContainEqual({ k: "user_text", text: "hi" });
+});
+
+// Background work in the terminal: background tasks never block; subagents make a web send interject.
+
+test("background tasks only (no subagent): a web send takes over at once, as for an idle terminal, and keeps the lease", async () => {
+  const { sm, fake } = setup();
+  const { sid } = await sm.start("fake", tmpdir(), { resumeId: RID });
+  // the adapter reports false for a terminal whose only background work is background Bash / Monitor
+  await sm.send(sid, "hi");
+  expect(fake.notices).toHaveLength(1);
+  expect(fake.notices[0]).toContain("后台任务");
+  expect(fake.notices[0]).toContain("只读汇报");
+  await until(() => sm.state(sid) === "idle", "turn end");
+  await Bun.sleep(60);
+  expect(fake.held).toBe(true); // no handback
+});
+
+/** The web messages harelay ran, as pushed live to clients. */
+const sent = (out: AgentToPhone[], sid: string) => out.flatMap((m) => (m.t === "event" && m.sid === sid && m.ev.k === "user_text" ? [m.ev.text] : []));
+
+test("main turn idle, subagent running: the send interjects, runs, then hands back by itself with notices", async () => {
+  const { sm, fake, controls, out } = setup();
+  const { sid } = await sm.start("fake", tmpdir(), { resumeId: RID });
+  fake.subagent = true;
+  await sm.send(sid, "approve ls"); // no wait
+  expect(fake.held).toBe(true);
+  expect(fake.notices).toEqual([expect.stringContaining("插播")]);
+  expect(fake.notices[0]).toContain("自动交还");
+  expect(fake.notices[0]).not.toMatch(/不要|停止/); // informational only: the subagents are not restricted
+  expect(controls(sid).at(-1)).toEqual({ t: "control", sid, leased: true, interjecting: true });
+  expect((await sm.sync(sid, 0)).interjecting).toBe(true);
+  await until(() => sm.state(sid) === "waiting_approval", "approval");
+  await Bun.sleep(40);
+  expect(fake.held).toBe(true); // the web turn is never cut short
+  const ap = (await sm.sync(sid, 0)).pendingApprovals[0];
+  sm.approve(sid, ap.approvalId, "allow");
+  await until(() => !fake.held, "handback after the web turn");
+  await until(() => sm.state(sid) === "dormant", "dormant");
+  expect(fake.notices).toHaveLength(2);
+  expect(fake.notices[1]).toContain("插播已结束");
+  await until(() => !!(controls(sid).at(-1) as any)?.readOnly, "read-only broadcast");
+  expect(controls(sid).at(-1)).toEqual({ t: "control", sid, readOnly: { pid: 4242, by: "terminal", entrypoint: "cli" } });
+  expect(sent(out, sid)).toContain("approve ls");
+});
+
+test("web messages already queued behind an interjected turn run before the handback", async () => {
+  const { sm, fake, out } = setup({ graceMs: 300 });
+  const { sid } = await sm.start("fake", tmpdir(), { resumeId: RID });
+  fake.subagent = true;
+  await sm.send(sid, "approve one");
+  await until(() => sm.state(sid) === "waiting_approval", "approval");
+  const ap = (await sm.sync(sid, 0)).pendingApprovals[0];
+  sm.approve(sid, ap.approvalId, "allow");
+  // what the durable queue does: the next message right after the turn ends
+  await until(() => sm.state(sid) === "idle", "first turn end");
+  await sm.send(sid, "two");
+  expect(fake.held).toBe(true);
+  await until(() => !fake.held, "handback after both");
+  expect(sent(out, sid).filter((t) => t !== "[history]")).toEqual(["approve one", "two"]);
+  expect(fake.notices.filter((n) => n.includes("插播一轮"))).toHaveLength(1); // one interjection, one notice
+  expect(fake.notices.filter((n) => n.includes("插播已结束"))).toHaveLength(1);
+});
+
+test("main turn running: the send still waits; when the turn ends with a subagent left running, it interjects", async () => {
+  const { sm, fake } = setup();
+  const { sid } = await sm.start("fake", tmpdir(), { resumeId: RID });
+  fake.busy = true;
+  fake.subagent = true;
+  const sent = sm.send(sid, "queued");
+  await Bun.sleep(30);
+  expect(fake.held).toBe(false);
+  expect(fake.notices).toEqual([expect.stringContaining("排队")]);
+  fake.busy = false;
+  await sent;
+  expect(fake.notices[1]).toContain("插播");
+  await until(() => !fake.held && sm.state(sid) === "dormant", "handback");
+  expect(fake.notices.at(-1)).toContain("插播已结束");
+});
+
+test("force while a subagent runs: lease taken and kept (no handback); the notice asks to TaskStop the subagents", async () => {
+  const { sm, fake, controls } = setup();
+  const { sid } = await sm.start("fake", tmpdir(), { resumeId: RID });
+  fake.subagent = true;
+  await sm.send(sid, "now", [], undefined, { force: true });
+  expect(fake.held).toBe(true);
+  expect(fake.notices).toHaveLength(1);
+  expect(fake.notices[0]).toContain("强制接管");
+  expect(fake.notices[0]).toContain("TaskStop");
+  expect(fake.notices[0]).toContain("后台任务（后台 Bash、Monitor 等）不用停");
+  await until(() => sm.state(sid) === "idle", "turn end");
+  await Bun.sleep(60);
+  expect(fake.held).toBe(true);
+  expect(controls(sid).at(-1)).toEqual({ t: "control", sid, leased: true });
+
+  // 强制接管 (the button) the same way, also in the middle of an interjection
+  const other = setup();
+  const s2 = (await other.sm.start("fake", tmpdir(), { resumeId: RID })).sid;
+  other.fake.subagent = true;
+  await other.sm.send(s2, "approve x");
+  await until(() => other.sm.state(s2) === "waiting_approval", "approval");
+  await other.sm.takeover(s2).catch(() => {}); // busy (our own turn runs) is fine: what matters is below
+  const ap = (await other.sm.sync(s2, 0)).pendingApprovals[0];
+  other.sm.approve(s2, ap.approvalId, "allow");
+  await until(() => other.sm.state(s2) === "idle", "turn end");
+  await other.sm.takeover(s2);
+  await Bun.sleep(60);
+  expect(other.fake.held).toBe(true); // kept: no handback after a force
+  expect(other.fake.notices.at(-1)).toContain("TaskStop");
+  expect(other.fake.notices.some((n) => n.includes("插播已结束"))).toBe(false);
+  expect(other.controls(s2).at(-1)).toEqual({ t: "control", sid: s2, leased: true });
+});
+
+test("a human typing into the terminal during an interjection: control goes back after the web turn, without the 插播 notice", async () => {
+  const { sm, fake, controls } = setup();
+  const { sid } = await sm.start("fake", tmpdir(), { resumeId: RID });
+  fake.subagent = true;
+  await sm.send(sid, "approve ls");
+  await until(() => sm.state(sid) === "waiting_approval", "approval");
+  fake.humanTypes("I'm back");
+  await Bun.sleep(30);
+  expect(fake.held).toBe(true); // our turn first
+  const ap = (await sm.sync(sid, 0)).pendingApprovals[0];
+  sm.approve(sid, ap.approvalId, "allow");
+  await until(() => sm.state(sid) === "dormant" && !fake.held, "takeback after the turn");
+  await Bun.sleep(60);
+  expect(fake.notices).toEqual([expect.stringContaining("插播一轮")]); // the human is there: nothing more is sent
+  expect(controls(sid).at(-1)).toMatchObject({ readOnly: { pid: 4242 } });
+});
+
+test("an activity check that fails counts as a running subagent: the send interjects (control comes back)", async () => {
+  const { sm, fake } = setup();
+  const { sid } = await sm.start("fake", tmpdir(), { resumeId: RID });
+  fake.controlBusy = async () => { throw new Error("transcript unreadable"); };
+  await sm.send(sid, "hi");
+  expect(fake.notices).toEqual([expect.stringContaining("插播")]);
+  await until(() => !fake.held && sm.state(sid) === "dormant", "handback");
 });

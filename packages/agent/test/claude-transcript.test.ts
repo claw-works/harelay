@@ -129,7 +129,7 @@ test.skipIf(!linux)("ClaudeAdapter: controlBusy follows the record's status; yie
   const home = tmp("harelay-lease-"), dir = tmp("harelay-cc-"), sent: string[] = [];
   const a = new ClaudeAdapter({ leaseHome: home, sessionsDir: dir, notifier: { notify: async (_t, text) => { sent.push(text); } } });
   const t = terminal(dir, "busy");
-  expect(await a.controlBusy(SID)).toBe(true);
+  expect(await a.controlBusy(SID)).toBe("turn");
   t.set("idle");
   expect(await a.controlBusy(SID)).toBe(false);
   expect(await a.yieldControl(SID)).toBe(false); // not ours to give
@@ -155,4 +155,53 @@ test.skipIf(!linux)("harelay lease takeover refuses a mid-turn terminal unless -
   expect(await runLease(home, ["takeover", SID, "--force"], undefined, out, out, deps)).toBe(0);
   expect(readLease(home, SID)).toMatchObject({ owner_pid: agent.pid, by: "harelay" });
   expect(sent).toHaveLength(1);
+});
+
+/** A terminal record with cwd and startedAt, as Claude Code writes it, idle unless told otherwise. */
+function terminalAt(dir: string, cwd: string, status = "idle") {
+  const p = Bun.spawn(["sleep", "30"]);
+  cleanup.push(() => p.kill("SIGKILL"));
+  writeFileSync(join(dir, `${p.pid}.json`), JSON.stringify({ pid: p.pid, sessionId: SID, procStart: procStartOf(p.pid), entrypoint: "cli", cwd, status, startedAt: Date.now() - 60_000 }));
+  return p.pid;
+}
+const now = (s = 0) => new Date(Date.now() - 30_000 + s * 1000).toISOString();
+const launchAgent = (useId: string, agentId: string) => [
+  entry({ type: "assistant", entrypoint: "cli", timestamp: now(), message: { role: "assistant", content: [{ type: "tool_use", id: useId, name: "Agent", input: { prompt: "p", run_in_background: true } }] } }),
+  entry({ type: "user", entrypoint: "cli", timestamp: now(1), toolUseResult: { isAsync: true, status: "async_launched", agentId }, message: { role: "user", content: [{ type: "tool_result", tool_use_id: useId, content: [{ type: "text", text: `agentId: ${agentId}` }] }] } }),
+];
+const agentDone = (agentId: string) => entry({ type: "user", entrypoint: "cli", timestamp: now(2), origin: { kind: "task-notification", producer: "session-task" }, promptSource: "system",
+  message: { role: "user", content: `<task-notification>\n<task-id>${agentId}</task-id>\n<status>completed</status>\n</task-notification>` } });
+const bgBash = [
+  entry({ type: "assistant", entrypoint: "cli", timestamp: now(), message: { role: "assistant", content: [{ type: "tool_use", id: "toolu_b", name: "Bash", input: { command: "sleep 99", run_in_background: true } }] } }),
+  entry({ type: "user", entrypoint: "cli", timestamp: now(1), toolUseResult: { backgroundTaskId: "b1" }, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_b", content: "running in background" }] } }),
+];
+
+test.skipIf(!linux)("ClaudeAdapter.controlBusy: 'subagent' while an idle terminal's subagent runs, false once it completes; background Bash never counts", async () => {
+  const p = project(), dir = tmp("harelay-cc-");
+  const a = new ClaudeAdapter({ leaseHome: tmp("harelay-lease-"), sessionsDir: dir, projectsDir: p.projects });
+  terminalAt(dir, p.cwd);
+  p.append(LINES.typed, ...bgBash);
+  expect(await a.controlBusy(SID)).toBe(false);
+  p.append(...launchAgent("toolu_a", "a1"));
+  expect(await a.controlBusy(SID)).toBe("subagent");
+  p.append(agentDone("a1"));
+  expect(await a.controlBusy(SID)).toBe(false);
+  // a background-task completion arriving while harelay holds the lease is no human input (no takeback)
+  expect(isHumanTurn(agentDone("a1"), SID)).toBe(false);
+});
+
+test.skipIf(!linux)("harelay lease takeover: a terminal with a running subagent needs --force, whose notice asks for TaskStop", async () => {
+  const p = project(), home = tmp("harelay-lease-"), dir = tmp("harelay-cc-"), sent: string[] = [], lines: string[] = [];
+  const out = (s: string) => lines.push(s);
+  const agent = Bun.spawn(["sleep", "30"]);
+  cleanup.push(() => agent.kill("SIGKILL"));
+  terminalAt(dir, p.cwd);
+  p.append(...launchAgent("toolu_a", "a1"));
+  const deps = { notifier: { notify: async (_t: unknown, text: string) => { sent.push(text); } }, sessionsDir: dir, projectsDir: p.projects, agents: async () => [{ pid: agent.pid, procStart: procStartOf(agent.pid) }] };
+  expect(await runLease(home, ["takeover", SID], undefined, out, out, deps)).toBe(1);
+  expect(lines.at(-1)).toContain("subagents");
+  expect(sent).toEqual([]);
+  expect(await runLease(home, ["takeover", SID, "--force"], undefined, out, out, deps)).toBe(0);
+  expect(readLease(home, SID)).toMatchObject({ owner_pid: agent.pid, by: "harelay" });
+  expect(sent).toEqual([expect.stringContaining("TaskStop")]);
 });

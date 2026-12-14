@@ -203,9 +203,12 @@ export type AgentToPhone = import("./library").LibraryResponse | import("./group
   | { t: "index"; reqId: string; index: Index }
   | { t: "index_changed" }
   | { t: "event"; sid: string; seq: number; ev: HarnessEvent; epoch?: string }
-  | { t: "sync_reply"; reqId: string; sid: string; events: SeqEvent[]; pendingApprovals: PendingApproval[]; truncated: boolean; epoch?: string; hasEarlier?: boolean; readOnly?: ControlOwner; leased?: boolean; waitingForTerminal?: TerminalWait }
-  /** Sent to every client when who drives a session changes: readOnly = another process does; leased = harelay holds the lease. */
-  | { t: "control"; sid: string; readOnly?: ControlOwner; leased?: boolean; waitingForTerminal?: TerminalWait }
+  | { t: "sync_reply"; reqId: string; sid: string; events: SeqEvent[]; pendingApprovals: PendingApproval[]; truncated: boolean; epoch?: string; hasEarlier?: boolean; readOnly?: ControlOwner; leased?: boolean; interjecting?: boolean; waitingForTerminal?: TerminalWait }
+  /**
+   * Sent to every client when who drives a session changes: readOnly = another process does; leased = harelay holds the
+   * lease; interjecting = only for web turns run while the terminal's subagents work (it goes back to the terminal after).
+   */
+  | { t: "control"; sid: string; readOnly?: ControlOwner; leased?: boolean; interjecting?: boolean; waitingForTerminal?: TerminalWait }
   | { t: "fs_entries"; reqId: string; entries: FsEntry[]; truncated: boolean }
   | { t: "fs_file"; reqId: string; content?: string; hash: string; size: number; binary: boolean }
   | { t: "fs_preview_chunk"; reqId: string; version: string; offset: number; size: number; data: string }

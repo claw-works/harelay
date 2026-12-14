@@ -31,8 +31,12 @@ export interface HarnessAdapter {
   takeControl?(resumeId: string, notice?: string): Promise<boolean>;
   /** Tells the other live process something without changing the lease (a queued web message). Throws when undelivered. */
   notifyControl?(resumeId: string, notice: string): Promise<void>;
-  /** The other live process is in the middle of a turn. */
-  controlBusy?(resumeId: string): Promise<boolean>;
+  /**
+   * What the other live process is doing: "turn" = its main turn runs; "subagent" = the main turn is idle but
+   * subagents (Agent / Task) are still at work, or that can't be ruled out; false = quiet. Background tasks (background
+   * Bash, Monitor, wakeups) never count.
+   */
+  controlBusy?(resumeId: string): Promise<TerminalActivity>;
   /** A human typed into the other process while this agent held the lease: hand it the lease, no notice. */
   yieldControl?(resumeId: string): Promise<boolean>;
   /**
@@ -43,6 +47,9 @@ export interface HarnessAdapter {
   /** Gives the lease back to the other live process and sends it `notice`. false = this agent did not hold it. */
   releaseControl?(resumeId: string, notice: string): Promise<boolean>;
 }
+
+/** See HarnessAdapter.controlBusy. */
+export type TerminalActivity = "turn" | "subagent" | false;
 
 export interface TranscriptFollow { history: HarnessEvent[]; close(): void }
 

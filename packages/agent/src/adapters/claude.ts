@@ -12,8 +12,9 @@ import { assertClaudeSessionAvailable, claudeSessionsDir, liveClaudeSessions } f
 import { ClaudePeerNotifier, type ClaudeNotifier } from "./claude-peer";
 import { ClaudeProcessGroup, ownsClaudeProcessGroup } from "./claude-process";
 import { claudeKind, mapHistoryMessage, mapSdkMessage } from "./claude-map";
+import { SubagentWatch } from "./claude-subagents";
 import { claudeProjectsDir, findTranscript, isChatEntry, isHumanTurn, watchTranscript } from "./claude-transcript";
-import type { HarnessAdapter, HarnessSession, HarnessStart, SessionConfig, TranscriptFollow } from "./types";
+import type { HarnessAdapter, HarnessSession, HarnessStart, SessionConfig, TerminalActivity, TranscriptFollow } from "./types";
 
 export interface ClaudeOptions {
   executable?: string; // config.claude.executable; default: the CLI bundled with the SDK
@@ -27,6 +28,8 @@ export interface ClaudeOptions {
   projectsDir?: string;
   /** How often a followed transcript is polled for new lines. */
   transcriptPollMs?: number;
+  /** Sidechain rows / subagent transcripts written this recently mean a subagent is still at work (default 20 s). */
+  subagentQuietMs?: number;
 }
 export interface ClaudeDeps { query?: typeof query; listSessions?: typeof listSessions; getSessionMessages?: typeof getSessionMessages; modelsTimeoutMs?: number } // test injection
 
@@ -49,7 +52,10 @@ function claudeEffort(value: string): EffortLevel {
 export class ClaudeAdapter implements HarnessAdapter {
   readonly name = "claude";
   private modelList?: Promise<ModelInfo[]>;
-  constructor(private opts: ClaudeOptions = {}, private deps: ClaudeDeps = {}) {}
+  private subagents: SubagentWatch;
+  constructor(private opts: ClaudeOptions = {}, private deps: ClaudeDeps = {}) {
+    this.subagents = new SubagentWatch(opts.subagentQuietMs);
+  }
 
   /** Asked once from a query that never gets a prompt, then cached; a failure is retried next time. */
   models(): Promise<ModelInfo[]> {
@@ -132,9 +138,19 @@ export class ClaudeAdapter implements HarnessAdapter {
     for (const r of await this.foreign(resumeId)) await this.notifier.notify(r, notice);
   }
 
-  /** Claude Code marks its record "busy" while a turn runs; a CLI too old to say so counts as idle. */
-  async controlBusy(resumeId: string): Promise<boolean> {
-    return (await this.foreign(resumeId)).some((r) => r.status === "busy");
+  /**
+   * "turn": Claude Code marks its record "busy" while a turn runs (a CLI too old to say so counts as idle); "subagent":
+   * the transcript shows a subagent still at work (see claude-subagents.ts).
+   */
+  async controlBusy(resumeId: string): Promise<TerminalActivity> {
+    const others = await this.foreign(resumeId);
+    if (!others.length) return false;
+    if (others.some((r) => r.status === "busy")) return "turn";
+    const path = await findTranscript(resumeId, others[0].cwd, this.opts.projectsDir ?? claudeProjectsDir());
+    for (const r of others) {
+      if ((await this.subagents.active(path, { since: r.startedAt, entrypoint: r.entrypoint })).length) return "subagent";
+    }
+    return false;
   }
 
   async yieldControl(resumeId: string): Promise<boolean> {
