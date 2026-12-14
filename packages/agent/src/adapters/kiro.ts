@@ -1,7 +1,9 @@
 import { execFile } from "node:child_process";
-import { realpath } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { promisify } from "node:util";
-import type { SessionInfo } from "@harelay/protocol";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ModelInfo, SessionInfo } from "@harelay/protocol";
 import { childEnv } from "../util/env";
 import { AcpAdapter } from "./acp";
 import type { HarnessAdapter } from "./types";
@@ -14,12 +16,15 @@ type HistoryEntry = { info: SessionInfo; engine: "v2" | "v3" };
 export class KiroAdapter implements HarnessAdapter {
   readonly name = "kiro";
   private engines: Record<Engine, AcpAdapter>;
-  private last: AcpAdapter;
+  private probes = new Map<Engine, Promise<ModelInfo[]>>();
 
   constructor(private command = "kiro-cli") {
-    const acp = (args: string[]) => new AcpAdapter(this.name, { command, args: ["acp", ...args] });
-    this.engines = { default: acp([]), v2: acp(["--agent-engine", "v2"]), v3: acp(["--agent-engine", "v3"]) };
-    this.last = this.engines.default;
+    this.engines = { default: this.acp("default"), v2: this.acp("v2"), v3: this.acp("v3") };
+  }
+
+  private acp(engine: Engine) {
+    const args = engine === "default" ? ["acp"] : ["acp", "--agent-engine", engine];
+    return new AcpAdapter(this.name, { command: this.command, args, kiro: true });
   }
 
   async available() { return Bun.which(this.command) !== null; }
@@ -65,19 +70,46 @@ export class KiroAdapter implements HarnessAdapter {
     return rows ? rows.map(row => row.info) : this.engines.default.listSessions(cwd);
   }
 
-  async start(opts: Parameters<HarnessAdapter["start"]>[0]) {
-    // Resolve again on wake: the worker may have restarted since this ID was picked.
-    let adapter = this.engines.default;
-    if (opts.resumeId) {
-      const rows = await this.history(opts.cwd);
-      const entry = rows?.find(row => row.info.id === opts.resumeId);
-      if (entry) adapter = this.engines[entry.engine];
-    }
-    const session = await adapter.start(opts);
-    this.last = adapter;
-    return session;
+  private async engine(cwd: string, resumeId?: string): Promise<Engine> {
+    if (!resumeId) return "default";
+    return (await this.history(cwd))?.find(row => row.info.id === resumeId)?.engine ?? "default";
   }
 
-  models() { return this.last.models(); }
-  shutdown() { for (const adapter of Object.values(this.engines)) adapter.shutdown(); }
+  async start(opts: Parameters<HarnessAdapter["start"]>[0]) {
+    return this.engines[await this.engine(opts.cwd, opts.resumeId)].start(opts);
+  }
+
+  private async probe(engine: Engine) {
+    const cwd = await mkdtemp(join(tmpdir(), "harelay-kiro-models-"));
+    const adapter = this.acp(engine);
+    try {
+      return await adapter.probeKiroModels(cwd, async id => {
+        await exec(this.command, ["chat", "--delete-session", id, "--session-source", "v2"], { cwd, env: childEnv(), timeout: 8_000 });
+      });
+    } finally {
+      await adapter.shutdown();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  }
+
+  async models(context?: { cwd: string; resumeId?: string }) {
+    if (context?.resumeId) {
+      for (const adapter of Object.values(this.engines)) {
+        const list = adapter.sessionModels(context.resumeId);
+        if (list) return list;
+      }
+    }
+    const engine = context ? await this.engine(context.cwd, context.resumeId) : "default";
+    const warm = await this.engines[engine].models();
+    if (warm.length) return warm;
+    let p = this.probes.get(engine);
+    if (!p) {
+      p = this.probe(engine);
+      this.probes.set(engine, p);
+      p.then(list => { if (!list.length) this.probes.delete(engine); }, () => this.probes.delete(engine));
+    }
+    return p;
+  }
+
+  async shutdown() { await Promise.all(Object.values(this.engines).map(adapter => adapter.shutdown())); }
 }

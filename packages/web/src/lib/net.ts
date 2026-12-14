@@ -327,14 +327,14 @@ export class Net {
   updateSession(agentId: DeviceId, sid: string, p: { title?: string; archived?: boolean } & Config) { return this.indexRequest(agentId, { t: "session_update", sid, ...p }); }
 
   /**
-   * Cached per computer and harness for 10 minutes; an empty list (or a failure) is asked again next time: Kiro lists
-   * models only once one of its sessions opened. A "default" entry is dropped: the picker has its own 默认.
+   * Kiro capabilities depend on the session engine. Keep its session catalog separate from the new-session picker.
+   * Cache successful lists for 10 minutes.
    */
-  listModels(agentId: DeviceId, harness: string): Promise<ModelInfo[]> {
-    const k = `${agentId}\u0000${harness}`;
+  listModels(agentId: DeviceId, harness: string, sid?: string): Promise<ModelInfo[]> {
+    const k = `${agentId}\u0000${harness}\u0000${sid ?? ""}`;
     const hit = this.models.get(k);
     if (hit && Date.now() - hit.at < 600_000) return hit.p;
-    const p = this.request(agentId, { t: "list_models", harness }).then((r) => {
+    const p = this.request(agentId, { t: "list_models", harness, sid }).then((r) => {
       if (r.t !== "models" || !Array.isArray(r.items)) throw new RequestError("internal", "意外的回复");
       const items = r.items.filter((m) => m && typeof m.id === "string" && typeof m.name === "string"
         && (m.isDefault || (m.id.toLowerCase() !== "default" && m.name.toLowerCase() !== "default")));

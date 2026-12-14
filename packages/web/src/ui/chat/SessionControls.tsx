@@ -10,24 +10,24 @@ import { getNet, run, store } from "../../app";
 import { LEVEL_NAME, pickLevel } from "../../lib/approval";
 import { agentReady, sessionKey } from "../../lib/store";
 
-/** The harness's models on this computer; `reload` asks again if the list is still empty (Kiro fills it once a session opened). */
-function useModels(agentId: string, harness: string) {
+/** Reload an empty catalog when the picker opens again. */
+function useModels(agentId: string, harness: string, sid?: string) {
   const [items, setItems] = useState<ModelInfo[]>([]);
   const ready = agentReady(store.agents.value[agentId]);
   const at = useRef("");
-  at.current = `${agentId}\u0000${harness}`;
+  at.current = `${agentId}\u0000${harness}\u0000${sid ?? ""}`;
   const load = () => {
     if (!harness || !ready) return;
     const k = at.current;
-    void getNet().listModels(agentId, harness).then((m) => { if (at.current === k) setItems(m); }, () => {});
+    void getNet().listModels(agentId, harness, sid).then((m) => { if (at.current === k) setItems(m); }, () => {});
   };
-  useEffect(() => { setItems([]); load(); }, [agentId, harness, ready]);
+  useEffect(() => { setItems([]); load(); }, [agentId, harness, ready, sid]);
   return { items, reload: () => { if (!items.length) load(); } };
 }
 
 /** "默认" (value "") and the harness's models; an unlisted current value stays selectable. */
-export function ModelSelect(props: { agentId: string; harness: string; value: string; onChange: (v: string) => void; disabled?: boolean; label?: string }) {
-  const { items, reload } = useModels(props.agentId, props.harness);
+export function ModelSelect(props: { agentId: string; harness: string; sid?: string; value: string; onChange: (v: string) => void; disabled?: boolean; label?: string }) {
+  const { items, reload } = useModels(props.agentId, props.harness, props.sid);
   return (
     <select aria-label={props.label ?? "模型"} value={props.value} disabled={props.disabled} onFocus={reload} onPointerDown={reload}
       onChange={(e) => props.onChange(e.currentTarget.value)}>
@@ -39,10 +39,10 @@ export function ModelSelect(props: { agentId: string; harness: string; value: st
 }
 
 export function EffortSelect(props: {
-  agentId: string; harness: string; model: string; value: string;
+  agentId: string; harness: string; sid?: string; model: string; value: string;
   onChange: (v: string) => void; disabled?: boolean; fieldClass?: string;
 }) {
-  const { items } = useModels(props.agentId, props.harness);
+  const { items } = useModels(props.agentId, props.harness, props.sid);
   const levels = selectedModel(items, props.model)?.efforts;
   if (!levels?.length && !props.value) return null;
   return <label class={props.fieldClass}><span>思考强度</span>
@@ -113,9 +113,9 @@ export function SessionControls(props: { agentId: string; sid: string }) {
       <button class="dk-icon" ref={trigger} aria-label="会话操作" title="会话操作" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="sliders" size={19} /></button>
       {open && <div class="session-actions-panel" role="group" aria-label="会话操作">
         <label>模型
-          <ModelSelect agentId={agentId} harness={s.harness} value={sending?.model ?? s.model ?? ""} disabled={off} onChange={(model) => void update({ model })} />
+          <ModelSelect agentId={agentId} harness={s.harness} sid={s.harness === "kiro" ? sid : undefined} value={sending?.model ?? s.model ?? ""} disabled={off} onChange={(model) => void update({ model })} />
         </label>
-        <EffortSelect agentId={agentId} harness={s.harness} model={sending?.model ?? s.model ?? ""}
+        <EffortSelect agentId={agentId} harness={s.harness} sid={s.harness === "kiro" ? sid : undefined} model={sending?.model ?? s.model ?? ""}
           value={sending?.effort ?? s.effort ?? ""} disabled={off} onChange={(effort) => void update({ effort })} />
         <label>审批模式
           <LevelSelect value={sending?.approval ?? s.approval ?? "normal"} disabled={off} onChange={(approval) => void update({ approval })} />

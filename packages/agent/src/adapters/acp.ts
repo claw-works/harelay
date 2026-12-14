@@ -1,4 +1,5 @@
 import type { Decision, HarnessEvent, ChatImage, ModelInfo, SessionInfo } from "@harelay/protocol";
+import { KiroEffort } from "./kiro-effort";
 import { HarelayError } from "../errors";
 import { AsyncQueue } from "../util/async-queue";
 import { childEnv } from "../util/env";
@@ -14,6 +15,7 @@ const INTERRUPTED: HarnessEvent = { k: "turn_end", status: "interrupted" };
 export interface AcpOptions {
   command: string;
   args?: string[];
+  kiro?: boolean;
   /** How long a cancelled prompt may take to settle before the turn is ended anyway. */
   cancelGraceMs?: number;
   /** Backoff after a failed start/initialize before the agent is spawned again. */
@@ -50,6 +52,31 @@ export class AcpAdapter implements HarnessAdapter {
 
   async models(): Promise<ModelInfo[]> { return this.modelList; }
 
+  sessionModels(resumeId: string) {
+    return this.sessions.get(resumeId)?.modelChoices();
+  }
+
+  /** Run only on a short-lived Kiro connection in a temporary directory. */
+  async probeKiroModels(cwd: string, removeV2: (id: string) => Promise<void>): Promise<ModelInfo[]> {
+    const { rpc, caps } = await this.conn();
+    const r = await rpc.request("session/new", { cwd, mcpServers: [] }, 10_000);
+    const id = str(r?.sessionId) ?? str(r?._meta?.id);
+    if (!id) throw Error("Kiro 未返回用于读取模型的会话 ID");
+    try {
+      const m = acpModels(r);
+      if (!m) return [];
+      await KiroEffort.read(rpc, id, r, m);
+      return m.list.map(model => model.id === m.current ? { ...model, isDefault: true } : model);
+    } finally {
+      if (caps.sessionCapabilities?.delete) await rpc.request("session/delete", { sessionId: id }, 5_000);
+      else {
+        // V2 holds a process lock on the conversation until this temporary connection exits.
+        await this.shutdown();
+        await removeV2(id);
+      }
+    }
+  }
+
   async start(opts: HarnessStart): Promise<HarnessSession> {
     const { rpc, caps } = await this.conn();
     const mcpServers = opts.automation ? [{ name: "harelay_automation", ...opts.automation, env: [] }] : [];
@@ -59,7 +86,7 @@ export class AcpAdapter implements HarnessAdapter {
       // Instructions too: a session created but never prompted has no persona in its history yet.
       const s = this.add(opts.resumeId, rpc, caps, opts.cwd, opts.instructions);
       try {
-        return await this.withModels(s, await rpc.request("session/load", { sessionId: opts.resumeId, cwd: opts.cwd, mcpServers }), opts.model);
+        return await this.withModels(s, await rpc.request("session/load", { sessionId: opts.resumeId, cwd: opts.cwd, mcpServers }), opts);
       } catch (e) {
         if (this.sessions.get(opts.resumeId) === s) this.sessions.delete(opts.resumeId);
         throw e;
@@ -69,21 +96,27 @@ export class AcpAdapter implements HarnessAdapter {
     // ACP's field is sessionId; Kiro also echoes it as _meta.id, accepted in case an agent only sends that.
     const id = str(r?.sessionId) ?? str(r?._meta?.id);
     if (!id) throw new Error(`${this.name}: session/new returned no sessionId`);
-    return this.withModels(this.add(id, rpc, caps, opts.cwd, opts.instructions), r, opts.model);
+    return this.withModels(this.add(id, rpc, caps, opts.cwd, opts.instructions), r, opts);
   }
 
-  private async withModels(s: AcpSession, r: Json, model?: string): Promise<AcpSession> {
+  private async withModels(s: AcpSession, r: Json, opts: HarnessStart): Promise<AcpSession> {
     const m = acpModels(r);
-    if (m) this.modelList = m.list;
-    s.models = m;
-    s.defaultModel = m?.current;
-    // A model that can't be set is not worth failing the start over: say so and go on with the harness default.
-    await s.configure({ model }).catch((e) => s.events.push({ k: "error", message: `无法切换到模型 ${model}：${e instanceof Error ? e.message : String(e)}` }));
+    try {
+      if (this.o.kiro && m) s.kiroEffort = await KiroEffort.read(s.rpc, s.id, r, m);
+      s.initModels(m, opts.nativeDefaultModel);
+      if (m && (!this.o.kiro || !opts.resumeId)) this.modelList = s.modelChoices()!;
+      await s.configure(opts);
+    } catch (e) {
+      if (opts.effort !== undefined) { await s.close(); throw e; }
+      s.events.push({ k: "error", message: `无法切换到模型 ${opts.model}：${e instanceof Error ? e.message : String(e)}` });
+    }
     return s;
   }
 
-  shutdown(): void {
-    this.rpc?.close();
+  async shutdown() {
+    const rpc = this.rpc;
+    rpc?.close();
+    await rpc?.exited;
   }
 
   private add(id: string, rpc: StdioRpc, caps: Json, cwd: string, instructions?: string): AcpSession {
@@ -151,13 +184,27 @@ class AcpSession implements HarnessSession {
   models?: AcpModels;
   /** The agent's own pick when the session opened; what clearing the model goes back to. */
   defaultModel?: string;
+  get nativeDefaultModel() { return this.kiroEffort ? this.defaultModel : undefined; }
+  initModels(models?: AcpModels, initialModel?: string) {
+    this.models = models;
+    this.model = models?.current;
+    this.defaultModel = initialModel ?? this.model;
+  }
+
   private model?: string;
+  private effort?: string;
+  kiroEffort?: KiroEffort;
+  modelChoices() {
+    if (!this.kiroEffort) return this.models?.list;
+    return this.models?.list.map(m => m.id === this.defaultModel ? { ...m, isDefault: true } : m);
+  }
 
   constructor(readonly id: string, readonly rpc: StdioRpc, private caps: Json, private cancelGraceMs: number, private onClose: () => boolean, private cwd: string, private instructions?: string) {
     this.resumeId = Promise.resolve(id);
   }
 
   update(u: Json) {
+    if (u?.sessionUpdate === "config_option_update") this.kiroEffort?.update(u);
     if ((u?.sessionUpdate === "tool_call" || u?.sessionUpdate === "tool_call_update") && str(u.toolCallId)) {
       if (u.status === "completed" || u.status === "failed") this.tools.delete(u.toolCallId);
       else this.tools.set(u.toolCallId, { ...this.tools.get(u.toolCallId), ...Object.fromEntries(["title", "kind", "rawInput", "locations"].filter((k) => u[k] != null).map((k) => [k, u[k]])) });
@@ -220,12 +267,35 @@ class AcpSession implements HarnessSession {
     t.timer = setTimeout(() => t.end(INTERRUPTED), this.cancelGraceMs);
   }
 
-  /** Model only: ACP has no approval modes, the agent answers permission requests itself. */
   async configure(o: SessionConfig): Promise<void> {
-    const want = o.model || this.defaultModel;
-    if (!this.models || !want || want === (this.model ?? this.defaultModel)) return;
-    await this.rpc.request(...this.models.set(this.id, want), 15_000);
-    this.model = want;
+    const want = o.model || this.defaultModel, previous = this.model ?? this.defaultModel;
+    if (!this.models || !want) {
+      if (o.effort) throw Error("当前 ACP 会话不支持思考强度");
+      return;
+    }
+    if (o.effort && !this.kiroEffort) throw Error("当前 ACP 会话不支持思考强度");
+    if (o.effort) this.kiroEffort?.validate(want, o.effort);
+    const changeModel = want !== previous;
+    const switchModel = async (model: string) => {
+      const r = await this.rpc.request(...this.models!.set(this.id, model), 15_000);
+      if (this.kiroEffort && Array.isArray(r?.configOptions) && acpModels(r)?.current !== model)
+        throw Error("Kiro 未确认模型切换");
+      this.kiroEffort?.update(r);
+      this.model = model;
+    };
+    if (changeModel) await switchModel(want);
+    if (o.effort !== undefined && (o.effort !== this.effort || changeModel)) {
+      try {
+        await this.kiroEffort?.set(want, o.effort, this.models);
+      } catch (e) {
+        if (changeModel && previous) {
+          await switchModel(previous);
+          if (this.effort) await this.kiroEffort?.set(previous, this.effort, this.models);
+        }
+        throw e;
+      }
+    }
+    this.effort = o.effort;
   }
 
   respondApproval(approvalId: string, decision: Decision): void {

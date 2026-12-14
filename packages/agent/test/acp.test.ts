@@ -26,7 +26,7 @@ const OPTIONS = [
   { optionId: "ra", name: "Never", kind: "reject_always" }, { optionId: "ro", name: "No", kind: "reject_once" },
 ];
 
-function adapter(on: Record<string, object[]>, o: { cancelGraceMs?: number; retryMs?: number } = {}) {
+function adapter(on: Record<string, object[]>, o: { cancelGraceMs?: number; retryMs?: number; kiro?: boolean } = {}) {
   const a = new AcpAdapter("kiro", { command: "bun", args: [FAKE, JSON.stringify({ jsonrpc2: true, on: { initialize: [INIT], "session/new": [NEW], ...on } })], ...o });
   opened.push(a);
   return a;
@@ -337,4 +337,43 @@ test("approval kind and key come from the tool_call's kind and locations", async
   await until(() => evs.filter((e) => e.k === "approval_request").length === 2);
   s.respondApproval("t1", "allow");
   expect(evs.filter((e) => e.k === "approval_request").map((e) => e.k === "approval_request" && [e.kind, e.key])).toEqual([["edit", "edit"], ["other", "edit"]]);
+});
+
+test("Kiro V3 exposes model-specific efforts and confirms changes and the native default", async () => {
+  const model = { id: "model", category: "model", currentValue: "opus", options: [
+    { value: "auto" }, { value: "opus", _meta: { kiro: { hasEffort: true, effortLevels: ["low", "max"], defaultEffortLevel: "max" } } },
+  ] };
+  const effort = { id: "effortLevel", category: "thought_level", currentValue: "max" };
+  const a = adapter({
+    "session/new": [{ reply: { sessionId: "s", configOptions: [model, effort] } }],
+    "session/set_config_option": [chunk("$line"), { reply: { configOptions: [model, { ...effort, currentValue: "$params.value" }] } }],
+    "session/close": [{ reply: {} }],
+  }, { kiro: true });
+  const s = await a.start({ cwd: "/w" });
+  const { evs } = collect(s);
+  expect(await a.models()).toEqual([{ id: "auto", name: "auto" }, { id: "opus", name: "opus", efforts: ["low", "max"], isDefault: true }]);
+  await s.configure!({ effort: "low" });
+  await s.configure!({ effort: "" });
+  await expect(s.configure!({ model: "auto", effort: "max" })).rejects.toThrow();
+  await s.close();
+  expect(texts(evs).map(t => JSON.parse(t).params)).toEqual(["low", "max"].map(value => ({ sessionId: "s", configId: "effortLevel", value })));
+});
+
+test("Kiro V2 discovers /model options, sets /effort on the session and resets by reselecting its model", async () => {
+  const a = adapter({
+    "session/new": [{ reply: { sessionId: "s", models: { currentModelId: "opus", availableModels: [{ modelId: "opus" }] } } }],
+    "_kiro.dev/commands/options": [{ reply: { options: [{ value: "opus", reasoning: { effortLevels: ["low", "high"] } }] } }],
+    "_kiro.dev/commands/execute": [chunk("$line"), { reply: { success: true } }],
+    "session/set_model": [chunk("$line"), { reply: {} }],
+    "session/close": [{ reply: {} }],
+  }, { kiro: true });
+  const s = await a.start({ cwd: "/w", effort: "high" });
+  const { evs } = collect(s);
+  expect(a.sessionModels("s")?.[0]).toMatchObject({ isDefault: true, efforts: ["low", "high"] });
+  await s.configure!({ effort: "" });
+  await s.close();
+  expect(texts(evs).map(t => JSON.parse(t).params)).toEqual([
+    { sessionId: "s", command: { command: "effort", args: { level: "high" } } },
+    { sessionId: "s", modelId: "opus" },
+  ]);
 });

@@ -56,7 +56,7 @@ export type HarnessEvent =
 
 export interface Project { id: string; name: string; path: string; color: string; createdAt: number }
 export interface Bot { id: string; name: string; avatar: string; color: string; harness: string; instructions: string; mainSessionId?: string; createdAt: number; model?: string; effort?: string; approval?: ApprovalLevel }
-export interface SessionRecord { groupMember?: string; automation?: true; id: string; harness: string; cwd: string; projectId?: string; botId?: string; title: string; titleLocked?: boolean; lastFailure?: string; handoffId?: string; resumeId?: string; createdAt: number; updatedAt: number; archived?: boolean; model?: string; effort?: string; approval?: ApprovalLevel }
+export interface SessionRecord { nativeDefaultModel?: string; groupMember?: string; automation?: true; id: string; harness: string; cwd: string; projectId?: string; botId?: string; title: string; titleLocked?: boolean; lastFailure?: string; handoffId?: string; resumeId?: string; createdAt: number; updatedAt: number; archived?: boolean; model?: string; effort?: string; approval?: ApprovalLevel }
 /** On the wire a session is always identified by `sid`. */
 /** `epoch` names the agent's event ring for the session: fixed for the agent process, new after an agent restart (seqs restart too). */
 export interface HistoryHit { sid: string; id: number; title: string; role: "user" | "assistant"; snippet: string }
@@ -146,7 +146,7 @@ export type PhoneToAgent = import("./library").LibraryRequest | import("./groups
   | { t: "bot_remove"; reqId: string; id: string }
   | { t: "bot_open"; reqId: string; id: string }
   | { t: "session_update"; reqId: string; sid: string; title?: string; archived?: boolean; model?: string; effort?: string; approval?: ApprovalLevel } // model "" = harness default
-  | { t: "list_models"; reqId: string; harness: string }
+  | { t: "list_models"; reqId: string; harness: string; sid?: string }
   | { t: "search_history"; reqId: string; query: string; offset: number; before?: number }
   | { t: "history_open"; reqId: string; sid: string }
   | { t: "history_message"; reqId: string; sid: string; id: number; query: string }

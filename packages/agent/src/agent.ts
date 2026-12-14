@@ -393,9 +393,12 @@ export class Agent {
         });
         return reply({ t: "session_started", reqId: m.reqId, sid, harness: m.harness, cwd: this.sessions.index().find((s) => s.sid === sid)?.cwd ?? cwd, resumeId: m.resumeId });
       }
-      case "list_models":
+      case "list_models": {
         if (typeof m.harness !== "string") throw new HarelayError("bad_request", "harness must be a string");
-        return reply({ t: "models", reqId: m.reqId, harness: m.harness, items: await this.sessions.models(m.harness) });
+        const context = m.sid === undefined ? undefined : this.registry.session(checkId(m.sid));
+        if (m.sid !== undefined && context?.harness !== m.harness) throw new HarelayError("no_session", "找不到对应的会话");
+        return reply({ t: "models", reqId: m.reqId, harness: m.harness, items: await this.sessions.models(m.harness, context) });
+      }
       case "list_index":
         return reply({ t: "index", reqId: m.reqId, index: this.index() });
       case "project_add":

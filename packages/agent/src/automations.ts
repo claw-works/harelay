@@ -11,7 +11,7 @@ export interface TaskDefinition {
   everyMinutes?: number;
 }
 type TaskKey = { sid: string; name: string; runSid?: string };
-type Context = Pick<SessionRecord, "harness" | "cwd" | "projectId" | "botId" | "approval" | "model" | "effort">;
+type Context = Pick<SessionRecord, "harness" | "cwd" | "projectId" | "botId" | "approval" | "model" | "effort" | "nativeDefaultModel">;
 type Delivery = TaskKey & { runSid: string; context: string | null };
 const fields = "name, prompt, startAt, everyMinutes, nextAt, queued, paused, status, lastAt, detail";
 const imageBudget = 256 * 1024 * 1024;
