@@ -239,22 +239,28 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
         e.currentTarget.value = "";
         void attach(files);
       }} />
-      <button type="button" class="ghost attach-image" aria-label="上传图片" title="上传图片" disabled={draft.sending.value}
-        onClick={() => picker.current?.click()}><Icon name="image" size={20} /></button>
-      {!!a.libraryLimit && <button type="button" class="ghost attach-image" disabled={draft.sending.value} aria-label="添加文件附件" title="添加文件附件"
-        onClick={()=>setLibrary(true)}><Icon name="file" size={19}/></button>}
-      <textarea
-        ref={input}
-        rows={1}
-        aria-label="消息"
-        value={text}
-        placeholder={readOnly ? (readOnly.terminal ? "给原终端发消息" : "当前会话只能查看") : idle ? "输入消息" : "正在工作，现在发送会排队"}
-        onInput={(e) => setText(e.currentTarget.value)}
-        onKeyDown={onKeyDown}
-        onPaste={paste}
-      />
-      <button onClick={send} disabled={!canSend}>{draft.sending.value ? "发送中…" : readOnly?.terminal ? "发给终端" : queueing ? "排队" : "发送"}</button>
-      {!idle && !readOnly && <button class="ghost" onClick={() => run(() => net.interrupt(agentId, sid))}>中断</button>}
+      <div class="composer-entry">
+        <textarea
+          ref={input}
+          rows={1}
+          aria-label="消息"
+          value={text}
+          placeholder={readOnly ? (readOnly.terminal ? "给原终端发消息" : "当前会话只能查看") : idle ? "输入消息" : "正在工作，现在发送会排队"}
+          onInput={(e) => setText(e.currentTarget.value)}
+          onKeyDown={onKeyDown}
+          onPaste={paste}
+        />
+        <div class="composer-attachments">
+          <button type="button" class="ghost attach-image" aria-label="上传图片" title="上传图片" disabled={draft.sending.value}
+            onClick={() => picker.current?.click()}><Icon name="image" size={20} /></button>
+          {!!a.libraryLimit && <button type="button" class="ghost attach-image" disabled={draft.sending.value} aria-label="添加文件附件" title="添加文件附件"
+            onClick={() => setLibrary(true)}><Icon name="file" size={19} /></button>}
+        </div>
+        <div class="composer-actions">
+          {!idle && !readOnly && <button class="ghost composer-interrupt" onClick={() => run(() => net.interrupt(agentId, sid))}>中断</button>}
+          <button class="composer-send" onClick={send} disabled={!canSend}>{draft.sending.value ? "发送中…" : readOnly?.terminal ? "发给终端" : queueing ? "排队" : "发送"}</button>
+        </div>
+      </div>
     </div>
   );
 }
