@@ -27,7 +27,7 @@ test("codex: developerInstructions on thread/start and thread/resume; absent oth
     initialize: [{ reply: {} }],
     "thread/start": [{ reply: { thread: { id: "$line" } } }],
     "thread/resume": [{ reply: { thread: { id: "$line" } } }],
-    "thread/read": [{ reply: { thread: { turns: [] } } }],
+    "thread/turns/list": [{ reply: { data: [] } }],
   } })] });
   opened.push(a);
   const params = async (s: { resumeId: Promise<string> }) => JSON.parse(await s.resumeId).params;

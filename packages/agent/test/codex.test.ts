@@ -217,12 +217,12 @@ test("close interrupts the running turn and unsubscribes the thread", async () =
 });
 
 test("thread/start and thread/resume carry the safety settings", async () => {
-  const a = fake({ "thread/start": [{ reply: { thread: { id: "$line" } } }], "thread/resume": [{ reply: { thread: { id: "$line" } } }], "thread/read": [{ reply: { thread: { turns: [] } } }] });
+  const a = fake({ "thread/start": [{ reply: { thread: { id: "$line" } } }], "thread/resume": [{ reply: { thread: { id: "$line" } } }], "thread/turns/list": [{ reply: { data: [] } }] });
   const safety = { approvalPolicy: "on-request", sandbox: "workspace-write", approvalsReviewer: "user" };
   const s1 = await a.start({ cwd: "/tmp/s" });
   expect(JSON.parse(await s1.resumeId).params).toEqual({ cwd: "/tmp/s", ...safety });
   const s2 = await a.start({ cwd: "/tmp/s", resumeId: "old" });
-  expect(JSON.parse(await s2.resumeId).params).toEqual({ threadId: "old", cwd: "/tmp/s", ...safety });
+  expect(JSON.parse(await s2.resumeId).params).toEqual({ threadId: "old", excludeTurns: true, cwd: "/tmp/s", ...safety });
 });
 
 test("approvals: unknown thread declined, same id replaces the earlier one, leftovers cancelled on turn_end", async () => {
@@ -233,7 +233,7 @@ test("approvals: unknown thread declined, same id replaces the earlier one, left
     "turn/start": [{ reply: { turn: { id: "u1" } } }, N("turn/started", { turn: { id: "u1" } }), ask("nope"), answer, ask("/tmp/apx"), answer],
     "thread/list": [{ reply: { data: [] } }, ask("/tmp/apx"), answer], // listSessions() triggers a second c1
     "thread/resume": [{ reply: { thread: { id: "$params.threadId" } } }, N("turn/completed", { threadId: "/tmp/apx", turn: { id: "u1", status: "completed", error: null } })],
-    "thread/read": [{ reply: { thread: { turns: [] } } }],
+    "thread/turns/list": [{ reply: { data: [] } }],
   });
   const s = await a.start({ cwd: "/tmp/apx" });
   s.send("go");
@@ -263,26 +263,40 @@ test("a fatal error carried by the failed turn_end is shown once", async () => {
   expect(await collect(s)).toEqual([{ k: "error", message: "quota" }, { k: "turn_end", status: "failed" }]);
 });
 
-test("resume calls thread/resume and thread/read; history comes first", async () => {
+const turn = (id: string, q: string, a: string) => ({ id, status: "completed", error: null, items: [
+  { type: "userMessage", id: `${id}q`, content: [{ type: "text", text: q, text_elements: [] }] },
+  { type: "agentMessage", id: `${id}a`, text: a },
+] });
+
+test("resume excludes turns from thread/resume and pages the history in order; history comes first", async () => {
   const a = fake({
     "thread/resume": [{ reply: { thread: { id: "$params.threadId" } } }],
-    "thread/read": [{ reply: { thread: { id: "$params.threadId", turns: [{ id: "u0", status: "completed", error: null, items: [
-      { type: "userMessage", id: "a", content: [{ type: "text", text: "old q", text_elements: [] }] },
-      { type: "agentMessage", id: "b", text: "old a" },
-    ] }] } } }],
-    "turn/start": [{ reply: { turn: { id: "u1" } } }, N("item/agentMessage/delta", { delta: "$params.threadId" }), done()],
+    // Long threads: one full reply can pass the app-server's 16 MiB limit and is never answered.
+    "thread/turns/list#1": [{ reply: { data: [turn("u0", "old q", "old a")], nextCursor: "c1" } }],
+    "thread/turns/list#2": [{ reply: { data: [turn("u1", "$params.cursor", "$params.sortDirection")], nextCursor: null } }],
+    "turn/start": [{ reply: { turn: { id: "u2" } } }, N("item/agentMessage/delta", { delta: "$params.threadId" }), done()],
   });
   const s = await a.start({ cwd: "/tmp/res", resumeId: "th-old" });
   expect(await s.resumeId).toBe("th-old");
   s.send("new");
   expect(await collect(s)).toEqual([
     { k: "user_text", text: "old q" }, { k: "text", text: "old a" },
+    { k: "user_text", text: "c1" }, { k: "text", text: "asc" },
     { k: "text_delta", text: "th-old" }, { k: "turn_end", status: "completed" },
   ]);
 
-  const b = fake({ "thread/resume": [{ reply: { thread: { id: "$params.threadId" } } }], "thread/read": [{ error: { code: -1, message: "gone" } }] });
+  const b = fake({ "thread/resume": [{ reply: { thread: { id: "$params.threadId" } } }], "thread/turns/list": [{ error: { code: -1, message: "gone" } }] });
   const s2 = await b.start({ cwd: "/tmp/res", resumeId: "th-x" });
   expect(await collect(s2, (e) => e.length === 1)).toEqual([{ k: "error", message: expect.stringContaining("gone") }]);
+});
+
+test("history falls back to thread/read on an app-server without thread/turns/list", async () => {
+  const a = fake({
+    "thread/resume": [{ reply: { thread: { id: "$params.threadId" } } }],
+    "thread/turns/list": [{ error: { code: -32600, message: "Invalid request: unknown variant `thread/turns/list`, expected one of `initialize`" } }],
+    "thread/read": [{ reply: { thread: { id: "$params.threadId", turns: [turn("u0", "old q", "$params.includeTurns")] } } }],
+  });
+  expect(await a.readHistory("/tmp/res", "th-old")).toEqual([{ k: "user_text", text: "old q" }, { k: "text", text: true as any }]);
 });
 
 test("app-server exit fails the session's events; the next start spawns a new process", async () => {
@@ -307,7 +321,7 @@ test("notifications of two threads stay apart", async () => {
 test("a second (late) resume of a live thread is closed and leaves the live session alone", async () => {
   const a = fake({
     "thread/resume": [{ reply: { thread: { id: "$params.threadId" } } }],
-    "thread/read": [{ reply: { thread: { turns: [] } } }],
+    "thread/turns/list": [{ reply: { data: [] } }],
     "thread/unsubscribe": [N("item/agentMessage/delta", { delta: "unsubscribed" }), { reply: {} }],
     "turn/start": [{ reply: { turn: { id: "u1" } } }, N("item/agentMessage/delta", { delta: "live" }), done()],
   });

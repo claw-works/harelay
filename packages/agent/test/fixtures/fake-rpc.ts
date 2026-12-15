@@ -1,6 +1,7 @@
 // Fake JSON-RPC stdio server for adapter tests. Usage: bun fake-rpc.ts '<script json>'
 // Script: { jsonrpc2?: boolean, on: { [method]: Step[] } }. Each incoming message (request or
-// notification) with a matching method runs its Steps in order. Steps:
+// notification) with a matching method runs its Steps in order; a "method#n" key, when present, replaces
+// them for the n-th such message (1-based). Steps:
 //   { reply: any } | { error: {code, message} }   answer the current request (by its id)
 //   { notify: {method, params} }                   send a notification
 //   { request: {method, params} }                  ask the client; its answer comes back as the
@@ -18,6 +19,7 @@ const script: { jsonrpc2?: boolean; on: Record<string, Step[]> } = JSON.parse(pr
 const send = (m: object) => process.stdout.write(JSON.stringify(script.jsonrpc2 ? { jsonrpc: "2.0", ...m } : m) + "\n");
 const waiting = new Map<number, (m: any) => void>();
 let nextId = 1000;
+const calls = new Map<string, number>();
 
 type Ctx = { params: any; answer?: any; line: string };
 const subst = (v: any, c: Ctx): any =>
@@ -62,7 +64,11 @@ for await (const chunk of Bun.stdin.stream()) {
     buf = buf.slice(i + 1);
     const m = JSON.parse(line);
     if (m.method === undefined) waiting.get(m.id)?.(m);
-    else void run(script.on[m.method] ?? [], m, line);
+    else {
+      const n = (calls.get(m.method) ?? 0) + 1;
+      calls.set(m.method, n);
+      void run(script.on[`${m.method}#${n}`] ?? script.on[m.method] ?? [], m, line);
+    }
   }
 }
 export {};

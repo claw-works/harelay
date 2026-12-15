@@ -4,7 +4,7 @@ import { AsyncQueue } from "../util/async-queue";
 import { childEnv } from "../util/env";
 import { RpcError, StdioRpc } from "../util/jsonrpc";
 import { mapCodexHistory, mapCodexNotification } from "./codex-map";
-import type { CodexModel, CommandExecutionRequestApprovalParams, FileChangeRequestApprovalParams, Thread } from "./codex-types";
+import type { CodexModel, CommandExecutionRequestApprovalParams, FileChangeRequestApprovalParams, Thread, Turn } from "./codex-types";
 import type { HarnessAdapter, HarnessSession, HarnessStart, SessionConfig } from "./types";
 
 /** TurnStartParams overrides: yolo runs unsandboxed without asking. They stick to the thread, hence SAFE to undo one. */
@@ -14,6 +14,10 @@ const SAFE = { approvalPolicy: "on-request", sandboxPolicy: { type: "workspaceWr
 const HARELAY_TOOL_READ = new Set(["list_tasks", "group_search", "project_search"]);
 const HARELAY_TOOLS = new Set([...HARELAY_TOOL_READ, "define_task", "run_task", "delete_task", "send_images", "publish_file", "fetch_attachment", "prepare_transfer",
   "group_delegate", "group_note", "group_question", "group_share_file", "group_fetch_file", "project_note"]);
+
+/** Turns per thread/turns/list page: one reply stays far below the app-server's 16 MiB message limit. */
+const HISTORY_PAGE = 8;
+const unknownMethod = (e: unknown) => e instanceof RpcError && (e.code === -32601 || (e.code === -32600 && /unknown variant/.test(e.message)));
 
 const APPROVALS = new Set(["item/commandExecution/requestApproval", "item/fileChange/requestApproval"]);
 
@@ -85,9 +89,30 @@ export class CodexAdapter implements HarnessAdapter {
     return entry?.defaultReasoningEffort;
   }
 
+  /**
+   * Pages the turns: the app-server silently drops a reply over 16 MiB, so the whole history of a long
+   * thread in one thread/read never answers. thread/read is only the fallback for app-servers without the method.
+   */
   async readHistory(_cwd: string, resumeId: string) {
-    const read = await (await this.ensure()).request("thread/read", { threadId: resumeId, includeTurns: true });
-    return mapCodexHistory(read.thread);
+    const rpc = await this.ensure();
+    const turns: Turn[] = [];
+    let cursor: string | undefined;
+    const seen = new Set<string>();
+    do {
+      let page;
+      try {
+        page = await rpc.request("thread/turns/list", { threadId: resumeId, sortDirection: "asc", itemsView: "full", limit: HISTORY_PAGE, ...(cursor && { cursor }) });
+      } catch (e) {
+        if (turns.length || !unknownMethod(e)) throw e;
+        return mapCodexHistory((await rpc.request("thread/read", { threadId: resumeId, includeTurns: true })).thread);
+      }
+      if (!Array.isArray(page?.data)) break;
+      turns.push(...page.data);
+      cursor = typeof page.nextCursor === "string" ? page.nextCursor : undefined;
+      if (cursor && seen.has(cursor)) break;
+      if (cursor) seen.add(cursor);
+    } while (cursor);
+    return mapCodexHistory({ turns });
   }
 
   async start(opts: HarnessStart): Promise<HarnessSession> {
@@ -99,7 +124,8 @@ export class CodexAdapter implements HarnessAdapter {
     const tools = opts.automation ? { config: { "mcp_servers.harelay_automation": {...opts.automation} } } : {};
     const dev = opts.instructions ? { developerInstructions: opts.instructions } : {};
     const r = await rpc.request(opts.resumeId ? "thread/resume" : "thread/start", {
-      ...(opts.resumeId && { threadId: opts.resumeId }), cwd: opts.cwd, ...safety, ...tools, ...dev,
+      // excludeTurns: the full history can exceed what the app-server answers (see readHistory), which reads it in pages.
+      ...(opts.resumeId && { threadId: opts.resumeId, excludeTurns: true }), cwd: opts.cwd, ...safety, ...tools, ...dev,
     });
     const s = new CodexSession(rpc, r.thread?.id ?? opts.resumeId, this.sessions, opts.cwd, config, !!opts.automation,
       r.model, (model) => this.defaultEffort(opts.cwd, model));

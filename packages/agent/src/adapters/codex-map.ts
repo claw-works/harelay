@@ -43,8 +43,8 @@ export function mapCodexNotification(method: string, params: any): { threadId?: 
   }
 }
 
-/** thread/read (includeTurns) → replayable history. */
-export function mapCodexHistory(thread: Thread): HarnessEvent[] {
+/** Thread turns (thread/turns/list pages or thread/read) → replayable history. */
+export function mapCodexHistory(thread: Pick<Thread, "turns">): HarnessEvent[] {
   const evs: HarnessEvent[] = [];
   for (const turn of thread.turns ?? []) {
     for (const item of turn.items) {
