@@ -107,12 +107,13 @@ export class ClaudeAdapter implements HarnessAdapter {
         {reason: foreign.length > 1 ? "同一会话有多个 Claude 进程，请先保留一个终端" : "这个 Claude 进程没有可用的终端消息通道"}) };
   }
 
-  async sendTerminal(resumeId: string, target: TerminalTarget, text: string, messageId: string) {
+  async sendTerminal(resumeId: string, target: TerminalTarget, text: string, messageId: string, signal?: AbortSignal) {
     const records = await this.foreign(resumeId);
     const r = records[0];
     if (records.length !== 1 || r.entrypoint !== "cli" || r.pid !== target.pid || r.startedAt !== target.startedAt)
       throw new HarelayError("conflict", "原终端已退出或更换。消息已保留，请确认后重新发送。");
-    await this.notifier.notify(r, webPeerMessage(text), messageId);
+    signal?.throwIfAborted();
+    await this.notifier.notify(r, webPeerMessage(text), messageId, signal);
   }
 
   /**

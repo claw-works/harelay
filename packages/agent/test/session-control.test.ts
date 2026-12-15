@@ -61,3 +61,24 @@ test("a missing receipt fails once and shutdown cancels outstanding deliveries",
   expect(fake.delivered.map(d => d.id)).toEqual(["first","second"]);
   expect(fake.started).toHaveLength(0);
 });
+
+test("shutdown during slow terminal discovery cancels the socket write", async () => {
+  const {sm,fake,sid,target} = await setup();
+  let resume!: () => void, started!: () => void, writes = 0;
+  const discovering = new Promise<void>(r => { started = r; });
+  const gate = new Promise<void>(r => { resume = r; });
+  const adapter: import("../src/adapters/types").HarnessAdapter = fake;
+  adapter.sendTerminal = async (_rid,_target,_text,_id,signal) => {
+    started();
+    await gate;
+    signal?.throwIfAborted();
+    writes++;
+  };
+  const sent = sm.sendTerminal(sid,target,"slow","one");
+  await discovering;
+  sm.stopTerminalDelivery();
+  await expect(sent).rejects.toThrow("未确认");
+  resume();
+  await Bun.sleep(1);
+  expect(writes).toBe(0);
+});

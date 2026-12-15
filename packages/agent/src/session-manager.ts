@@ -619,20 +619,24 @@ export class SessionManager {
     if (l.session || this.waking.has(sid)) throw new HarelayError("conflict", "工作机正在处理会话，请刷新后重试");
     const f = this.follow(l, rec);
     if (!f) throw new HarelayError("read_only", "无法跟随终端记录");
-    let cancelled = false;
+    const dispatch = new AbortController();
     const uncertain = "终端送达未确认，请核对会话记录后再决定是否重发。";
     let received!: () => void, cancel!: () => void;
     const receipt = new Promise<void>((ok, fail) => {
       received = ok;
-      cancel = () => { cancelled = true; fail(new HarelayError("conflict", uncertain)); };
+      cancel = () => {
+        const error = new HarelayError("conflict", uncertain);
+        fail(error);
+        dispatch.abort(error);
+      };
     });
     this.receipts.set(messageId, {sid, received, cancel});
     const timer = setTimeout(cancel, this.receiptTimeoutMs);
     try {
       await Promise.all([receipt, f.ready.then(() => {
-        if (cancelled || this.stopping || this.sessions.get(sid) !== l || this.follows.get(sid) !== f)
+        if (dispatch.signal.aborted || this.stopping || this.sessions.get(sid) !== l || this.follows.get(sid) !== f)
           throw new HarelayError("no_session", "工作机或会话已关闭");
-        return a.sendTerminal!(rec.resumeId!, target, text, messageId);
+        return a.sendTerminal!(rec.resumeId!, target, text, messageId, dispatch.signal);
       })]);
     } finally {
       clearTimeout(timer);

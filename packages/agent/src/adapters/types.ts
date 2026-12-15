@@ -19,7 +19,7 @@ export interface HarnessAdapter {
   shutdown?(): Promise<void> | void;
   /** A foreign writer, with a pinned peer address when browser input is supported. */
   controlOwner?(resumeId: string): Promise<ControlOwner | undefined>;
-  sendTerminal?(resumeId: string, target: TerminalTarget, text: string, messageId: string): Promise<void>;
+  sendTerminal?(resumeId: string, target: TerminalTarget, text: string, messageId: string, signal?: AbortSignal): Promise<void>;
   /**
    * Follows the native transcript: history (when asked) is what it holds now; afterwards onEvents gets each new
    * message's events and onHuman fires for each line a human typed into another process.

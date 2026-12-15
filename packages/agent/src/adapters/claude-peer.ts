@@ -5,9 +5,9 @@ import { join, resolve } from "node:path";
 import { HarelayError } from "../errors";
 import { claudeSessionsDir } from "./claude-live";
 
-/** Tells a live native Claude process something, e.g. that harelay took over control. */
+/** Submits a peer message to one live Claude process. */
 export interface ClaudeNotifier {
-  notify(target: { pid: number; sessionId: string; messagingSocketPath?: string }, text: string, messageId?: string): Promise<void>;
+  notify(target: { pid: number; sessionId: string; messagingSocketPath?: string }, text: string, messageId?: string, signal?: AbortSignal): Promise<void>;
 }
 
 /**
@@ -21,7 +21,8 @@ export interface ClaudeNotifier {
 export class ClaudePeerNotifier implements ClaudeNotifier {
   constructor(private sessionsDir = claudeSessionsDir(), private timeoutMs = 3000) {}
 
-  async notify(target: { pid: number; sessionId: string; messagingSocketPath?: string }, text: string, messageId: string = crypto.randomUUID()): Promise<void> {
+  async notify(target: { pid: number; sessionId: string; messagingSocketPath?: string }, text: string, messageId: string = crypto.randomUUID(), signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     const sock = target.messagingSocketPath;
     if (process.platform === "win32" || typeof sock !== "string" || !sock.startsWith("/"))
       throw new HarelayError("internal", `Claude 进程 ${target.pid} 没有公布可用的消息通道，无法通知它`);
@@ -35,11 +36,15 @@ export class ClaudePeerNotifier implements ClaudeNotifier {
       { type: "auth", token },
       { type: "user", message: { content: text }, session_id: target.sessionId, from: "harelay", msg_id: messageId, priority: "next" },
     ].map((l) => JSON.stringify(l) + "\n").join("");
+    signal?.throwIfAborted();
     await new Promise<void>((ok, fail) => {
-      const s = connect(sock);
+      const s = connect({ path: sock, signal });
       const timer = setTimeout(() => { s.destroy(); fail(new HarelayError("internal", `通知 Claude 进程 ${target.pid} 超时`)); }, this.timeoutMs);
       s.once("error", (e) => { clearTimeout(timer); fail(new HarelayError("internal", `无法通知 Claude 进程 ${target.pid}：${e.message}`)); });
-      s.once("connect", () => s.end(lines, () => { clearTimeout(timer); s.destroy(); ok(); }));
+      s.once("connect", () => {
+        if (signal?.aborted) { clearTimeout(timer); s.destroy(); fail(signal.reason); return; }
+        s.end(lines, () => { clearTimeout(timer); s.destroy(); ok(); });
+      });
     });
   }
 }
