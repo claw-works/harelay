@@ -1,7 +1,18 @@
 import { signal } from "@preact/signals";
+import type { WsRoot } from "@harelay/protocol";
 import { banner } from "./app";
 
 export const path = signal(location.pathname);
+export interface ProjectFilesView { agentId: string; root: WsRoot; file?: string }
+export const projectFiles = signal<ProjectFilesView | null>(history.state?.projectFiles ?? null);
+
+/** Keep private filenames in this browser's history state. Back goes from a file to its tree, then to the original page. */
+export function openProjectFiles(agentId: string, root: WsRoot, file?: string) {
+  const state = { ...history.state, modal: false, projectFiles: { agentId, root, file } };
+  if (history.state?.modal) history.replaceState(state, "");
+  else history.pushState(state, "");
+  projectFiles.value = state.projectFiles;
+}
 
 /** `replace`: no new history entry. An entry pushed for an open phone dialog or sheet is always replaced. */
 export function navigate(to: string, replace = false, state: { fromAll?: true; libraryPrevious?: string } | null = null) {
@@ -9,9 +20,14 @@ export function navigate(to: string, replace = false, state: { fromAll?: true; l
   else if (to !== location.pathname + location.hash) history.pushState(state, "", to);
   banner.value = null;
   path.value = location.pathname;
+  projectFiles.value = history.state?.projectFiles ?? null;
 }
 
-addEventListener("popstate", () => { banner.value = null; path.value = location.pathname; });
+addEventListener("popstate", () => {
+  banner.value = null;
+  path.value = location.pathname;
+  projectFiles.value = history.state?.projectFiles ?? null;
+});
 
 /** match("/s/:a/:b", "/s/x/y") -> { a: "x", b: "y" } */
 export function match(pattern: string, p: string): Record<string, string> | null {

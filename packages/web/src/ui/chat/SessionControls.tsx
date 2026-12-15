@@ -1,6 +1,7 @@
 import { createPortal } from "preact/compat";
 import { Review } from "./Review";
 import { Icon } from "../desktop/icons";
+import { openProjectFiles } from "../../router";
 import { preparedTransfer, transferHistorySession } from "../../lib/transfers";
 import { PreparedTransfer, TransferDialog } from "./Transfer";
 import { Handoff } from "./Handoff";
@@ -70,7 +71,7 @@ export function LevelSelect(props: { value: ApprovalLevel; onChange: (v: Approva
 }
 
 /** Model and approval level of a running session; a change applies from the next turn. */
-export function SessionControls(props: { agentId: string; sid: string }) {
+export function SessionControls(props: { agentId: string; sid: string; mobile?: boolean }) {
   const { agentId, sid } = props;
   void store.sessionsListKey.value; // re-render on listed fields only, not every streamed event
   const s = store.sessions.peek()[sessionKey(agentId, sid)];
@@ -122,6 +123,9 @@ export function SessionControls(props: { agentId: string; sid: string }) {
           <LevelSelect value={sending?.approval ?? s.approval ?? "normal"} disabled={off} onChange={(approval) => void update({ approval })} />
         </label>
         </>}
+        {props.mobile && root && <button class="ghost" onClick={() => { setOpen(false); openProjectFiles(agentId, root); }}>
+          {project ? "项目文件" : "Bot 文件"}
+        </button>}
         {root && <button class="ghost" disabled={off} onClick={() => { setOpen(false); setReview(true); }}>改动</button>}
         {a?.handoff && <button class="ghost" disabled={off} onClick={() => { setOpen(false); setTransfer(true); }}>跨工作机转交</button>}
         {a?.transfers && <button class="ghost" disabled={off} onClick={() => { setOpen(false); transferHistorySession.value = sessionKey(agentId, sid); }}>转交记录</button>}

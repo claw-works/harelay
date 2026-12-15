@@ -5,6 +5,7 @@ import { langOf, tabKey } from "../../../lib/desktop";
 import { highlight } from "../../../lib/highlight";
 import { RequestError } from "../../../lib/net";
 import { agentReady } from "../../../lib/store";
+import { ZoomPicture } from "../../ZoomPicture";
 import { confirmDiscard, discardDraft, drafts, refreshGit, rootName, setDirty } from "./state";
 
 type File = { content: string; hash: string; size: number } | { imageSrc: string } | { audio: Blob } | "loading" | { error: string; retry?: boolean };
@@ -52,11 +53,11 @@ export function AudioPreview({ audio, path }: { audio: Blob; path: string }) {
 }
 
 /** A file tab: view with highlighting, or edit in a textarea and save with ⌘S / Ctrl+S; edits survive switching tabs. */
-export function FilePane(props: { agentId: string; root: WsRoot; path: string }) {
-  const { agentId, root, path } = props;
+export function FilePane(props: { agentId: string; root: WsRoot; path: string; previewOnly?: boolean }) {
+  const { agentId, root, path, previewOnly } = props;
   const key = tabKey({ kind: "file", agentId, root, path });
   const [file, setFile] = useState<File>("loading");
-  const [text, setText] = useState(() => drafts.get(key)?.text);
+  const [text, setText] = useState(() => previewOnly ? undefined : drafts.get(key)?.text);
   const [conflict, setConflict] = useState(false);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
@@ -157,7 +158,7 @@ export function FilePane(props: { agentId: string; root: WsRoot; path: string })
   };
   return (
     <div class="dk-pane">
-      <div class="dk-crumb">
+      {!previewOnly && <div class="dk-crumb">
         <span class="dk-crumb-h">{rootName(a, root)}</span>
         <span>/</span>
         <span class="dk-path mono" title={path}><bdi>{path}</bdi></span>
@@ -170,7 +171,7 @@ export function FilePane(props: { agentId: string; root: WsRoot; path: string })
         ) : loaded && (loaded.size <= MAX_FILE_EDIT_BYTES
           ? <button class="dk-btn ghost sm" onClick={startEdit}>编辑</button>
           : <span class="sub">只读 · 编辑上限 512 KiB</span>)}
-      </div>
+      </div>}
       {conflict && (
         <div class="dk-ws-alert" role="alert">
           <span class="grow">文件在别处被改过</span>
@@ -183,6 +184,8 @@ export function FilePane(props: { agentId: string; root: WsRoot; path: string })
           onInput={(e) => edit(e.currentTarget.value)} onKeyDown={onKeyDown} />
         : file === "loading" ? <div class="empty">{ready ? "加载中…" : "等待连接工作机…"}</div>
         : "audio" in file ? <AudioPreview audio={file.audio} path={path} />
+        : "imageSrc" in file && previewOnly ? <ZoomPicture src={file.imageSrc} alt={path}
+            onError={() => setFile({ error: "浏览器无法解码这张图片", retry: true })} />
         : "imageSrc" in file ? <div class="dk-file-image">
             <img src={file.imageSrc} alt={path} onError={() => setFile({ error: "浏览器无法解码这张图片", retry: true })} />
           </div>

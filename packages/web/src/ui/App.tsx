@@ -3,7 +3,9 @@ import { libraryRoute } from "./library/navigation";
 import { GroupPage } from "./Groups";
 import { CreateGroup } from "./GroupMembers";
 import { HistorySearchPage } from "./HistorySearch";
-import { match, path } from "../router";
+import { match, path, projectFiles } from "../router";
+import { MobileProjectFiles } from "./MobileProjectFiles";
+import { rootKey } from "../lib/desktop";
 import { DesktopApp } from "./desktop/DesktopApp";
 import { wide } from "./desktop/state";
 import { Inbox } from "./Inbox";
@@ -13,6 +15,11 @@ import { Pair } from "./Pair";
 import { Session } from "./Session";
 
 export function App() {
+  const files = projectFiles.value;
+  return <><Page />{files && <MobileProjectFiles key={files.agentId + "/" + rootKey(files.root)} {...files} />}</>;
+}
+
+function Page() {
   const p = path.value;
   const library = libraryRoute(p);
   if (library) return <LibraryPage key={library.agentId + library.category} tab={library}/>;

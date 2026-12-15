@@ -3,6 +3,7 @@ import { Section, WorkspaceSection } from "../Section";
 import { useEffect, useState } from "preact/hooks";
 import type { Bot, Project } from "@harelay/protocol";
 import { getNet, run, store } from "../../app";
+import { openProjectFiles } from "../../router";
 import { libraryNames, filterSessions, relativeTime, sideGroups } from "../../lib/desktop";
 import { agentReady, baseName, sessionKey, sessionTitle, type AgentView, type SessionView } from "../../lib/store";
 import { Automations } from "../Automations";
@@ -33,11 +34,12 @@ function sessionMenu(a: AgentView, s: SessionView, touch: boolean): MenuItem[] {
     { label: "归档", danger: true, onSelect: () => void run(() => net.updateSession(a.id, s.sid, { archived: true })) }, // its tab is pruned with the new index
   ];
 }
-function projectMenu(a: AgentView, p: Project): MenuItem[] {
+function projectMenu(a: AgentView, p: Project, touch: boolean): MenuItem[] {
   const net = getNet();
   const edit = () => { dialog.value = { kind: "text", title: "编辑项目", label: "名称", value: p.name, color: p.color, maxLength: 60, onSubmit: (name, color) => net.updateProject(a.id, p.id, { name: name.trim(), color }) }; };
   return [
     { label: "新建会话", onSelect: () => { dialog.value = { kind: "new", target: `p:${p.id}` }; } },
+    ...(touch ? [{ label: "项目文件", onSelect: () => openProjectFiles(a.id, { project: p.id }) }] : []),
     { label: "项目产出", onSelect: () => { dialog.value = { kind: "library", agentId: a.id, project: p.id }; } },
     { label: "续接外部会话", onSelect: () => { dialog.value = { kind: "resume", agentId: a.id, project: p }; } },
     "sep",
@@ -180,7 +182,7 @@ export function SideList(props: { a: AgentView; activeSid?: string; touch?: bool
           const list = groups.byProject[p.id] ?? [];
           const closed = isShut(p.id);
           const alert = all.some((s) => s.projectId === p.id && s.state === "waiting_approval");
-          const items = () => projectMenu(a, p);
+          const items = () => projectMenu(a, p, touch);
           return (
             <div key={p.id} role="group" aria-label={p.name}>
               <div class="dk-prow">
