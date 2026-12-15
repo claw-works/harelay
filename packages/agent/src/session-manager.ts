@@ -4,9 +4,10 @@ import { existsSync, mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import type {
-  AgentToPhone, ApprovalKind, ControlOwner, TerminalTarget, ApprovalLevel, ChatImage, Decision, HarnessEvent, IndexSession, ModelInfo, PendingApproval, SeqEvent, SessionRecord, SessionState,
+  AgentToPhone, ApprovalKind, ControlOwner, ImagePreview, TerminalTarget, ApprovalLevel, ChatImage, Decision, HarnessEvent, IndexSession, ModelInfo, PendingApproval, SeqEvent, SessionRecord, SessionState,
 } from "@harelay/protocol";
 import type { AutomationServer, HarnessAdapter, HarnessSession, ModelContext } from "./adapters/types";
+import type { ChatPictures } from "./chat-pictures";
 import { clampEvent } from "./clamp";
 import { HarelayError, withTimeout } from "./errors";
 import { clashesWithHome, realpathPlain } from "./paths";
@@ -49,6 +50,7 @@ interface Live {
 interface Follow { epoch: string; ring: RingBuffer<HarnessEvent>; ready: Promise<void>; close: () => void }
 
 export interface SessionManagerOptions {
+  pictures?: () => ChatPictures;
   adapters: HarnessAdapter[];
   broadcast: (m: AgentToPhone) => void;
   /** Defaults to a throwaway registry in a temp dir (tests). */
@@ -85,6 +87,7 @@ export type SyncResult = { events: SeqEvent[]; truncated: boolean; pendingApprov
 
 export class SessionManager {
   private sessions = new Map<string, Live>();
+  private pictures?: SessionManagerOptions["pictures"];
   private adapters: Map<string, HarnessAdapter>;
   private reg: Registry;
   private broadcast: (m: AgentToPhone) => void;
@@ -112,6 +115,7 @@ export class SessionManager {
   constructor(o: SessionManagerOptions) {
     this.adapters = new Map(o.adapters.map((a) => [a.name, a]));
     this.reg = o.registry ?? new Registry({ home: mkdtempSync(join(tmpdir(), "harelay-sm-")) });
+    this.pictures = o.pictures;
     this.broadcast = o.broadcast;
     this.bufferSize = o.bufferSize ?? 2000;
     this.onError = o.onError ?? (() => {});
@@ -507,8 +511,12 @@ export class SessionManager {
       l.activeSettings = undefined;
     }
     if (rec?.lastFailure) this.reg.patchSession(sid, {lastFailure: undefined});
+    let previews: ImagePreview[] = images.map(({ preview }) => ({ preview }));
+    if (images.length && this.pictures) {
+      try { previews = this.pictures().save(sid, images); } catch (e) { this.onError(e); }
+    }
     onDispatch?.();
-    this.emit(l, { k: "user_text", text, ...imagePreviews(images.map(({ preview }) => ({ preview }))) });
+    this.emit(l, { k: "user_text", text, ...imagePreviews(previews) });
     this.setState(l, "running");
     try {
       l.session!.send(text, images);
@@ -569,6 +577,11 @@ export class SessionManager {
     f?.close();
   }
 
+  private fromHarness(sid: string, raw: HarnessEvent) {
+    const ev = clampEvent(raw);
+    return ev.k === "user_text" && this.pictures ? this.pictures().restore(sid, ev) : ev;
+  }
+
   private follow(l: Live, rec: SessionRecord) {
     const old = this.follows.get(l.sid);
     if (old) return old;
@@ -579,7 +592,7 @@ export class SessionManager {
     const early: HarnessEvent[] = [];
     let loaded = false;
     const push = (raw: HarnessEvent) => {
-      const ev = clampEvent(raw), seq = f.ring.push(ev);
+      const ev = this.fromHarness(l.sid, raw), seq = f.ring.push(ev);
       this.broadcast({t: "event", sid: l.sid, seq, ev, epoch: f.epoch});
     };
     f.ready = a.followTranscript(rec.cwd, rec.resumeId, {
@@ -597,7 +610,7 @@ export class SessionManager {
     }).then(h => {
       if (this.follows.get(l.sid) !== f) { h.close(); return; }
       f.close = h.close;
-      for (const ev of h.history) f.ring.push(clampEvent(ev));
+      for (const ev of h.history) f.ring.push(this.fromHarness(l.sid, ev));
       loaded = true;
       early.forEach(push);
     }).catch(error => {
@@ -776,7 +789,7 @@ export class SessionManager {
       for await (const raw of session.events) {
         if (l.session !== session) break; // closed back to dormant
         if (l.replaying) continue;
-        const ev = clampEvent(raw);
+        const ev = this.fromHarness(l.sid, raw);
         if (ev.k === "text_delta") {
           buf += ev.text;
           if (buf.length > 4096) flush();

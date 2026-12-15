@@ -1,5 +1,6 @@
 // Runs in Node alongside the worker's npm installation of Pi. The adapter embeds this
 // file as text so the standalone harelay executable does not depend on an SDK checkout.
+import { createHash } from "node:crypto";
 import { createInterface } from "node:readline";
 import { existsSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -66,7 +67,8 @@ function history(manager) {
     if (entry.type !== "message") continue;
     const m = entry.message;
     if (m.role === "user") {
-      const images = Array.isArray(m.content) ? m.content.filter((b) => b.type === "image").map(() => ({})) : [];
+      const images = Array.isArray(m.content) ? m.content.filter((b) => b.type === "image").map(b =>
+        typeof b.data === "string" && b.data.length && b.data.length <= 640 * 1024 ? { originalId: createHash("sha256").update(b.data).digest("hex") } : {}) : [];
       notify("event", {
         k: "user_text",
         text: textOf(m.content),

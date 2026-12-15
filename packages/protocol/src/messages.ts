@@ -131,6 +131,7 @@ export type PhoneToAgent = import("./library").LibraryRequest | import("./groups
   | { t: "task_rename"; reqId: string; id: string; name: string }
   | { t: "task_action"; reqId: string; id: string; action: TaskAction }
   | { t: "task_result"; reqId: string; id: number }
+  | { t: "chat_image"; reqId: string; sid: string; imageId: string }
   | { t: "inbox_image"; reqId: string; resultId: number; imageId: number; offset: number }
   | { t: "task_results"; reqId: string; before: number }
   | { t: "automation_list"; reqId: string; sid: string }
@@ -187,6 +188,7 @@ export type AgentToPhone = import("./library").LibraryResponse | import("./group
   | { t: "transfer_receipt"; reqId: string; receipt: TransferReceipt }
   | { t: "task_detail"; reqId: string; task: AutomationTask; canRename?: boolean }
   | { t: "task_output"; reqId: string; body: string; images?: InboxImage[] }
+  | { t: "chat_image_data"; reqId: string; mimeType: ChatImage["mimeType"]; data: string }
   | { t: "inbox_image_chunk"; reqId: string; data: string }
   | { t: "task_receipts"; reqId: string; results: TaskReceipt[] }
   | { t: "automations"; reqId: string; tasks: AutomationTask[] }

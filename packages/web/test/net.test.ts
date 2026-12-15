@@ -82,20 +82,25 @@ test("single and multi-image messages reach the harness with only thumbnails syn
   const { agentId } = await pairedAgent([net], "box-image");
   const sid = await net.startSession(agentId, "fake", PROJ);
   const image = { mimeType: "image/png" as const, data: "iVBORw0KGgo=", preview: "/9j/" };
+  const originalId = new Bun.CryptoHasher("sha256").update(image.data).digest("hex");
   await expect(net.send(agentId, sid, "", [image, { ...image, data: "broken" }])).rejects.toMatchObject({ code: "bad_request" });
   await net.send(agentId, sid, "", [image]);
   net.setTranscripts([sessionKey(agentId, sid)]);
   await net.sync(agentId, sid);
   expect(texts(store, agentId, sid)).toContain("echo: [图片]");
   expect(session(store, agentId, sid).events.filter(({ ev }) => ev.k === "user_text").map(({ ev }) => ev)).toEqual([
-    { k: "user_text", text: "", image: { preview: image.preview } },
+    { k: "user_text", text: "", image: { preview: image.preview, originalId } },
   ]);
   await net.send(agentId, sid, "both", [image, { ...image, preview: "/9j/abcd" }]);
   await net.sync(agentId, sid);
   expect(texts(store, agentId, sid)).toContain("echo: both [图片] [图片]");
   expect(session(store, agentId, sid).events.map(({ ev }) => ev)).toContainEqual({
-    k: "user_text", text: "both", images: [{ preview: image.preview }, { preview: "/9j/abcd" }],
+    k: "user_text", text: "both", images: [{ preview: image.preview, originalId }, { preview: "/9j/abcd", originalId }],
   });
+  const data = await net.request(agentId, { t: "chat_image", sid, imageId: originalId });
+  expect(data).toMatchObject({ t: "chat_image_data", data: image.data, mimeType: image.mimeType });
+  await expect(net.request(agentId, { t: "chat_image", sid: "different-session", imageId: originalId }))
+    .rejects.toMatchObject({ code: "not_found" });
 });
 
 test("reopening a cached transcript paints offline and syncs just the missing events", async () => {

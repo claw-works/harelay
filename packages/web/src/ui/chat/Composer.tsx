@@ -1,4 +1,5 @@
 import { createPortal } from "preact/compat";
+import { ChatPicture } from "./ChatPicture";
 import { LibraryDialog } from "../FileLibrary";
 import { useFileUploads } from "../LibraryTransfer";
 import { type FileRef, fileSize } from "../../lib/file-library";
@@ -226,7 +227,7 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
       )}
       {images.length > 0 && <div class="attachments" role="group" aria-label="待发送的图片">
         {images.map((image, i) => <div class="attachment" key={i}>
-          <img src={`data:image/jpeg;base64,${image.preview}`} alt={`待发送的图片 ${i + 1}`} />
+          <ChatPicture agentId={agentId} sid={sid} image={image} alt={`待发送的图片 ${i + 1}`} />
           <button type="button" class="ghost" aria-label={`移除第 ${i + 1} 张图片`} disabled={!!draft.preparing.value || draft.sending.value}
             onClick={() => setImages(images.filter((_, index) => index !== i))}>✕</button>
         </div>)}

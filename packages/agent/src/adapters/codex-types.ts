@@ -6,7 +6,7 @@ export interface CodexModel {
   defaultReasoningEffort?: string;
 }
 
-export type UserInput = { type: "text"; text: string } | { type: string };
+export type UserInput = { type: "text"; text: string } | { type: "image"; url: string } | { type: string };
 
 export type ThreadItem =
   | { type: "agentMessage"; id: string; text: string }

@@ -1,3 +1,4 @@
+import { replayPicture } from "../chat-pictures";
 import { imagePreviews } from "@harelay/protocol";
 import type { HarnessEvent } from "@harelay/protocol";
 import type { Thread, ThreadItem } from "./codex-types";
@@ -51,7 +52,11 @@ export function mapCodexHistory(thread: Pick<Thread, "turns">): HarnessEvent[] {
       if (item.type === "userMessage") {
         const { content } = item as Extract<ThreadItem, { type: "userMessage" }>;
         const text = content.map((c) => ("text" in c ? c.text : "")).filter(Boolean).join("\n");
-        const images = content.filter((c) => c.type === "image" || c.type === "localImage").map(() => ({}));
+        const images = content.filter((c) => c.type === "image" || c.type === "localImage").map(c => {
+          const url = "url" in c && typeof c.url === "string" ? c.url : "";
+          const prefix = /^data:image\/(?:png|jpeg|webp);base64,/.exec(url);
+          return prefix ? replayPicture(url.slice(prefix[0].length)) : {};
+        });
         evs.push({ k: "user_text", text, ...imagePreviews(images) });
       } else if (item.type === "agentMessage") evs.push({ k: "text", text: (item as Extract<ThreadItem, { type: "agentMessage" }>).text });
       else if (item.type === "commandExecution" || item.type === "fileChange") evs.push(...toolCall(item), ...toolResult(item));

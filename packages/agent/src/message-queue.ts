@@ -4,6 +4,7 @@ import type { ChatImage, TerminalTarget, QueueEntry, SessionState, Transfer } fr
 import { HarelayError } from "./errors";
 
 import { FileLibrary } from "./file-library";
+import { ChatPictures } from "./chat-pictures";
 import { Transfers } from "./transfers";
 
 interface Row {
@@ -29,6 +30,7 @@ interface QueueHost {
 /** The durable sending marker makes an ambiguous delivery visible after a crash. Never automatically replay it. */
 export class MessageQueue {
   private db: Database;
+  readonly pictures: ChatPictures;
   readonly library: FileLibrary;
   readonly transfers: Transfers;
   private running = false;
@@ -52,6 +54,7 @@ export class MessageQueue {
     this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS messages_delivery ON messages(delivery) WHERE delivery IS NOT NULL");
     this.library = new FileLibrary(this.db,home,libraryLimit);
     this.library.collect();
+    this.pictures = new ChatPictures(this.db);
     this.transfers = new Transfers(this.db);
   }
   start() {

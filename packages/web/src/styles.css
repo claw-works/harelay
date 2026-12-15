@@ -114,9 +114,10 @@ details.tool pre { margin: 8px 0 0; max-height: 280px; overflow: auto; white-spa
 .attachments, .attachment-note { flex-basis: 100%; min-width: 0; }
 .attachments { display: flex; gap: 8px; overflow-x: auto; }
 .attachment { display: flex; align-items: center; flex: none; gap: 4px; }
-.attachment img { width: auto; max-width: 130px; height: auto; max-height: 70px; border-radius: 6px; }
-.chat-image { display: block; max-width: 100%; border-radius: 6px; }
-.chat-image:not(:last-child) { margin-bottom: 4px; }
+.attachment .chat-picture-thumb img { width: auto; max-width: 130px; height: auto; max-height: 70px; border-radius: 6px; }
+.chat-picture-thumb { display: block; min-height: 0; max-width: 100%; padding: 0; border: 0; border-radius: 6px; background: transparent; cursor: zoom-in; }
+.chat-picture-thumb img { display: block; max-width: 100%; border-radius: inherit; }
+.msg .chat-picture-thumb:not(:last-child) { margin-bottom: 4px; }
 .sent-image-label { display: block; }
 .queue { flex: 0 0 100%; display: flex; flex-direction: column; gap: 4px; }
 .control-banner { flex: 0 0 100%; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
@@ -259,7 +260,7 @@ main.session { min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; 
 .dk .composer-attachments { order: -1; }
 .dk .composer-interrupt { order: 1; }
 .dk .composer textarea { max-height: 200px; padding: 11px 14px; border-radius: 10px; font-size: 14px; }
-.dk .composer button { height: 44px; padding: 0 18px; border-radius: 10px; }
+.dk .composer button:not(.chat-picture-thumb) { height: 44px; padding: 0 18px; border-radius: 10px; }
 .dk-empty { align-items: center; justify-content: center; }
 .dk-empty-in { width: min(440px, 90%); display: flex; flex-direction: column; gap: 6px; }
 .dk-empty-h { font-size: 20px; font-weight: 600; margin-bottom: 10px; }

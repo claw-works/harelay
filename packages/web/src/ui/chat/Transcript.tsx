@@ -10,6 +10,7 @@ import { agentReady, sessionKey } from "../../lib/store";
 import { scopeLabel } from "../../lib/approval";
 import { buildTranscript, groupToolActivity, type Item } from "../../lib/transcript";
 import { ApprovalCard } from "./ApprovalCard";
+import { ChatPicture } from "./ChatPicture";
 import { CopyButton } from "../CopyButton";
 import { ToolGroupView, ToolItem } from "./ToolItem";
 
@@ -45,9 +46,8 @@ function ItemView(props: { agentId:string; sid:string; item: Item; pendingIds: S
     case "user": {
       const {text,files}=it.files ? {text:it.text,files:it.files} : splitAttachments(it.text);
       return <div class="msg user">
-        {it.images?.map((image, i) => image.preview
-          ? <img key={i} class="chat-image" src={`data:image/jpeg;base64,${image.preview}`} alt="已发送的图片" />
-          : <span key={i} class="sent-image-label">[图片]</span>)}
+        {it.images?.map((image, i) => <ChatPicture key={i} agentId={props.agentId} sid={props.sid}
+          image={image} alt={`已发送的图片 ${i + 1}`} />)}
         {text}{files.map(f=><DownloadCard key={f.id} file={f} agentId={props.agentId} sid={props.sid}/>)}{text && <CopyButton text={text} label="复制整条" />}
       </div>;
     }

@@ -6,7 +6,7 @@ export interface ChatImage {
 }
 
 export const MAX_IMAGES_PER_MESSAGE = 8;
-export interface ImagePreview { preview?: string }
+export interface ImagePreview { preview?: string; originalId?: string }
 
 /** Keep the original wire format for one attachment so older clients can display it. */
 export function imagePreviews(images: ImagePreview[]): { image?: ImagePreview; images?: ImagePreview[] } {

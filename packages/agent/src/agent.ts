@@ -72,6 +72,7 @@ export class Agent {
       onAttention: notice => {
         if (notice.kind !== "failure" || !this.registry.session(notice.sid)?.automation) this.push.notify(notice);
       },
+      pictures: () => this.queue.pictures,
       pendingReceipts: sid => this.queue.pendingReceipts(sid),
       onTerminalReceipt: (sid,id) => this.queue?.confirmTerminal(sid,id),
       onArchive: sid => { this.groups?.record(sid,{k:"turn_end",status:"interrupted"}); this.queue.discardSession(sid); this.scheduler.archive(sid); },
@@ -489,6 +490,8 @@ export class Agent {
         this.tasksChanged();
         return reply({t:"index", reqId:m.reqId, index:this.index()});
       }
+      case "chat_image":
+        return reply({t:"chat_image_data", reqId:m.reqId, ...this.queue.pictures.read(m.sid, m.imageId)});
       case "inbox_image":
         return reply({t:"inbox_image_chunk", reqId:m.reqId, data:this.tasks.imageChunk(m.resultId, m.imageId, m.offset)});
       case "task_result": {
