@@ -112,6 +112,7 @@ export function SessionControls(props: { agentId: string; sid: string }) {
     <div class="session-actions" ref={anchor}>
       <button class="dk-icon" ref={trigger} aria-label="会话操作" title="会话操作" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="sliders" size={19} /></button>
       {open && <div class="session-actions-panel" role="group" aria-label="会话操作">
+        {s.readOnly ? <span class="sub">模型、思考强度和审批模式由原终端管理。</span> : <>
         <label>模型
           <ModelSelect agentId={agentId} harness={s.harness} sid={s.harness === "kiro" ? sid : undefined} value={sending?.model ?? s.model ?? ""} disabled={off} onChange={(model) => void update({ model })} />
         </label>
@@ -120,6 +121,7 @@ export function SessionControls(props: { agentId: string; sid: string }) {
         <label>审批模式
           <LevelSelect value={sending?.approval ?? s.approval ?? "normal"} disabled={off} onChange={(approval) => void update({ approval })} />
         </label>
+        </>}
         {root && <button class="ghost" disabled={off} onClick={() => { setOpen(false); setReview(true); }}>改动</button>}
         {a?.handoff && <button class="ghost" disabled={off} onClick={() => { setOpen(false); setTransfer(true); }}>跨工作机转交</button>}
         {a?.transfers && <button class="ghost" disabled={off} onClick={() => { setOpen(false); transferHistorySession.value = sessionKey(agentId, sid); }}>转交记录</button>}

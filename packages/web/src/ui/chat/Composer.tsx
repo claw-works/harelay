@@ -89,6 +89,11 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
   };
   const attach = (files: File[]) => {
     if (!files.length) return;
+    if (s?.readOnly) {
+      if (a?.libraryLimit) void uploads.upload(files);
+      else draft.imageNote.value = "当前终端只支持文字，更新工作机后可通过文件库发送图片。";
+      return;
+    }
     if (draft.images.peek().length + draft.preparing.peek() + files.length > MAX_IMAGES_PER_MESSAGE) {
       draft.imageNote.value = `每条消息最多可以附 ${MAX_IMAGES_PER_MESSAGE} 张图片。`;
       return;
@@ -150,8 +155,8 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
     <div class="queue" role="group" aria-label="工作机队列">
         <div class="sub">工作机已接收 · {remote.length} 条</div>
         {remote.map(q => <div key={q.id} class="queue-item">
-          <span>{q.imageCount ? `[${q.imageCount} 张图片] ` : ""}{q.text}{q.state === "failed" && ` · ${q.error}`}</span>
-          {q.state === "failed" && <button class="ghost" disabled={!a.reachable || !visible} onClick={() => run(() => net.editQueue(agentId, sid, q.id, true))}>重试</button>}
+          <span>{q.imageCount ? `[${q.imageCount} 张图片] ` : ""}{q.text}{q.terminal && q.state === "sending" && " · 等待原终端回执"}{q.state === "failed" && ` · ${q.error}`}</span>
+          {q.state === "failed" && <button class="ghost" disabled={!a.reachable || !visible} onClick={() => run(() => net.editQueue(agentId, sid, q.id, true, s.readOnly?.terminal))}>{q.terminal ? (s.readOnly ? "核对后重发" : "续接并重发") : "重试"}</button>}
           <button class="ghost" disabled={q.state === "sending" || !a.reachable} onClick={() => run(() => net.editQueue(agentId, sid, q.id, false))}>撤回</button>
         </div>)}
       </div>
@@ -163,8 +168,8 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
   // while a turn runs, or others wait before it, a message joins the queue
   const queueing = !idle || queued.length > 0 || remote.length > 0;
   const readOnly = s.readOnly;
-  // Sending to a terminal-driven session takes it over (after the terminal's running turn, if any).
-  const canSend = !uploads.busy && (!files.length || !!a.libraryLimit) && !draft.preparing.value && !draft.sending.value && (!!text.trim() || images.length > 0 || files.length > 0) && (a.reachable || (!a.workerQueue && queueing));
+  // Pin the displayed terminal even if it exits before the worker receives the message.
+  const canSend = (!readOnly || (!!readOnly.terminal && !!a.workerQueue && !images.length)) && !uploads.busy && (!files.length || !!a.libraryLimit) && !draft.preparing.value && !draft.sending.value && (!!text.trim() || images.length > 0 || files.length > 0) && (a.reachable || (!a.workerQueue && queueing));
   const send = async () => {
     const t = text.trim();
     if (!canSend || draft.sending.peek() || draft.preparing.peek()) return;
@@ -180,7 +185,7 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
       if (a.workerQueue) {
         draft.submission ??= Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
         try { sessionStorage.setItem(draftKey + ".submission", draft.submission); } catch {}
-        await net.enqueue(agentId, sid, draft.submission, t, images, files.map(f=>f.id));
+        await net.enqueue(agentId, sid, draft.submission, t, images, files.map(f=>f.id), readOnly?.terminal);
       } else await net.send(agentId, sid, t, images);
       return true;
     };
@@ -202,15 +207,8 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
         disabled={draft.sending.value} onClick={()=>setFiles(files.filter(x=>x.id!==f.id))}>{f.name} · {fileSize(f.size)} ×</button>)}</div>}
       {uploads.note && <div class="lib-chips sub" role="status">{uploads.note}{uploads.retry && <button type="button" onClick={uploads.retry}>重试上传</button>}</div>}
       {readOnly && <div class="control-banner" role="status">
-        <span>{s.waitingForTerminal
-          ? (s.waitingForTerminal.stillBusy ? "排队中：终端这一轮还没结束（仍在忙）" : "排队中：等终端这一轮结束")
-          : <>{readOnly.by === "terminal" ? "终端" : readOnly.by} Claude（PID {readOnly.pid}）正在控制 · 发送会自动接管</>}</span>
-        {s.waitingForTerminal && <button type="button" class="ghost" disabled={!a.reachable} onClick={() => run(() => net.interrupt(agentId, sid))}>取消排队</button>}
-        <button type="button" class="ghost" title="立即取得控制权，不等终端这一轮结束；不会中断终端" disabled={!a.reachable} onClick={() => run(() => net.takeover(agentId, sid))}>强制接管</button>
-      </div>}
-      {!readOnly && s.leased && <div class="control-banner sub" role="status">
-        <span>{s.interjecting ? "harelay 正在插播 · 终端的子代理仍在运行，这一轮结束后自动交还终端" : "harelay 正在控制 · 终端里有人输入会自动交还"}</span>
-        <button type="button" class="ghost" disabled={!a.reachable || !idle} onClick={() => run(() => net.handback(agentId, sid))}>交还终端</button>
+        <span>{readOnly.terminal ? "消息发往原 Claude 终端，工具审批请在终端处理。" : readOnly.reason ?? "当前终端只能查看。请检查工作机和 Claude Code 版本。"}</span>
+        {!!images.length && <span>请移除图片草稿，再通过文件附件发送。</span>}
       </div>}
       {workerQueue}
       {queued.length > 0 && (
@@ -250,13 +248,13 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
         rows={1}
         aria-label="消息"
         value={text}
-        placeholder={readOnly ? "终端正在控制；发送会自动接管" : idle ? "输入消息" : "正在工作，现在发送会排队"}
+        placeholder={readOnly ? (readOnly.terminal ? "给原终端发消息" : "当前会话只能查看") : idle ? "输入消息" : "正在工作，现在发送会排队"}
         onInput={(e) => setText(e.currentTarget.value)}
         onKeyDown={onKeyDown}
         onPaste={paste}
       />
-      <button onClick={send} disabled={!canSend}>{draft.sending.value ? "发送中…" : queueing ? "排队" : "发送"}</button>
-      {!idle && <button class="ghost" onClick={() => run(() => net.interrupt(agentId, sid))}>中断</button>}
+      <button onClick={send} disabled={!canSend}>{draft.sending.value ? "发送中…" : readOnly?.terminal ? "发给终端" : queueing ? "排队" : "发送"}</button>
+      {!idle && !readOnly && <button class="ghost" onClick={() => run(() => net.interrupt(agentId, sid))}>中断</button>}
     </div>
   );
 }

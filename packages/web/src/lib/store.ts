@@ -143,7 +143,7 @@ export function createStore() {
 
   /** Changes only with what session lists show, not with every streamed event: lists subscribe to this and `peek()` sessions. */
   const sessionsListKey = computed(() => Object.values(sessions.value)
-    .map((s) => [s.agentId, s.sid, s.state, s.automation, sessionTitle(s), s.updatedAt, s.projectId, s.botId, s.cwd, s.harness, s.resumeId, s.model, s.effort, s.approval].join("\u0000"))
+    .map((s) => [s.agentId, s.sid, s.state, s.automation, sessionTitle(s), s.updatedAt, s.projectId, s.botId, s.cwd, s.harness, s.resumeId, s.model, s.effort, s.approval, !!s.readOnly].join("\u0000"))
     .join("\u0001"));
 
   // desktop UI state: tabs are kept per computer, the signals below show the active computer's

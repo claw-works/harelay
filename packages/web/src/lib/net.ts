@@ -1,7 +1,7 @@
 import { effect } from "@preact/signals-core";
 import {
   FILE_PREVIEW_CHUNK_BYTES, MAX_FILE_PREVIEW_BYTES, PeerCrypto, RelayClient, deviceIdOf, publicKeyOf, sodium,
-  type AgentToPhone, type ApprovalLevel, type ChatImage, type Decision, type DeviceId, type ErrorCode, type Identity, type Index, type ModelInfo, type PairPayload, type PhoneToAgent, type WsRoot,
+  type AgentToPhone, type TerminalTarget, type ApprovalLevel, type ChatImage, type Decision, type DeviceId, type ErrorCode, type Identity, type Index, type ModelInfo, type PairPayload, type PhoneToAgent, type WsRoot,
 } from "@harelay/protocol";
 import { tabKey } from "./desktop";
 import { decodeFilePreview, type FilePreview } from "./file-preview";
@@ -441,15 +441,15 @@ export class Net {
       throw e;
     } finally { this.store.clearWaking(agentId, sid); } // the agent answers once the harness is up
   }
-  async enqueue(agentId: DeviceId, sid: string, id: string, text: string, images: ChatImage[], files?: string[]) {
-    const msg: Req = { t: "enqueue", sid, id, text, images, ...(files?.length && {files}) };
+  async enqueue(agentId: DeviceId, sid: string, id: string, text: string, images: ChatImage[], files?: string[], terminal?: TerminalTarget) {
+    const msg: Req = { t: "enqueue", sid, id, text, images, ...(files?.length && {files}), ...(terminal && {terminal}) };
     if (new TextEncoder().encode(JSON.stringify(msg)).length > 750 * 1024)
       throw new RequestError("too_large", "消息超出大小限制");
     await this.request(agentId, msg);
     this.onIndexChanged(agentId);
   }
-  async editQueue(agentId: DeviceId, sid: string, id: string, retry: boolean) {
-    await this.request(agentId, { t: "queue_edit", sid, id, retry });
+  async editQueue(agentId: DeviceId, sid: string, id: string, retry: boolean, terminal?: TerminalTarget) {
+    await this.request(agentId, { t: "queue_edit", sid, id, retry, ...(terminal && {terminal}) });
     this.onIndexChanged(agentId);
   }
   async interrupt(agentId: DeviceId, sid: string) { await this.request(agentId, { t: "interrupt", sid }); }
@@ -459,18 +459,6 @@ export class Net {
   }
   /** The agent closes the harness; the session stays listed as dormant. */
   async closeSession(agentId: DeviceId, sid: string) { await this.request(agentId, { t: "close_session", sid }); }
-
-  /** Harelay takes control from the terminal Claude (which keeps running, told to stay read-only), then reloads. */
-  async takeover(agentId: DeviceId, sid: string) {
-    await this.request(agentId, { t: "takeover", sid });
-    await this.resyncControl(agentId, sid);
-  }
-
-  /** Gives control back to the terminal Claude; harelay's own process goes dormant and the view turns read-only. */
-  async handback(agentId: DeviceId, sid: string) {
-    await this.request(agentId, { t: "handback", sid });
-    await this.resyncControl(agentId, sid);
-  }
 
   /** The transcript source switches between the native file (read-only) and the live ring: reload from scratch. */
   private async resyncControl(agentId: DeviceId, sid: string) {
