@@ -1,6 +1,7 @@
 import { INBOX_IMAGE_CHUNK_BYTES, MAX_INBOX_IMAGE_BYTES, type InboxImage } from "@harelay/protocol";
 import { useEffect, useState } from "preact/hooks";
 import { getNet } from "../app";
+import { ZoomPicture } from "./ZoomPicture";
 
 interface Props {
   agentId: string;
@@ -45,8 +46,7 @@ export function InboxImages({ images, ...props }: Props & { images: InboxImage[]
 function InboxPicture({ agentId, resultId, image, online }: Props & { image: InboxImage }) {
   const [src, setSrc] = useState(""),
     [error, setError] = useState("");
-  const [attempt, setAttempt] = useState(0),
-    [zoom, setZoom] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (src || !online || !image.available) return;
     let active = true;
@@ -89,15 +89,7 @@ function InboxPicture({ agentId, resultId, image, online }: Props & { image: Inb
   return (
     <figure>
       {src && !error ? (
-        <button
-          type="button"
-          class={`inbox-picture ${zoom ? "zoom" : ""}`}
-          aria-label={zoom ? "适应宽度" : "查看原始尺寸"}
-          aria-pressed={zoom}
-          onClick={() => setZoom(!zoom)}
-        >
-          <img src={src} alt={image.caption || image.name} onError={() => setError("浏览器无法解码这张图片")} />
-        </button>
+        <ZoomPicture src={src} alt={image.caption || image.name} onError={() => setError("浏览器无法解码这张图片")} />
       ) : (
         <div class="inbox-image-status" role="status">
           {error ||
