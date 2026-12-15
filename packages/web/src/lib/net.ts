@@ -460,6 +460,25 @@ export class Net {
   /** The agent closes the harness; the session stays listed as dormant. */
   async closeSession(agentId: DeviceId, sid: string) { await this.request(agentId, { t: "close_session", sid }); }
 
+  /** Harelay takes control from the terminal Claude (which keeps running, told to stay read-only), then reloads. */
+  async takeover(agentId: DeviceId, sid: string) {
+    await this.request(agentId, { t: "takeover", sid });
+    await this.resyncControl(agentId, sid);
+  }
+
+  /** Gives control back to the terminal Claude; harelay's own process goes dormant and the view turns read-only. */
+  async handback(agentId: DeviceId, sid: string) {
+    await this.request(agentId, { t: "handback", sid });
+    await this.resyncControl(agentId, sid);
+  }
+
+  /** The transcript source switches between the native file (read-only) and the live ring: reload from scratch. */
+  private async resyncControl(agentId: DeviceId, sid: string) {
+    if (!this.transcripts.has(sessionKey(agentId, sid))) return;
+    this.store.releaseTranscript(sessionKey(agentId, sid));
+    await this.sync(agentId, sid);
+  }
+
   async sync(agentId: DeviceId, sid: string, newestSeq = 0): Promise<void> {
     const k = sessionKey(agentId, sid);
     if (!this.transcripts.has(k) || this.syncing.has(k)) return;
@@ -648,6 +667,12 @@ export class Net {
       return;
     }
     if (m.t === "index_changed") return this.onIndexChanged(from);
+    if (m.t === "control" && typeof m.sid === "string") {
+      const before = this.store.sessions.value[sessionKey(from, m.sid)]?.readOnly;
+      this.store.applyControl(from, m);
+      if (!!before !== !!m.readOnly) void this.resyncControl(from, m.sid).catch(() => {});
+      return;
+    }
     if (m.t === "event") {
       if (!this.transcripts.has(sessionKey(from, m.sid))) {
         if (m.ev?.k === "session_state") this.onIndexChanged(from);

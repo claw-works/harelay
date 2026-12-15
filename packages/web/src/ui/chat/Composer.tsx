@@ -162,6 +162,8 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
   const idle = s.state === "idle" || s.state === "dormant";
   // while a turn runs, or others wait before it, a message joins the queue
   const queueing = !idle || queued.length > 0 || remote.length > 0;
+  const readOnly = s.readOnly;
+  // Sending to a terminal-driven session takes it over (after the terminal's running turn, if any).
   const canSend = !uploads.busy && (!files.length || !!a.libraryLimit) && !draft.preparing.value && !draft.sending.value && (!!text.trim() || images.length > 0 || files.length > 0) && (a.reachable || (!a.workerQueue && queueing));
   const send = async () => {
     const t = text.trim();
@@ -199,6 +201,17 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
       {files.length>0 && <div class="lib-chips" aria-label="待发送的文件">{files.map(f=><button key={f.id} type="button" class="ghost" title={"移除 "+f.name}
         disabled={draft.sending.value} onClick={()=>setFiles(files.filter(x=>x.id!==f.id))}>{f.name} · {fileSize(f.size)} ×</button>)}</div>}
       {uploads.note && <div class="lib-chips sub" role="status">{uploads.note}{uploads.retry && <button type="button" onClick={uploads.retry}>重试上传</button>}</div>}
+      {readOnly && <div class="control-banner" role="status">
+        <span>{s.waitingForTerminal
+          ? (s.waitingForTerminal.stillBusy ? "排队中：终端这一轮还没结束（仍在忙）" : "排队中：等终端这一轮结束")
+          : <>{readOnly.by === "terminal" ? "终端" : readOnly.by} Claude（PID {readOnly.pid}）正在控制 · 发送会自动接管</>}</span>
+        {s.waitingForTerminal && <button type="button" class="ghost" disabled={!a.reachable} onClick={() => run(() => net.interrupt(agentId, sid))}>取消排队</button>}
+        <button type="button" class="ghost" title="立即取得控制权，不等终端这一轮结束；不会中断终端" disabled={!a.reachable} onClick={() => run(() => net.takeover(agentId, sid))}>强制接管</button>
+      </div>}
+      {!readOnly && s.leased && <div class="control-banner sub" role="status">
+        <span>{s.interjecting ? "harelay 正在插播 · 终端的子代理仍在运行，这一轮结束后自动交还终端" : "harelay 正在控制 · 终端里有人输入会自动交还"}</span>
+        <button type="button" class="ghost" disabled={!a.reachable || !idle} onClick={() => run(() => net.handback(agentId, sid))}>交还终端</button>
+      </div>}
       {workerQueue}
       {queued.length > 0 && (
         <div class="queue" role="group" aria-label="排队的消息">
@@ -237,7 +250,7 @@ export function Composer(props: { agentId: string; sid: string; enterToSend?: bo
         rows={1}
         aria-label="消息"
         value={text}
-        placeholder={idle ? "输入消息" : "正在工作，现在发送会排队"}
+        placeholder={readOnly ? "终端正在控制；发送会自动接管" : idle ? "输入消息" : "正在工作，现在发送会排队"}
         onInput={(e) => setText(e.currentTarget.value)}
         onKeyDown={onKeyDown}
         onPaste={paste}
