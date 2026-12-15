@@ -4,7 +4,7 @@ import { GroupPage } from "./Groups";
 import { CreateGroup } from "./GroupMembers";
 import { HistorySearchPage } from "./HistorySearch";
 import { match, path, projectFiles } from "../router";
-import { MobileProjectFiles } from "./MobileProjectFiles";
+import { WorkspaceFiles } from "./WorkspaceFiles";
 import { rootKey } from "../lib/desktop";
 import { DesktopApp } from "./desktop/DesktopApp";
 import { wide } from "./desktop/state";
@@ -16,7 +16,7 @@ import { Session } from "./Session";
 
 export function App() {
   const files = projectFiles.value;
-  return <><Page />{files && <MobileProjectFiles key={files.agentId + "/" + rootKey(files.root)} {...files} />}</>;
+  return <><Page />{files && <WorkspaceFiles key={files.agentId + "/" + rootKey(files.root)} {...files} />}</>;
 }
 
 function Page() {

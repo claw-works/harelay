@@ -56,6 +56,7 @@ function projectMenu(a: AgentView, p: Project, touch: boolean): MenuItem[] {
 }
 function botMenu(a: AgentView, b: Bot): MenuItem[] {
   return [
+    { label: "Bot 文件", onSelect: () => openProjectFiles(a.id, { bot: b.id }) },
     { label: "在家目录新建会话", onSelect: () => { dialog.value = { kind: "new", agentId: a.id, target: `b:${b.id}` }; } },
     { label: "编辑", onSelect: () => { dialog.value = { kind: "bot", agentId: a.id, bot: b }; } },
     "sep",
@@ -117,7 +118,7 @@ export function BotRow(props: { a: AgentView; bot: Bot; active: boolean; alert: 
       {!props.showAgent && <span class="meta">{b.harness}</span>}
     </button>
   );
-  return touch ? <div class="dk-prow">{row}<More title={b.name} items={items} touch /></div> : row;
+  return <div class="dk-prow">{row}<More title={b.name} items={items} touch={touch} /></div>;
 }
 
 export function useRelativeTimes() {

@@ -1,6 +1,7 @@
 import { effect } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { store } from "../../app";
+import { projectFiles } from "../../router";
 import { rootKey, shortcut, tabKey, workspaceRoot } from "../../lib/desktop";
 import { LibraryWorkspace } from "../library/Workspace";
 import { Banner } from "../parts";
@@ -56,7 +57,7 @@ export function DesktopApp({ all }: { all: boolean }) {
       const t = e.target;
       const editable = t instanceof HTMLElement && (t.isContentEditable || t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement);
       const sc = shortcut(e, IS_MAC && editable);
-      if (!sc || dialog.value) return;
+      if (!sc || dialog.value || projectFiles.peek()) return;
       e.preventDefault();
       if (sc === "search") { showSide(true); setTimeout(() => document.getElementById("dk-search")?.focus()); } // after the sidebar shows
       else if (sc === "new") dialog.value = { kind: "new" };

@@ -8,7 +8,7 @@ import { FilePane } from "./desktop/workspace/FilePane";
 import { FileTree } from "./desktop/workspace/FileTree";
 import { expanded, gitKey, rootName, showHidden, treeEpoch } from "./desktop/workspace/state";
 
-export function MobileProjectFiles({ agentId, root, file }: ProjectFilesView) {
+export function WorkspaceFiles({ agentId, root, file }: ProjectFilesView) {
   const dialog = useRef<HTMLDialogElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const selectedRow = useRef<HTMLElement | null>(null);
@@ -38,7 +38,7 @@ export function MobileProjectFiles({ agentId, root, file }: ProjectFilesView) {
     else selectedRow.current?.focus({ preventScroll: true });
   }, [file]);
 
-  return <dialog ref={dialog} class="mobile-project-files" aria-labelledby="project-files-title"
+  return <dialog ref={dialog} class="workspace-files" aria-labelledby="project-files-title"
     onCancel={e => { e.preventDefault(); history.back(); }}>
     <header class="project-files-heading">
       <button class="dk-icon" ref={back} aria-label={file ? "返回文件树" : "返回"} onClick={() => history.back()}>

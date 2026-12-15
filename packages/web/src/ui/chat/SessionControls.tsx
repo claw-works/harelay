@@ -123,9 +123,8 @@ export function SessionControls(props: { agentId: string; sid: string; mobile?: 
           <LevelSelect value={sending?.approval ?? s.approval ?? "normal"} disabled={off} onChange={(approval) => void update({ approval })} />
         </label>
         </>}
-        {props.mobile && root && <button class="ghost" onClick={() => { setOpen(false); openProjectFiles(agentId, root); }}>
-          {project ? "项目文件" : "Bot 文件"}
-        </button>}
+        {props.mobile && project && <button class="ghost" onClick={() => { setOpen(false); openProjectFiles(agentId, { project }); }}>项目文件</button>}
+        {s.botId && <button class="ghost" onClick={() => { setOpen(false); openProjectFiles(agentId, { bot: s.botId! }); }}>Bot 文件</button>}
         {root && <button class="ghost" disabled={off} onClick={() => { setOpen(false); setReview(true); }}>改动</button>}
         {a?.handoff && <button class="ghost" disabled={off} onClick={() => { setOpen(false); setTransfer(true); }}>跨工作机转交</button>}
         {a?.transfers && <button class="ghost" disabled={off} onClick={() => { setOpen(false); transferHistorySession.value = sessionKey(agentId, sid); }}>转交记录</button>}
