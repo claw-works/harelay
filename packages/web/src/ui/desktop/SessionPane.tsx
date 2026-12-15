@@ -33,7 +33,7 @@ export function SessionPane(props: { agentId: string; sid: string; showAgent?: b
         {project?.branch && <span class="mono">· {project.branch}</span>}
         {bot && <span class="dk-crumb-bot"><BotAvatar bot={bot} />{bot.name}</span>}
         <span class="grow" />
-        {s.state !== "idle" && <StateBadge state={s.state} />}
+        {s.state !== "idle" && !(s.readOnly && s.state === "dormant") && <StateBadge state={s.state} />}
       </div>
       <div class="dk-scroll">
         <Transcript agentId={agentId} sid={sid} />

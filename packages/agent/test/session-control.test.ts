@@ -82,3 +82,20 @@ test("shutdown during slow terminal discovery cancels the socket write", async (
   await Bun.sleep(1);
   expect(writes).toBe(0);
 });
+
+test("a terminal reopened after a managed crash becomes the live writer", async () => {
+  const {fake,sm,sid,target} = await setup();
+  fake.foreign = undefined;
+  await sm.send(sid,"crash");
+  for (let i = 0; i < 100 && sm.state(sid) !== "dead"; i++) await Bun.sleep(2);
+  expect(sm.state(sid)).toBe("dead");
+  fake.foreign = target.pid;
+  const view = await sm.sync(sid,0);
+  expect(view.readOnly?.terminal).toEqual(target);
+  expect(sm.state(sid)).toBe("dormant");
+  const sent = sm.sendTerminal(sid,target,"in the reopened terminal","new");
+  await Bun.sleep(5);
+  fake.ack("new");
+  await sent;
+  expect(fake.started).toHaveLength(1);
+});

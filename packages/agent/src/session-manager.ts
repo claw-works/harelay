@@ -655,7 +655,7 @@ export class SessionManager {
     const l = this.get(sid), rec = this.reg.session(sid)!;
     const owner = await this.refreshControl(sid);
     if (this.sessions.get(sid) !== l) throw new HarelayError("no_session", "会话已关闭");
-    if (owner && l.session && l.state === "idle") await this.toDormant(l);
+    if (owner && l.session && (l.state === "idle" || l.state === "dead")) await this.toDormant(l);
     if (rec.resumeId && !l.session && !this.waking.has(sid) && (owner || this.follows.has(sid) || !l.ring.lastSeq)) {
       if (!this.follows.has(sid) && l.ring.lastSeq) l.epoch = crypto.randomUUID().slice(0,8);
       const f = this.follow(l, rec);

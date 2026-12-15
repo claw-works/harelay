@@ -30,7 +30,7 @@ export function Session(props: { agentId: string; sid: string }) {
     <div class="phone-session" ref={frame}>
       <div class="session-toolbar">
         <Bar title={sessionTitle(s)} back={history.state?.fromAll ? "/all" : `/m/${encodeURIComponent(agentId)}`}>
-          {s.state !== "idle" && <StateBadge state={s.state} />}
+          {s.state !== "idle" && !(s.readOnly && s.state === "dormant") && <StateBadge state={s.state} />}
           <InboxLink compact />
           <SessionControls key={sid} agentId={agentId} sid={sid} />
         </Bar>
