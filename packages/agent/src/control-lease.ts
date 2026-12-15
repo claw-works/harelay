@@ -2,17 +2,10 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { type ClaudeLiveRecord, isLive } from "./adapters/claude-live";
-import type { ClaudeNotifier } from "./adapters/claude-peer";
+import { isLive } from "./adapters/claude-live";
 import { HarelayError } from "./errors";
 
-/**
- * Which process may drive one Claude conversation. Nothing is ever stopped: harelay refuses to start or send while
- * another live CLI runs the conversation and harelay does not hold the lease; on takeover the terminal is told over
- * Claude Code's cross-session socket to stay read-only (see docs/control-lease.md). The owner is a process — the
- * harelay agent (which owns the CLIs it spawns) or a terminal CLI — never a browser. A lease whose owner process is
- * gone (pid exited or reused) counts as free.
- */
+/** Legacy lease metadata, retained for CLI diagnostics. */
 export interface Lease { owner_pid: number; owner_procStart?: string; by: string; since: number }
 
 const ID = /^[\w.:-]{1,256}$/;
@@ -86,79 +79,8 @@ export function releaseLease(home: string, resumeId: string) {
   rmSync(leasePath(home, resumeId), { force: true });
 }
 
-/**
- * What the other live CLI is told when harelay takes control / gives it back (sid: harelay's session id). Background
- * tasks (background Bash, Monitor) keep running either way; their completions reach the terminal, which only reports
- * them read-only while harelay holds the lease.
- */
-export const TAKEOVER_NOTICE = (sid: string) => `控制权已由 harelay 网页端接管（会话 ${sid}）。请停止修改文件、启动程序或操作角色，只做只读观察，直到收到交还通知，或终端里有人输入新消息（那时控制权自动回到终端）。后台任务（后台 Bash、Monitor 等）可以继续运行，它们的结果只做只读汇报，不要据此修改文件或开始新的操作。`;
-/** 强制接管: the lease stays with harelay; the terminal is asked to stop its subagents first (background tasks may run on). */
-export const FORCE_TAKEOVER_NOTICE = (sid: string) => `控制权已由 harelay 网页端强制接管（会话 ${sid}）。请先用 TaskStop 停止你正在运行的子代理（Agent / Task 工具启动的），再做别的；后台任务（后台 Bash、Monitor 等）不用停，它们的结果只做只读汇报。之后请停止修改文件、启动程序或操作角色，只做只读观察，直到收到交还通知，或终端里有人输入新消息（那时控制权自动回到终端）。`;
-/** Sent while a web message waits for the terminal's running turn: harelay takes over once that turn ends. */
-export const QUEUED_NOTICE = (sid: string) => `harelay 网页端有一条消息在排队（会话 ${sid}）。这一轮结束后控制权交给 harelay：请收尾当前操作，不要开始新的操作。`;
-/**
- * The terminal's main turn is idle but its subagents still run: harelay runs the web turn(s) in between and hands
- * control back by itself. Informational only — the subagents are not asked to change anything.
- */
-export const INTERJECT_NOTICE = (sid: string) => `harelay 网页端插播一轮（会话 ${sid}），完成后自动交还控制权给你。你的子代理照常继续工作。`;
-export const INTERJECT_DONE_NOTICE = (sid: string) => `harelay 网页端的插播已结束（会话 ${sid}），控制权已交还给你，你可以恢复正常工作。`;
-export const HANDBACK_NOTICE = (sid: string) => `harelay 网页端已交还控制权（会话 ${sid}）。你可以恢复正常工作。`;
-
-const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-/** The process that owns harelay's side of a session: a running `harelay start`. */
 export interface AgentProc { pid: number; procStart?: string }
 
-/**
- * Leases the conversation to agent (by "harelay") and tells every CLI in `others` to stay read-only. Fails closed:
- * if a notice can't be delivered the previous lease is put back. false = agent already held it (nothing sent).
- * notice undefined: the others were told already (a queued web message warned them), nothing is sent.
- */
-export async function leaseToHarelay(o: { home: string; resumeId: string; agent: AgentProc; others: ClaudeLiveRecord[]; notifier: ClaudeNotifier; notice?: string }): Promise<boolean> {
-  if (await holdsLease(o.home, o.resumeId, o.agent.pid)) return false;
-  const previous = readLease(o.home, o.resumeId);
-  takeLease(o.home, o.resumeId, o.agent.pid, o.agent.procStart, "harelay");
-  try {
-    if (o.notice !== undefined) for (const r of o.others) await o.notifier.notify(r, o.notice);
-  } catch (e) {
-    if (previous) takeLease(o.home, o.resumeId, previous.owner_pid, previous.owner_procStart, previous.by);
-    else releaseLease(o.home, o.resumeId);
-    throw new HarelayError("internal", `未能通知终端，未接管：${msg(e)}`);
-  }
-  return true;
-}
-
-/** Hands the lease from agent to the only other live CLI (or frees it) and tells them. false = agent did not hold it. */
-export async function leaseToTerminal(o: { home: string; resumeId: string; agent: AgentProc; others: ClaudeLiveRecord[]; notifier: ClaudeNotifier; notice: string }): Promise<boolean> {
-  if (!(await holdsLease(o.home, o.resumeId, o.agent.pid))) return false;
-  if (o.others.length === 1) takeLease(o.home, o.resumeId, o.others[0].pid, o.others[0].procStart, "terminal");
-  else releaseLease(o.home, o.resumeId);
-  // Control is back with the terminal either way; a lost notice only means its model hasn't heard yet.
-  const failed: string[] = [];
-  for (const r of o.others) await o.notifier.notify(r, o.notice).catch((e) => failed.push(msg(e)));
-  if (failed.length) throw new HarelayError("internal", `已交还，但未能通知终端：${failed.join("; ")}`);
-  return true;
-}
-
-/** The terminal CLI among `others` that should get the lease: the only entrypoint "cli" one, else the only one. */
-export function terminalOf(others: ClaudeLiveRecord[]): ClaudeLiveRecord | undefined {
-  const cli = others.filter((r) => r.entrypoint === "cli");
-  return cli.length === 1 ? cli[0] : others.length === 1 ? others[0] : undefined;
-}
-
-/**
- * A human typed into the terminal while agent held the lease: the lease goes to that terminal (or is freed when it
- * can't be told apart), without a notice — the human is there. false = agent did not hold it.
- */
-export async function leaseToTyper(o: { home: string; resumeId: string; agent: AgentProc; others: ClaudeLiveRecord[] }): Promise<boolean> {
-  if (!(await holdsLease(o.home, o.resumeId, o.agent.pid))) return false;
-  const t = terminalOf(o.others);
-  if (t) takeLease(o.home, o.resumeId, t.pid, t.procStart, "terminal");
-  else releaseLease(o.home, o.resumeId);
-  return true;
-}
-
-/** ppid of pid on Linux; undefined elsewhere or when it can't be read. */
 export function parentOf(pid: number): number | undefined {
   if (process.platform !== "linux") return undefined;
   try {

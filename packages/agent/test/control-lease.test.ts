@@ -89,31 +89,18 @@ function recorder() {
   return n;
 }
 
-test.skipIf(!linux)("ClaudeAdapter control: terminal owns it until takeover; takeover is idempotent and fails closed; handback returns it", async () => {
-  const home = tmp("harelay-lease-"), dir = tmp("harelay-cc-"), notifier = recorder();
-  const a = new ClaudeAdapter({ leaseHome: home, sessionsDir: dir, notifier });
-  expect(await a.controlOwner(RID)).toBeUndefined(); // nobody else: free
-  const t = terminal(dir);
-  expect(await a.controlOwner(RID)).toMatchObject({ pid: t.pid, by: "terminal", entrypoint: "cli" });
-
-  notifier.fail = true;
-  takeLease(home, RID, t.pid, procStartOf(t.pid), "terminal");
-  await expect(a.takeControl(RID, "taken")).rejects.toThrow("未接管");
-  expect(readLease(home, RID)).toMatchObject({ owner_pid: t.pid, by: "terminal" }); // old lease restored
-  expect(await a.controlOwner(RID)).toMatchObject({ pid: t.pid, by: "terminal" });
-
-  notifier.fail = false;
-  expect(await a.takeControl(RID, "taken")).toBe(true);
-  expect(await a.takeControl(RID, "taken")).toBe(false); // second client: no second notice
-  expect(notifier.sent).toEqual([{ pid: t.pid, text: "taken" }]);
-  expect(await a.controlOwner(RID)).toBeUndefined();
-  expect(await a.holdsControl(RID)).toBe(true);
-
-  expect(await a.releaseControl(RID, "back")).toBe(true);
-  expect(await a.releaseControl(RID, "back")).toBe(false);
-  expect(notifier.sent.at(-1)).toEqual({ pid: t.pid, text: "back" });
-  expect(readLease(home, RID)).toMatchObject({ owner_pid: t.pid, by: "terminal" });
-  expect(await a.controlOwner(RID)).toMatchObject({ pid: t.pid });
+test.skipIf(!linux)("only one matching terminal accepts browser messages, including while busy", async () => {
+  const dir = tmp("harelay-cc-"), notifier = recorder();
+  const adapter = new ClaudeAdapter({ sessionsDir: dir, notifier });
+  const process = terminal(dir, RID, { startedAt: 123, messagingSocketPath: "/fixture.sock", status: "busy" });
+  const target = {pid: process.pid, startedAt: 123};
+  expect((await adapter.controlOwner(RID))?.terminal).toEqual(target);
+  await adapter.sendTerminal(RID, target, "hello", "first");
+  await expect(adapter.sendTerminal(RID, {...target, startedAt: 124}, "wrong generation", "second")).rejects.toThrow("更换");
+  terminal(dir);
+  expect((await adapter.controlOwner(RID))?.terminal).toBeUndefined();
+  await expect(adapter.sendTerminal(RID, target, "ambiguous", "third")).rejects.toThrow();
+  expect(notifier.sent).toHaveLength(1);
 });
 
 /** A query that never yields: enough for ClaudeAdapter.start to build a session. */
@@ -124,15 +111,14 @@ const idleQuery = () => {
   return q;
 };
 
-test.skipIf(!linux)("ClaudeAdapter.start refuses a live terminal's session unless this agent holds the lease", async () => {
+test.skipIf(!linux)("ClaudeAdapter.start refuses a live terminal's session even if this agent holds a legacy lease", async () => {
   const home = tmp("harelay-lease-"), dir = tmp("harelay-cc-");
-  const a = new ClaudeAdapter({ leaseHome: home, sessionsDir: dir, notifier: recorder() },
+  const a = new ClaudeAdapter({ sessionsDir: dir, notifier: recorder() },
     { query: idleQuery as any, listSessions: (async () => []) as any, getSessionMessages: (async () => []) as any });
   terminal(dir);
   await expect(a.start({ cwd: tmpdir(), resumeId: RID })).rejects.toThrow("其他进程");
-  await a.takeControl(RID, "taken");
-  const s = await a.start({ cwd: tmpdir(), resumeId: RID });
-  await s.close();
+  takeLease(home, RID, process.pid, procStartOf(process.pid), "harelay");
+  await expect(a.start({ cwd: tmpdir(), resumeId: RID })).rejects.toThrow("其他进程");
 });
 
 test.skipIf(process.platform === "win32")("ClaudePeerNotifier speaks Claude Code's socket protocol: auth line, then a user line", async () => {
@@ -154,7 +140,7 @@ test.skipIf(!linux)("harelay lease show / take --pid / release", async () => {
   const home = tmp("harelay-lease-"), lines: string[] = [];
   const out = (s: string) => lines.push(s);
   expect(await runLease(home, ["show", RID], undefined, out, out)).toBe(0);
-  expect(lines[0]).toBe("lease: none (free)");
+  expect(lines[0]).toBe("legacy lease: none");
   expect(await runLease(home, ["take", RID], String(process.pid), out, out)).toBe(0);
   expect(readLease(home, RID)).toMatchObject({ owner_pid: process.pid, by: "terminal", owner_procStart: procStartOf(process.pid) });
   expect(await runLease(home, ["take", RID], String(await exitedPid()), out, out)).toBe(1);
@@ -169,7 +155,7 @@ test.skipIf(!linux)("a CLI in a process group this agent spawned is never a fore
   const child = group.spawn({ command: "sleep", args: ["30"], env: process.env, signal: new AbortController().signal });
   cleanup.push(() => void group.close());
   writeFileSync(join(dir, `${child.pid}.json`), JSON.stringify({ pid: child.pid, sessionId: RID, procStart: procStartOf(child.pid!), entrypoint: "sdk-ts" }));
-  const a = new ClaudeAdapter({ leaseHome: tmp("harelay-lease-"), sessionsDir: dir, notifier: recorder() });
+  const a = new ClaudeAdapter({ sessionsDir: dir, notifier: recorder() });
   expect(await a.controlOwner(RID)).toBeUndefined();
   child.kill("SIGKILL");
   await group.close();
@@ -202,30 +188,11 @@ test.skipIf(!linux)("belongsToAgent: descendants of the agent are its own, other
   expect(belongsToAgent(process.pid, child.pid)).toBe(false);
 });
 
-test.skipIf(!linux)("harelay lease takeover / handback act for the running agent and tell the terminal", async () => {
-  const home = tmp("harelay-lease-"), dir = tmp("harelay-cc-"), notifier = recorder(), lines: string[] = [];
-  const out = (s: string) => lines.push(s);
-  const agent = Bun.spawn(["sleep", "30"]);
-  cleanup.push(() => agent.kill("SIGKILL"));
-  const me = { pid: agent.pid, procStart: procStartOf(agent.pid) };
-  writeFileSync(join(home, "sessions.json"), JSON.stringify([{ id: "hsid-1", harness: "claude", cwd: "/x", title: "t", resumeId: RID, createdAt: 1, updatedAt: 1 }]));
-  const t = terminal(dir);
-  const deps = { notifier, sessionsDir: dir, agents: async () => [me] };
-
-  notifier.fail = true;
-  expect(await runLease(home, ["takeover", RID], undefined, out, out, deps)).toBe(1);
-  expect(readLease(home, RID)).toBeUndefined(); // failed closed
-  notifier.fail = false;
-  expect(await runLease(home, ["takeover", RID], undefined, out, out, deps)).toBe(0);
-  expect(readLease(home, RID)).toMatchObject({ owner_pid: agent.pid, owner_procStart: me.procStart, by: "harelay" });
-  expect(notifier.sent).toEqual([{ pid: t.pid, text: expect.stringContaining("会话 hsid-1") }]);
-  expect(await runLease(home, ["takeover", RID], undefined, out, out, deps)).toBe(0);
-  expect(notifier.sent).toHaveLength(1);
-
-  expect(await runLease(home, ["handback", RID], undefined, out, out, deps)).toBe(0);
-  expect(readLease(home, RID)).toMatchObject({ owner_pid: t.pid, by: "terminal" });
-  expect(notifier.sent.at(-1)!.text).toContain("交还");
-  expect(await runLease(home, ["handback", RID], undefined, out, out, deps)).toBe(0);
-  expect(notifier.sent).toHaveLength(2);
-  expect(await runLease(home, ["takeover", RID], undefined, out, out, { ...deps, agents: async () => [] })).toBe(1);
+test.skipIf(!linux)("even --force cannot take a live terminal away from its process", async () => {
+  const home = tmp("harelay-lease-"), dir = tmp("harelay-cc-");
+  terminal(dir);
+  const out = () => {};
+  expect(await runLease(home, ["takeover", RID, "--force"], undefined, out, out, {sessionsDir: dir})).toBe(1);
+  expect(readLease(home, RID)).toBeUndefined();
+  expect(await runLease(home, ["handback", RID], undefined, out, out, {sessionsDir: dir})).toBe(0);
 });

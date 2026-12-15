@@ -1,6 +1,7 @@
 import { imagePreviews } from "@harelay/protocol";
 import type { SDKMessage, SessionMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { ApprovalKind, HarnessEvent } from "@harelay/protocol";
+import { webMessageText } from "./claude-transcript";
 import { insideProject } from "../paths";
 
 // SDK payloads are untrusted at runtime, so blocks are read loosely and every string goes through String().
@@ -57,6 +58,8 @@ export function mapHistoryMessage(sm: SessionMessage): HarnessEvent[] {
   if (sm.type === "assistant") return assistant(sm.message);
   if (sm.type !== "user") return [];
   const content = (sm.message as { content?: unknown } | null)?.content;
+  const web = webMessageText(content);
+  if (web !== undefined) return [{ k: "user_text", text: web }];
   if (typeof content === "string") return [{ k: "user_text", text: content }];
   const text = blocks(sm.message).filter((b) => b.type === "text").map((b) => String(b.text)).join("\n");
   const images = blocks(sm.message).filter((b) => b.type === "image").map(() => ({}));

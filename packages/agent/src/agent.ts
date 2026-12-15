@@ -4,7 +4,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   PeerCrypto, RelayClient,
-  type AgentToPhone, type Bot, type DeviceId, type Identity, type LibraryFile, type Index, type IndexSession, type PhoneToAgent, type Project, type Transfer, type TransferReceipt,
+  type TerminalTarget, type AgentToPhone, type Bot, type DeviceId, type Identity, type LibraryFile, type Index, type IndexSession, type PhoneToAgent, type Project, type Transfer, type TransferReceipt,
 } from "@harelay/protocol";
 import type { HarnessAdapter } from "./adapters/types";
 import { HarelayError } from "./errors";
@@ -72,6 +72,8 @@ export class Agent {
       onAttention: notice => {
         if (notice.kind !== "failure" || !this.registry.session(notice.sid)?.automation) this.push.notify(notice);
       },
+      pendingReceipts: sid => this.queue.pendingReceipts(sid),
+      onTerminalReceipt: (sid,id) => this.queue?.confirmTerminal(sid,id),
       onArchive: sid => { this.groups?.record(sid,{k:"turn_end",status:"interrupted"}); this.queue.discardSession(sid); this.scheduler.archive(sid); },
       onRecord: (sid,ev) => { this.groups?.record(sid,ev); this.queue.transfers.record(sid,ev); this.scheduler.record(sid,ev); this.history.record(sid,ev); },
       onStateChange: sid => { this.indexChanged(); this.queue.schedule(sid); },
@@ -81,6 +83,8 @@ export class Agent {
       () => this.tasksChanged(), sid => { this.indexChanged(); this.push.notify({kind:"automation", sid}); });
     this.queue = new MessageQueue(home, {
       state: sid => this.sessions.state(sid), paired: id => this.isPeer(id),
+      recoverTerminal: sid => { void this.sessions.recoverTerminal(sid).catch(e => this.log(String(e))); },
+      sendTerminal: (sid,target,text,id) => this.sessions.sendTerminal(sid,target,text,id),
       send: (sid,text,images,onDispatch) => this.sessions.send(sid,text,images,onDispatch), changed: () => this.indexChanged(),
     }, this.config.libraryMaxBytes);
     this.groups = new GroupService({
@@ -123,6 +127,7 @@ export class Agent {
   private async shutdown(): Promise<void> {
     clearTimeout(this.indexTimer);
     this.indexTimer = undefined;
+    this.sessions.stopTerminalDelivery();
     await this.groups.stop();
     this.relay.stop();
     await this.scheduler.stop();
@@ -317,6 +322,25 @@ export class Agent {
   private librarySource(file: LibraryFile) {
     const src = file.sid && this.registry.session(file.sid);
     if (src) { file.sourceTitle = src.title; file.sourceArchived = src.archived; file.task = src.automation; }
+  }
+
+  private async browserTarget(sid: string, expected?: TerminalTarget) {
+    if (expected !== undefined) {
+      if (!Number.isSafeInteger(expected?.pid) || expected.pid <= 0 || !Number.isSafeInteger(expected.startedAt) || expected.startedAt <= 0)
+        throw new HarelayError("bad_request", "终端标识无效");
+      return {pid: expected.pid, startedAt: expected.startedAt};
+    }
+    const owner = await this.sessions.terminalOwner(sid);
+    if (owner && !owner.terminal) throw new HarelayError("read_only", owner.reason ?? "当前会话只能查看");
+    return owner?.terminal;
+  }
+
+  /** Older clients use direct send rather than the durable queue. Pin the same terminal for that request too. */
+  private async browserSend(sid: string, text: string, images: Parameters<SessionManager["send"]>[2] = []) {
+    const target = await this.browserTarget(sid);
+    if (!target) return this.sessions.send(sid,text,images);
+    if (typeof text !== "string" || !text.trim() || images.length) throw new HarelayError("bad_request", "终端消息需要文字，图片请作为文件附件发送");
+    return this.sessions.sendTerminal(sid,target,text,crypto.randomUUID());
   }
 
   private async handle(from: DeviceId, m: PhoneToAgent): Promise<void> {
@@ -576,24 +600,25 @@ export class Agent {
         if (!Array.isArray(images) || images.length > MAX_IMAGES_PER_MESSAGE || !images.every(isChatImage))
           throw new HarelayError("bad_request", "图片数量、格式或大小无效");
         this.registry.flush(); // Persist the session before acknowledging a durable queue entry.
-        this.queue.add(checkId(m.sid), from, m.id, m.text, images, m.files);
+        this.queue.add(checkId(m.sid), from, m.id, m.text, images, m.files, await this.browserTarget(m.sid, m.terminal));
         return reply({ t: "ok", reqId: m.reqId });
       }
       case "queue_edit":
         if (typeof m.retry !== "boolean") throw new HarelayError("bad_request", "无效的队列操作");
-        this.queue.edit(checkId(m.sid), checkId(m.id), m.retry);
+        if (m.retry && this.queue.pendingReceipts(checkId(m.sid)).length) await this.sessions.recoverTerminal(m.sid);
+        this.queue.edit(checkId(m.sid), checkId(m.id), m.retry, m.retry ? await this.browserTarget(m.sid, m.terminal) : undefined);
         return reply({ t: "ok", reqId: m.reqId });
       case "send":
-        await this.sessions.send(m.sid, m.text, [], undefined, { force: m.force === true });
+        await this.browserSend(m.sid, m.text);
         return reply({ t: "ok", reqId: m.reqId });
       case "send_image":
         if (!isChatImage(m.image)) throw new HarelayError("bad_request", "图片格式无效或超过大小限制");
-        await this.sessions.send(m.sid, m.text, [m.image], undefined, { force: m.force === true });
+        await this.browserSend(m.sid, m.text, [m.image]);
         return reply({ t: "ok", reqId: m.reqId });
       case "send_images":
         if (!Array.isArray(m.images) || !m.images.length || m.images.length > MAX_IMAGES_PER_MESSAGE || !m.images.every(isChatImage))
           throw new HarelayError("bad_request", "图片数量、格式或大小无效");
-        await this.sessions.send(m.sid, m.text, m.images, undefined, { force: m.force === true });
+        await this.browserSend(m.sid, m.text, m.images);
         return reply({ t: "ok", reqId: m.reqId });
       case "interrupt":
         await this.sessions.interrupt(m.sid);
@@ -612,10 +637,11 @@ export class Agent {
         await this.sessions.close(m.sid);
         return reply({ t: "ok", reqId: m.reqId });
       case "takeover":
-        await this.sessions.takeover(m.sid);
+        if (await this.sessions.terminalOwner(m.sid)) throw new HarelayError("read_only", "请直接发送到原终端");
+        await this.sessions.wake(m.sid);
         return reply({ t: "ok", reqId: m.reqId });
       case "handback":
-        await this.sessions.handback(m.sid);
+        if (!(await this.sessions.terminalOwner(m.sid))) throw new HarelayError("bad_request", "当前没有活动的外部终端");
         return reply({ t: "ok", reqId: m.reqId });
       case "fs_list":
         return reply({ t: "fs_entries", reqId: m.reqId, ...(await this.workspace.list(m.root, m.path)) });

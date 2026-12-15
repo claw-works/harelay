@@ -1,3 +1,6 @@
+import { createReadStream } from "node:fs";
+import { createInterface } from "node:readline";
+import { StringDecoder } from "node:string_decoder";
 import { open, readdir, stat } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -77,6 +80,7 @@ export interface TranscriptWatch { close(): void }
  */
 export function watchTranscript(o: { locate: () => Promise<string | undefined>; from?: number; onEntry: (entry: Record<string, unknown>) => void; pollMs?: number; onError?: (e: unknown) => void }): TranscriptWatch {
   let path: string | undefined, offset = o.from ?? -1, partial = "", closed = false, busy = false;
+  let decoder = new StringDecoder("utf8");
   const tick = async () => {
     if (busy || closed) return;
     busy = true;
@@ -88,15 +92,15 @@ export function watchTranscript(o: { locate: () => Promise<string | undefined>; 
       }
       const size = await stat(path).then((s) => s.size, () => -1);
       if (size < 0) { path = undefined; return; }
-      if (size < offset) { offset = size; partial = ""; return; }
+      if (size < offset) { offset = size; partial = ""; decoder = new StringDecoder("utf8"); return; }
       if (size === offset) return;
       const fh = await open(path, "r");
       let chunk: string;
       try {
-        const buf = Buffer.alloc(size - offset);
+        const buf = Buffer.alloc(Math.min(size - offset, 512 * 1024));
         const { bytesRead } = await fh.read(buf, 0, buf.length, offset);
         offset += bytesRead;
-        chunk = buf.subarray(0, bytesRead).toString("utf8");
+        chunk = decoder.write(buf.subarray(0, bytesRead));
       } finally { await fh.close(); }
       const lines = (partial + chunk).split("\n");
       partial = lines.pop() ?? "";
@@ -117,4 +121,44 @@ export function watchTranscript(o: { locate: () => Promise<string | undefined>; 
 /** An entry the history view shows (what getSessionMessages returns): a main-chain user or assistant message. */
 export function isChatEntry(e: Record<string, unknown>): boolean {
   return (e.type === "user" || e.type === "assistant") && !e.isMeta && !e.isSidechain && typeof e.uuid === "string";
+}
+
+// The CLI wraps peer text in its own explanatory prompt. A one-line JSON string
+// keeps multiline text and delimiter-like user content intact in live and cold history.
+const WEB_PREFIX = "harelay browser message: ";
+export const webPeerMessage = (body: string) => WEB_PREFIX + JSON.stringify(body);
+
+export function webMessageText(content: unknown): string | undefined {
+  const value = text(content);
+  const prefix = "Another Claude session sent a message:\n" + WEB_PREFIX;
+  if (!value.startsWith(prefix)) return;
+  try {
+    const body = JSON.parse(value.slice(prefix.length).split("\n", 1)[0]);
+    if (typeof body === "string") return body;
+  } catch { /* display unfamiliar native formats verbatim */ }
+}
+
+export function webReceipt(e: Record<string, unknown>): string | undefined {
+  const origin = e.origin as { kind?: string; from?: string; verifiedLocal?: boolean; msg_id?: string } | undefined;
+  if (e.type === "user" && !e.isSidechain && origin?.kind === "peer" && origin.from === "harelay" &&
+      origin.verifiedLocal === true && typeof origin.msg_id === "string") return origin.msg_id;
+}
+
+/** Recover only outstanding receipt IDs from the snapshot preceding the live tail. */
+export async function recoverReceipts(path: string, end: number, sessionId: string, ids: string[], received: (id: string) => void) {
+  if (!ids.length || !end) return;
+  const pending = new Set(ids);
+  const stream = createReadStream(path, {encoding:"utf8", end:end - 1});
+  const lines = createInterface({input:stream, crlfDelay:Infinity});
+  try {
+    for await (const line of lines) {
+      if (!line.includes('"msg_id"')) continue;
+      let row;
+      try { row = JSON.parse(line); } catch { continue; }
+      if (row?.sessionId !== sessionId) continue;
+      const id = webReceipt(row);
+      if (id && pending.delete(id)) received(id);
+      if (!pending.size) break;
+    }
+  } finally { lines.close(); stream.destroy(); }
 }

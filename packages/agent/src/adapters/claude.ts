@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import type {
   CanUseTool, EffortLevel, Options, PermissionMode, PermissionResult, Query, SDKUserMessage, getSessionMessages, listSessions, query,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { ApprovalLevel, ChatImage, ControlOwner, Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
-import { holdsLease, leaseToHarelay, leaseToTerminal, leaseToTyper, liveLease, processGroupOf, procStartOf } from "../control-lease";
+import type { ApprovalLevel, ChatImage, ControlOwner, TerminalTarget, Decision, HarnessEvent, ModelInfo, SessionInfo } from "@harelay/protocol";
+import { processGroupOf } from "../control-lease";
 import { HarelayError, withTimeout } from "../errors";
 import { AsyncQueue } from "../util/async-queue";
 import { childEnv } from "../util/env";
@@ -12,24 +12,20 @@ import { assertClaudeSessionAvailable, claudeSessionsDir, liveClaudeSessions } f
 import { ClaudePeerNotifier, type ClaudeNotifier } from "./claude-peer";
 import { ClaudeProcessGroup, ownsClaudeProcessGroup } from "./claude-process";
 import { claudeKind, mapHistoryMessage, mapSdkMessage } from "./claude-map";
-import { SubagentWatch } from "./claude-subagents";
-import { claudeProjectsDir, findTranscript, isChatEntry, isHumanTurn, watchTranscript } from "./claude-transcript";
-import type { HarnessAdapter, HarnessSession, HarnessStart, SessionConfig, TerminalActivity, TranscriptFollow } from "./types";
+import { claudeProjectsDir, findTranscript, isChatEntry, isHumanTurn, watchTranscript, webPeerMessage, webReceipt, recoverReceipts } from "./claude-transcript";
+import type { HarnessAdapter, HarnessSession, HarnessStart, SessionConfig, TranscriptFollow } from "./types";
 
 export interface ClaudeOptions {
   executable?: string; // config.claude.executable; default: the CLI bundled with the SDK
-  /** HARELAY_HOME; control leases live in <leaseHome>/lease/. Without it harelay can't take over a live session. */
-  leaseHome?: string;
   /** Claude Code's live-process records; default $CLAUDE_CONFIG_DIR/sessions or ~/.claude/sessions. */
   sessionsDir?: string;
-  /** How takeover / handback reach the other live process; default its cross-session socket. */
+  /** How browser messages reach the live terminal; default its cross-session socket. */
   notifier?: ClaudeNotifier;
   /** Claude Code's transcripts; default $CLAUDE_CONFIG_DIR/projects or ~/.claude/projects. */
   projectsDir?: string;
   /** How often a followed transcript is polled for new lines. */
   transcriptPollMs?: number;
-  /** Sidechain rows / subagent transcripts written this recently mean a subagent is still at work (default 20 s). */
-  subagentQuietMs?: number;
+
 }
 export interface ClaudeDeps { query?: typeof query; listSessions?: typeof listSessions; getSessionMessages?: typeof getSessionMessages; modelsTimeoutMs?: number } // test injection
 
@@ -52,11 +48,7 @@ function claudeEffort(value: string): EffortLevel {
 export class ClaudeAdapter implements HarnessAdapter {
   readonly name = "claude";
   private modelList?: Promise<ModelInfo[]>;
-  private subagents: SubagentWatch;
-  constructor(private opts: ClaudeOptions = {}, private deps: ClaudeDeps = {}) {
-    this.subagents = new SubagentWatch(opts.subagentQuietMs);
-  }
-
+  constructor(private opts: ClaudeOptions = {}, private deps: ClaudeDeps = {}) {}
   /** Asked once from a query that never gets a prompt, then cached; a failure is retried next time. */
   models(): Promise<ModelInfo[]> {
     this.modelList ??= (async () => {
@@ -104,59 +96,23 @@ export class ClaudeAdapter implements HarnessAdapter {
     });
   }
 
-  async holdsControl(resumeId: string) {
-    return !!this.opts.leaseHome && await holdsLease(this.opts.leaseHome, resumeId);
-  }
-
   async controlOwner(resumeId: string): Promise<ControlOwner | undefined> {
     const foreign = await this.foreign(resumeId);
-    if (!foreign.length || await this.holdsControl(resumeId)) return undefined;
-    const lease = this.opts.leaseHome ? await liveLease(this.opts.leaseHome, resumeId) : undefined;
-    const r = foreign.find((f) => f.pid === lease?.owner_pid) ?? foreign[0];
-    const leased = lease?.owner_pid === r.pid;
-    return { pid: r.pid, by: leased ? lease.by : "terminal", ...(leased ? { since: lease.since } : {}),
-      ...(typeof r.entrypoint === "string" ? { entrypoint: r.entrypoint.slice(0, 40) } : {}) };
+    if (!foreign.length) return;
+    const r = foreign[0];
+    const available = foreign.length === 1 && r.entrypoint === "cli" && Number.isSafeInteger(r.startedAt) && r.startedAt! > 0 &&
+      typeof r.messagingSocketPath === "string" && r.messagingSocketPath.startsWith("/") && process.platform !== "win32";
+    return { pid: r.pid, by: "terminal", entrypoint: r.entrypoint,
+      ...(available ? {terminal: {pid: r.pid, startedAt: r.startedAt!}} :
+        {reason: foreign.length > 1 ? "同一会话有多个 Claude 进程，请先保留一个终端" : "这个 Claude 进程没有可用的终端消息通道"}) };
   }
 
-  private self() { return { pid: process.pid, procStart: procStartOf(process.pid) }; }
-
-  /** Leases the conversation to this agent and tells the other live CLIs (fails closed); false = already held. */
-  async takeControl(resumeId: string, notice?: string): Promise<boolean> {
-    const home = this.opts.leaseHome;
-    if (!home) throw new HarelayError("bad_request", "这台工作机未启用控制权租约");
-    return leaseToHarelay({ home, resumeId, agent: this.self(), others: await this.foreign(resumeId), notifier: this.notifier, notice });
-  }
-
-  /** Hands the lease to the other live CLI (or frees it) and tells it so. false = this agent did not hold it. */
-  async releaseControl(resumeId: string, notice: string): Promise<boolean> {
-    const home = this.opts.leaseHome;
-    if (!home) return false;
-    return leaseToTerminal({ home, resumeId, agent: this.self(), others: await this.foreign(resumeId), notifier: this.notifier, notice });
-  }
-
-  async notifyControl(resumeId: string, notice: string): Promise<void> {
-    for (const r of await this.foreign(resumeId)) await this.notifier.notify(r, notice);
-  }
-
-  /**
-   * "turn": Claude Code marks its record "busy" while a turn runs (a CLI too old to say so counts as idle); "subagent":
-   * the transcript shows a subagent still at work (see claude-subagents.ts).
-   */
-  async controlBusy(resumeId: string): Promise<TerminalActivity> {
-    const others = await this.foreign(resumeId);
-    if (!others.length) return false;
-    if (others.some((r) => r.status === "busy")) return "turn";
-    const path = await findTranscript(resumeId, others[0].cwd, this.opts.projectsDir ?? claudeProjectsDir());
-    for (const r of others) {
-      if ((await this.subagents.active(path, { since: r.startedAt, entrypoint: r.entrypoint })).length) return "subagent";
-    }
-    return false;
-  }
-
-  async yieldControl(resumeId: string): Promise<boolean> {
-    const home = this.opts.leaseHome;
-    if (!home) return false;
-    return leaseToTyper({ home, resumeId, agent: this.self(), others: await this.foreign(resumeId) });
+  async sendTerminal(resumeId: string, target: TerminalTarget, text: string, messageId: string) {
+    const records = await this.foreign(resumeId);
+    const r = records[0];
+    if (records.length !== 1 || r.entrypoint !== "cli" || r.pid !== target.pid || r.startedAt !== target.startedAt)
+      throw new HarelayError("conflict", "原终端已退出或更换。消息已保留，请确认后重新发送。");
+    await this.notifier.notify(r, webPeerMessage(text), messageId);
   }
 
   /**
@@ -164,12 +120,13 @@ export class ClaudeAdapter implements HarnessAdapter {
    * same way; messages already in the history are skipped by uuid. Assistant text arrives per finished content block:
    * Claude Code writes no partial text to the transcript.
    */
-  async followTranscript(cwd: string, resumeId: string, o: { history: boolean; onEvents: (evs: HarnessEvent[]) => void; onHuman: () => void; onError?: (e: unknown) => void }): Promise<TranscriptFollow> {
+  async followTranscript(cwd: string, resumeId: string, o: { history: boolean; onEvents: (evs: HarnessEvent[]) => void; onHuman: () => void; pendingReceipts?: string[]; onReceipt?: (id: string) => void; onError?: (e: unknown) => void }): Promise<TranscriptFollow> {
     const dir = this.opts.projectsDir ?? claudeProjectsDir();
     const locate = () => findTranscript(resumeId, cwd, dir);
     const path = await locate();
     const from = path ? await stat(path).then((st) => st.size, () => 0) : 0;
     const seen = new Set<string>(), history: HarnessEvent[] = [];
+    if (path && o.pendingReceipts?.length && o.onReceipt) await recoverReceipts(path, from, resumeId, o.pendingReceipts, o.onReceipt);
     if (o.history) {
       for (const m of await (await this.sdk()).getSessionMessages(resumeId, { dir: cwd })) {
         seen.add(m.uuid);
@@ -179,9 +136,12 @@ export class ClaudeAdapter implements HarnessAdapter {
     const watch = watchTranscript({
       locate, from, pollMs: this.opts.transcriptPollMs, onError: o.onError,
       onEntry: (e) => {
-        if (e.sessionId !== resumeId || (typeof e.uuid === "string" && seen.has(e.uuid))) return;
+        if (e.sessionId !== resumeId) return;
+        const receipt = webReceipt(e);
+        if (receipt) o.onReceipt?.(receipt);
+        if (typeof e.uuid === "string" && seen.has(e.uuid)) return;
         if (isHumanTurn(e, resumeId)) o.onHuman();
-        if (!isChatEntry(e)) return;
+        if (!receipt && !isChatEntry(e)) return;
         seen.add(e.uuid as string);
         const evs = mapHistoryMessage({ type: e.type, uuid: e.uuid, session_id: resumeId, message: e.message, parent_tool_use_id: null } as Parameters<typeof mapHistoryMessage>[0]);
         if (evs.length) o.onEvents(evs);
@@ -203,8 +163,7 @@ export class ClaudeAdapter implements HarnessAdapter {
       } catch (e) {
         history.push({ k: "error", message: `could not load Claude history: ${msg(e)}` });
       }
-      // After a takeover the terminal keeps running; it is the lease that makes it read-only.
-      if (!(this.opts.leaseHome && await holdsLease(this.opts.leaseHome, resumeId))) await assertClaudeSessionAvailable(resumeId, this.sessionsDir);
+      await assertClaudeSessionAvailable(resumeId, this.sessionsDir);
     }
     startSignal?.throwIfAborted(); // history may finish after a timed-out resume was retried
     const session = new ClaudeSession(sdk.query, {

@@ -70,3 +70,38 @@ test("archiving during dispatch discards every pending item even if the harness 
     rmSync(dir, { recursive: true });
   }
 });
+
+test("a worker restart reconciles terminal receipts without replaying ambiguous deliveries", async () => {
+  const {Database} = await import("bun:sqlite");
+  const dir = mkdtempSync(join(tmpdir(), "worker-queue-"));
+  const id = crypto.randomUUID(), delivery = crypto.randomUUID(), target = {pid:123, startedAt:42};
+  const recovered: string[] = [], sends: string[] = [];
+  const host = {
+    state: () => "dormant" as const, paired: () => true, changed() {},
+    send: async () => { sends.push("managed"); },
+    sendTerminal: async () => { sends.push("terminal"); },
+    recoverTerminal: (sid: string) => { recovered.push(sid); },
+  };
+  try {
+    const before = new MessageQueue(dir,host);
+    before.add("s","phone",id,"remember this",[],[],target);
+    // The worker was lost after marking dispatch, before recording the native receipt.
+    const db = new Database(join(dir,"queue.sqlite"));
+    db.run("UPDATE messages SET state='sending',delivery=? WHERE id=?",[delivery,id]);
+    db.close();
+    const queue = new MessageQueue(dir,host);
+    queue.start();
+    await Bun.sleep(5);
+    expect(recovered).toEqual(["s"]);
+    expect(queue.entries("s")).toMatchObject([{state:"failed",terminal:true}]);
+    expect(queue.pendingReceipts("s")).toEqual([delivery]);
+    queue.confirmTerminal("different sid",delivery);
+    queue.confirmTerminal("s",crypto.randomUUID());
+    expect(queue.entries("s")).toHaveLength(1);
+    queue.confirmTerminal("s",delivery);
+    queue.add("s","phone",id,"remember this",[],[],target);
+    await queue.stop();
+    expect(queue.entries("s")).toEqual([]);
+    expect(sends).toEqual([]);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});

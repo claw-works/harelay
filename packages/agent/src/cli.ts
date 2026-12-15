@@ -18,12 +18,8 @@ const USAGE = `usage: harelay <command>
   start                                     connect to the relay and serve sessions
   peers                                     list paired devices and their last activity (UTC)
   unpair <id-prefix|name>                   revoke a paired device
-  lease show <claude-session-id>            who controls a Claude conversation (harelay or a terminal)
-  lease take <claude-session-id> [--pid N]  give control to the terminal Claude (default: its only live CLI)
-  lease release <claude-session-id>         clear the lease
-  lease takeover <claude-session-id> [--force]  the running agent takes control; the terminal Claude is told to stay
-                                            read-only (refused while it is mid-turn unless --force; never interrupted)
-  lease handback <claude-session-id>        give control back to the terminal Claude and tell it so
+  lease show <claude-session-id>            list live Claude processes and any legacy lease
+  lease release <claude-session-id>         clear a legacy lease file
 env: HARELAY_HOME (default ~/.harelay)`;
 
 await ready;
@@ -92,7 +88,7 @@ switch (cmd) {
     process.exit(0);
   }
   case "start": {
-    const agent = new Agent(home, buildAdapters(loadConfig(home), process.env, home));
+    const agent = new Agent(home, buildAdapters(loadConfig(home)));
     try { (await import("./control-lease")).writeAgentPid(home); } catch (e) { console.error(`cannot write agent.pid: ${e instanceof Error ? e.message : String(e)}`); }
     console.log(`agent "${agent.config.name}" connecting to ${agent.config.relay} ...`);
     await agent.start().catch(e => die(e.message, 1));

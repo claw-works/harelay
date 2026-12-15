@@ -60,7 +60,7 @@ export interface SessionRecord { nativeDefaultModel?: string; groupMember?: stri
 /** On the wire a session is always identified by `sid`. */
 /** `epoch` names the agent's event ring for the session: fixed for the agent process, new after an agent restart (seqs restart too). */
 export interface HistoryHit { sid: string; id: number; title: string; role: "user" | "assistant"; snippet: string }
-export interface QueueEntry { id: string; text: string; imageCount: number; state: "waiting" | "sending" | "failed"; error: string }
+export interface QueueEntry { terminal?: boolean; id: string; text: string; imageCount: number; state: "waiting" | "sending" | "failed"; error: string }
 export type IndexSession = Omit<SessionRecord, "id"> & { sid: string; queue?: QueueEntry[]; approvals?: { id: string; tool: string; summary: string }[]; state: SessionState; lastSeq: number; epoch: string };
 export interface Index { groups?: {id:string;name:string;pending:number;revision:number}[]; tasks?: TaskSummary[]; results?: TaskReceipt[]; projects: (Project & { branch?: string })[]; bots: Bot[]; sessions: IndexSession[] }
 
@@ -72,8 +72,9 @@ export interface SessionInfo { id: string; title: string; cwd: string; updatedAt
 export type LiveSession = IndexSession;
 export interface PendingApproval { approvalId: string; tool: string; input: unknown; reason?: string; kind?: ApprovalKind; key?: string }
 export interface SeqEvent { seq: number; ev: HarnessEvent }
-/** A live process outside harelay that drives the session's native conversation; harelay only reads it until "takeover". */
-export interface ControlOwner { pid: number; by: string; since?: number; entrypoint?: string }
+/** Identity of a particular terminal incarnation (also works on macOS without /proc). */
+export interface TerminalTarget { pid: number; startedAt: number }
+export interface ControlOwner { terminal?: TerminalTarget; reason?: string; pid: number; by: string; since?: number; entrypoint?: string }
 /** A web message waits for the terminal's running turn to end before harelay takes over; stillBusy: past the cap. */
 export interface TerminalWait { since: number; stillBusy?: boolean }
 
@@ -156,8 +157,8 @@ export type PhoneToAgent = import("./library").LibraryRequest | import("./groups
   | { t: "history_message"; reqId: string; sid: string; id: number; query: string }
   | { t: "handoff_preview"; reqId: string; sid: string }
   | { t: "handoff_start"; reqId: string; sid: string; id: string; harness: string; text: string }
-  | { t: "enqueue"; reqId: string; sid: string; id: string; text: string; files?: string[]; images?: ChatImage[] }
-  | { t: "queue_edit"; reqId: string; sid: string; id: string; retry: boolean }
+  | { t: "enqueue"; terminal?: TerminalTarget; reqId: string; sid: string; id: string; text: string; files?: string[]; images?: ChatImage[] }
+  | { t: "queue_edit"; terminal?: TerminalTarget; reqId: string; sid: string; id: string; retry: boolean }
   // force: take control from a busy terminal at once instead of waiting for its turn (it is not interrupted)
   | { t: "send"; reqId: string; sid: string; text: string; force?: boolean }
   | { t: "send_images"; reqId: string; sid: string; text: string; images: ChatImage[]; force?: boolean }

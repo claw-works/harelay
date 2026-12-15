@@ -7,7 +7,7 @@ import { claudeSessionsDir } from "./claude-live";
 
 /** Tells a live native Claude process something, e.g. that harelay took over control. */
 export interface ClaudeNotifier {
-  notify(target: { pid: number; sessionId: string; messagingSocketPath?: string }, text: string): Promise<void>;
+  notify(target: { pid: number; sessionId: string; messagingSocketPath?: string }, text: string, messageId?: string): Promise<void>;
 }
 
 /**
@@ -21,7 +21,7 @@ export interface ClaudeNotifier {
 export class ClaudePeerNotifier implements ClaudeNotifier {
   constructor(private sessionsDir = claudeSessionsDir(), private timeoutMs = 3000) {}
 
-  async notify(target: { pid: number; sessionId: string; messagingSocketPath?: string }, text: string): Promise<void> {
+  async notify(target: { pid: number; sessionId: string; messagingSocketPath?: string }, text: string, messageId: string = crypto.randomUUID()): Promise<void> {
     const sock = target.messagingSocketPath;
     if (process.platform === "win32" || typeof sock !== "string" || !sock.startsWith("/"))
       throw new HarelayError("internal", `Claude 进程 ${target.pid} 没有公布可用的消息通道，无法通知它`);
@@ -33,7 +33,7 @@ export class ClaudePeerNotifier implements ClaudeNotifier {
     if (typeof token !== "string" || !/^[0-9a-f]{32}$/.test(token)) throw new HarelayError("internal", `Claude 进程 ${target.pid} 的消息密钥无效`);
     const lines = [
       { type: "auth", token },
-      { type: "user", message: { content: text }, session_id: target.sessionId, from: "harelay", msg_id: crypto.randomUUID(), priority: "next" },
+      { type: "user", message: { content: text }, session_id: target.sessionId, from: "harelay", msg_id: messageId, priority: "next" },
     ].map((l) => JSON.stringify(l) + "\n").join("");
     await new Promise<void>((ok, fail) => {
       const s = connect(sock);

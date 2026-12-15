@@ -14,8 +14,7 @@ export const DEFAULT_ACP = { kiro: { command: "kiro-cli", args: ["acp"] } };
 declare const HARELAY_STANDALONE: boolean;
 const standalone = typeof HARELAY_STANDALONE !== "undefined" && HARELAY_STANDALONE;
 
-/** home: HARELAY_HOME, where Claude control leases are kept (omit to disable takeover). */
-export function buildAdapters(config: Config, env: Record<string, string | undefined> = process.env, home?: string): HarnessAdapter[] {
+export function buildAdapters(config: Config, env: Record<string, string | undefined> = process.env): HarnessAdapter[] {
   const acp = { ...DEFAULT_ACP, ...(config.acp ?? {}) };
   for (const n of ["claude", "codex", "fake"]) {
     if (n in acp) throw new Error(`config.acp: "${n}" is a built-in harness name; pick another name`);
@@ -23,9 +22,9 @@ export function buildAdapters(config: Config, env: Record<string, string | undef
   const list: HarnessAdapter[] = [];
   if (standalone) {
     const executable = config.claude?.executable ?? Bun.which("claude");
-    if (executable) list.push(new ClaudeAdapter({ executable, leaseHome: home }));
+    if (executable) list.push(new ClaudeAdapter({ executable }));
   } else {
-    list.push(new ClaudeAdapter({ ...config.claude, leaseHome: home }));
+    list.push(new ClaudeAdapter(config.claude));
   }
   list.push(new CodexAdapter());
   for (const [name, c] of Object.entries(acp)) {
