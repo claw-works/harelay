@@ -1,3 +1,4 @@
+import { botActivities } from "../lib/activity";
 import { GroupSection } from "./Groups";
 import { useState } from "preact/hooks";
 import { store } from "../app";
@@ -19,12 +20,12 @@ export function AllWorkspaces({ agent, touch = false }: { agent: AgentView; touc
   const matches = (...fields: (string | undefined)[]) => !query || fields.some(f => f?.toLowerCase().includes(query));
   const bots = agents.flatMap(a => a.bots.map(bot => ({ agent: a, bot })));
   const mainChats = new Set(bots.filter(({ bot }) => bot.mainSessionId).map(({ agent, bot }) => sessionKey(agent.id, bot.mainSessionId!)));
-  const sessions = workspaceSessions(agents).filter(s => !s.automation);
-  const approvals = new Set(sessions.filter(s => s.botId && s.state === "waiting_approval").map(s => sessionKey(s.agentId, s.botId!)));
+  const sessions = workspaceSessions(agents);
+  const activities = botActivities(sessions, store.waking.value);
   const shownBots = bots.filter(({ agent, bot }) => matches(agent.name, bot.name, bot.harness))
     .sort((x, y) => x.bot.name.localeCompare(y.bot.name) || x.agent.name.localeCompare(y.agent.name));
   const shownSessions = sessions.filter(s => {
-    if (mainChats.has(sessionKey(s.agentId, s.sid))) return false;
+    if (s.automation || mainChats.has(sessionKey(s.agentId, s.sid))) return false;
     if (!query) return true;
     const owner = byId[s.agentId];
     return matches(owner.name, sessionTitle(s), s.harness, s.cwd,
@@ -47,7 +48,7 @@ export function AllWorkspaces({ agent, touch = false }: { agent: AgentView; touc
       <WorkspaceSection name="bots" query={query} count={shownBots.length} addLabel="新建 Bot" onAdd={() => { dialog.value = { kind: "bot" }; }}>
         {shownBots.slice(0, botLimit).map(({ agent: a, bot }) => (
           <BotRow key={sessionKey(a.id, bot.id)} a={a} bot={bot} active={!!bot.mainSessionId && active === sessionKey(a.id, bot.mainSessionId)}
-            alert={approvals.has(sessionKey(a.id, bot.id))} touch={touch} showAgent />
+            activity={activities.get(sessionKey(a.id, bot.id))} touch={touch} showAgent />
         ))}
         {!shownBots.length && <div class="dk-hint">{query ? "没有匹配的 Bot" : waiting ? "正在加载 Bot…" : "暂无 Bot"}</div>}
         {botLimit < shownBots.length && <button class="dk-row show-more" onClick={() => setBotLimit(botLimit + 12)}>显示更多 Bot</button>}

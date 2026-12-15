@@ -1,3 +1,4 @@
+import { SessionDot } from "./ActivityDot";
 import { useViewportFrame } from "./useViewportFrame";
 import { navigate } from "../router";
 import { getNet, run, store } from "../app";
@@ -6,7 +7,7 @@ import { InboxLink } from "./Inbox";
 import { Composer } from "./chat/Composer";
 import { SessionControls } from "./chat/SessionControls";
 import { SessionPlaceholder, Transcript, useSessionSync } from "./chat/Transcript";
-import { Bar, Banner, StateBadge } from "./parts";
+import { Bar, Banner } from "./parts";
 
 export function Session(props: { agentId: string; sid: string }) {
   const { agentId, sid } = props;
@@ -30,7 +31,7 @@ export function Session(props: { agentId: string; sid: string }) {
     <div class="phone-session" ref={frame}>
       <div class="session-toolbar">
         <Bar title={sessionTitle(s)} back={history.state?.fromAll ? "/all" : `/m/${encodeURIComponent(agentId)}`}>
-          {s.state !== "idle" && !(s.readOnly && s.state === "dormant") && <StateBadge state={s.state} />}
+          <SessionDot session={s} />
           <InboxLink compact />
           <SessionControls key={sid} agentId={agentId} sid={sid} mobile />
         </Bar>

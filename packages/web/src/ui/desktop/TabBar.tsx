@@ -3,8 +3,9 @@ import { SessionControls } from "../chat/SessionControls";
 import { useEffect, useRef } from "preact/hooks";
 import { store } from "../../app";
 import { libraryNames, tabKey } from "../../lib/desktop";
-import { baseName, sessionKey, sessionTitle } from "../../lib/store";
-import { Icon, StatusIcon } from "./icons";
+import { baseName, sessionTitle } from "../../lib/store";
+import { SessionDot } from "../ActivityDot";
+import { Icon } from "./icons";
 import { dialog, kbd, listedSession } from "./state";
 import { closeTabSafely, isDirty } from "./workspace/state";
 
@@ -33,7 +34,7 @@ export function TabBar(props: { side: boolean; onToggleSide: () => void; right: 
               onClick={() => store.activateTab(i)}
               onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); closeTabSafely(i); } }}
               onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); store.activateTab(i); } }}>
-              {s && <StatusIcon state={s.state} waking={!!store.waking.value[sessionKey(s.agentId, s.sid)]} />}
+              {s && <SessionDot session={s} />}
               {t.kind !== "session" && <span class="dk-tab-i"><Icon name={t.kind === "library" ? "folder" : t.kind} size={13} /></span>}
               <span class="dk-tab-t">{dirty && <span role="img" aria-label="未保存" title="未保存">● </span>}{title}</span>
               <button class="dk-x" aria-label={`关闭 ${title}`} onClick={(e) => { e.stopPropagation(); closeTabSafely(i); }}><Icon name="close" size={12} /></button>

@@ -214,24 +214,10 @@ main.session { min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; 
 .dk-row.show-more { color: var(--accent); }
 .dk-pdot { width: 8px; height: 8px; border-radius: 3px; flex: none; margin: 0 4px 0 2px; }
 .dk-av { position: relative; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; flex: none; font-size: 12px; line-height: 1; }
-.dk-av .alert { position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 0 2px var(--side); }
 .dk-av.dk-harness { border-radius: 0; object-fit: contain; color: var(--dim); }
 .dk-foot { display: flex; align-items: center; gap: 4px; padding: 8px 6px; border-top: 1px solid var(--line); }
 .dk-machine { flex: 1; min-width: 0; height: 32px; color: var(--text); }
 .dk-machine > svg { color: var(--dim); flex: none; }
-
-/* status icons */
-.dk-st { display: inline-grid; place-items: center; width: 12px; height: 12px; flex: none; }
-.dk-st::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--dim); box-sizing: border-box; }
-.dk-st.idle::before { background: var(--accent); }
-.dk-st.dormant::before { background: color-mix(in srgb, var(--dim) 55%, transparent); }
-.dk-st.dead::before { background: transparent; border: 1.5px solid var(--bad); }
-.dk-st.waiting_approval::before { background: var(--bad); animation: dk-pulse 1.6s ease-out infinite; }
-.dk-st.running::before { width: 10px; height: 10px; background: none; border: 1.5px solid color-mix(in srgb, var(--accent) 22%, transparent);
-  border-top-color: var(--accent); animation: dk-spin .8s linear infinite; }
-@keyframes dk-spin { to { transform: rotate(360deg); } }
-@keyframes dk-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--bad) 70%, transparent); } 70%, 100% { box-shadow: 0 0 0 5px transparent; } }
-@media (prefers-reduced-motion: reduce) { .dk-st::before { animation: none !important; } }
 
 /* main column */
 .dk-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 0; gap: 0; }

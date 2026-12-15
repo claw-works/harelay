@@ -1,4 +1,4 @@
-import type { SessionState, Bot } from "@harelay/protocol";
+import type { Bot } from "@harelay/protocol";
 import claudeIcon from "/harness-icons/claude.svg?url&inline";
 import codexIcon from "/harness-icons/codex.svg?url&inline";
 import piIcon from "/harness-icons/pi.svg?url&inline";
@@ -34,18 +34,10 @@ export function Icon(props: { name: keyof typeof P; size?: number }) {
   );
 }
 
-const STATE_LABEL: Record<SessionState, string> = { idle: "空闲", running: "运行中", waiting_approval: "等待审批", dead: "已结束", dormant: "休眠" };
-
-export function StatusIcon(props: { state: SessionState; waking?: boolean }) {
-  const st = props.waking ? "running" : props.state;
-  return <i class={`dk-st ${st}`} role="img" aria-label={props.waking ? "唤醒中" : STATE_LABEL[props.state] ?? props.state} title={props.waking ? "唤醒中" : STATE_LABEL[props.state]} />;
-}
-
-export function BotAvatar(props: { bot: Bot; alert?: boolean; size?: "lg" }) {
+export function BotAvatar(props: { bot: Bot; size?: "lg" }) {
   return (
     <span class={`dk-av ${props.size ?? ""}`} style={{ background: props.bot.color }} aria-hidden="true">
       {props.bot.avatar}
-      {props.alert && <span class="alert" />}
     </span>
   );
 }

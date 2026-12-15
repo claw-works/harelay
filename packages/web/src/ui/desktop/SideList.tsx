@@ -7,9 +7,11 @@ import { openProjectFiles } from "../../router";
 import { libraryNames, filterSessions, relativeTime, sideGroups } from "../../lib/desktop";
 import { agentReady, baseName, sessionKey, sessionTitle, type AgentView, type SessionView } from "../../lib/store";
 import { Automations } from "../Automations";
+import { activityLabel, botActivities, type Activity } from "../../lib/activity";
+import { ActivityDot, SessionDot } from "../ActivityDot";
 import { agentStatus } from "../parts";
 import { menuOn, More, type MenuItem } from "./ContextMenu";
-import { BotAvatar, HarnessIcon, Icon, StatusIcon } from "./icons";
+import { BotAvatar, HarnessIcon, Icon } from "./icons";
 import { openLibrary } from "../library/navigation";
 import { agentSessions, dialog, listedSession, openSession } from "./state";
 
@@ -90,7 +92,7 @@ export function SessionRow(props: { a: AgentView; s: SessionView; active: boolea
         ? <Source agent={a} detail={project} />
         : project && <span class="meta"> · {project}</span>}</span>
       <span class="time">{relativeTime(s.updatedAt)}</span>
-      <StatusIcon state={s.state} waking={!!store.waking.value[sessionKey(s.agentId, s.sid)]} />
+      <SessionDot session={s} />
     </button>
   );
   return touch ? <div class="dk-prow">{row}<More title={title} items={items} touch /></div> : row;
@@ -100,10 +102,11 @@ function Source({ agent, detail }: { agent: AgentView; detail?: string }) {
   return <small class="meta source">{agent.name}{!agentReady(agent) && ` · ${agentStatus(agent).text}`}{detail && ` · ${detail}`}</small>;
 }
 
-export function BotRow(props: { a: AgentView; bot: Bot; active: boolean; alert: boolean; touch: boolean; showAgent?: boolean }) {
-  const { a, bot: b, touch, alert } = props;
+export function BotRow(props: { a: AgentView; bot: Bot; active: boolean; activity?: Activity; touch: boolean; showAgent?: boolean }) {
+  const { a, bot: b, touch } = props;
   const items = () => botMenu(a, b);
   const offline = !agentReady(a);
+  const state = offline ? "offline" : props.activity ?? "idle";
   const cachedChat = offline && b.mainSessionId ? listedSession(a.id, b.mainSessionId) : undefined;
   const open = async () => {
     const sid = cachedChat?.sid ?? await run(() => getNet().openBot(a.id, b.id));
@@ -112,10 +115,11 @@ export function BotRow(props: { a: AgentView; bot: Bot; active: boolean; alert: 
   const row = (
     <button class={`dk-row ${props.showAgent ? "with-source" : ""} ${props.active ? "on" : ""}`}
       disabled={offline && !cachedChat} onClick={() => void open()} {...menuOn(touch, b.name, items)}
-      aria-label={`${b.name}${props.showAgent ? ` · ${a.name}` : ""}${alert ? "（有待审批）" : ""}`}>
-      <BotAvatar bot={b} alert={alert} />
+      aria-label={`${b.name}${props.showAgent ? ` · ${a.name}` : ""} · ${activityLabel[state]}`}>
+      <BotAvatar bot={b} />
       <span class="name">{b.name}{props.showAgent && <Source agent={a} detail={b.harness} />}</span>
       {!props.showAgent && <span class="meta">{b.harness}</span>}
+      <ActivityDot state={state} />
     </button>
   );
   return <div class="dk-prow">{row}<More title={b.name} items={items} touch={touch} /></div>;
@@ -148,7 +152,9 @@ export function SideList(props: { a: AgentView; activeSid?: string; touch?: bool
   const [shut, setShut] = useState(loadShut);
   useRelativeTimes();
 
-  const all = agentSessions(a).filter(s => !s.automation);
+  const sessions = agentSessions(a);
+  const activities = botActivities(sessions, store.waking.value);
+  const all = sessions.filter(s => !s.automation);
   const query = store.search.value.trim().toLowerCase();
   const searching = !!query;
   const shown = filterSessions(all, { search: store.search.value, projects: a.projects, bots: a.bots });
@@ -213,9 +219,8 @@ export function SideList(props: { a: AgentView; activeSid?: string; touch?: bool
       <WorkspaceSection name="bots" query={query} count={bots.length} addLabel="新建 Bot" onAdd={() => { dialog.value = { kind: "bot" }; }}>
         {!bots.length && <div class="dk-hint">{searching ? "没有匹配的 Bot" : "Bot 是带人设的常驻助手"}</div>}
         {bots.map((b) => {
-          const alert = all.some((s) => s.botId === b.id && s.state === "waiting_approval");
           const main = activeSid !== undefined && activeSid === b.mainSessionId;
-          return <BotRow key={b.id} a={a} bot={b} alert={alert} active={main} touch={touch} />;
+          return <BotRow key={b.id} a={a} bot={b} activity={activities.get(sessionKey(a.id, b.id))} active={main} touch={touch} />;
         })}
       </WorkspaceSection>
 

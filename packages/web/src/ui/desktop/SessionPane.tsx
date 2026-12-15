@@ -3,8 +3,8 @@ import { sessionTitle, type AgentView } from "../../lib/store";
 import { relativeTime } from "../../lib/desktop";
 import { Composer } from "../chat/Composer";
 import { SessionPlaceholder, Transcript, useSessionSync } from "../chat/Transcript";
-import { StateBadge } from "../parts";
-import { BotAvatar, HarnessIcon, StatusIcon } from "./icons";
+import { SessionDot } from "../ActivityDot";
+import { BotAvatar, HarnessIcon } from "./icons";
 import { agentSessions, dialog, kbd, listedSession, openSession } from "./state";
 
 /** Breadcrumb, transcript and composer of one session; mounted per tab, so becoming active syncs it once. */
@@ -33,7 +33,7 @@ export function SessionPane(props: { agentId: string; sid: string; showAgent?: b
         {project?.branch && <span class="mono">· {project.branch}</span>}
         {bot && <span class="dk-crumb-bot"><BotAvatar bot={bot} />{bot.name}</span>}
         <span class="grow" />
-        {s.state !== "idle" && !(s.readOnly && s.state === "dormant") && <StateBadge state={s.state} />}
+        <SessionDot session={s} />
       </div>
       <div class="dk-scroll">
         <Transcript agentId={agentId} sid={sid} />
@@ -64,7 +64,7 @@ export function EmptyPane(props: { agent: AgentView }) {
                 <HarnessIcon harness={s.harness} />
                 <span class="name">{sessionTitle(s)}<span class="meta"> · {s.harness}</span></span>
                 <span class="time">{relativeTime(s.updatedAt)}</span>
-                <StatusIcon state={s.state} />
+                <SessionDot session={s} />
               </button>
             ))}
           </>

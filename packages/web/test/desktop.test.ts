@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { botActivities, isActive, sessionActivity } from "../src/lib/activity";
 import {
   closeTab, filterSessions, groupOf, sideGroups, isHidden, keepTabs, langOf, mayReplace, openTab, parseDiff, poll, relativeTime, replaceTab, shortcut, shouldSend, tabKey, treeChurn, workspaceRoot, type Tab,
 } from "../src/lib/desktop";
@@ -11,6 +12,23 @@ const sv = (sid: string, o: Partial<SessionView> = {}): SessionView => ({
 const projects = [{ id: "p1", name: "Alpha", path: "/a", color: "", createdAt: 1 }, { id: "p2", name: "Beta", path: "/b", color: "", createdAt: 1 }];
 const bots = [{ id: "b1", name: "Helper", avatar: "", color: "", harness: "fake", instructions: "", createdAt: 1 }];
 const o = { projects, bots };
+
+test("bot activity follows its busiest session on its own worker, including a waking chat or automation", () => {
+  const sessions = [
+    sv("main", { botId: "b1" }),
+    sv("project", { botId: "b1", projectId: "p1", state: "running" }),
+    sv("task", { botId: "b1", automation: true, state: "waiting_approval" }),
+    sv("main", { agentId: "B", botId: "b1", state: "dormant" }),
+    sv("idle", { botId: "b2" }),
+    sv("unrelated", { state: "running" }),
+  ];
+  for (const rows of [sessions, [...sessions].reverse()]) {
+    expect(botActivities(rows, {"B/main": true})).toEqual(new Map([["A/b1", "waiting_approval"], ["B/b1", "waking"]]));
+  }
+  expect(botActivities(sessions.filter(s => s.sid !== "task"), {}).get("A/b1")).toBe("running");
+  expect(sessionActivity(sv("old", {state:"dormant"}), false)).toBe("dormant");
+  expect(isActive("offline")).toBe(false);
+});
 
 test("sideGroups: waiting and running on top, idle under their project, the rest under other; bot main chats left out", () => {
   expect(["waiting_approval", "running", "idle", "dormant", "dead"].map((s) => groupOf(s as any))).toEqual(["needs", "running", "idle", "idle", "idle"]);

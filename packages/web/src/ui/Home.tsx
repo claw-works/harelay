@@ -1,3 +1,4 @@
+import { SessionDot } from "./ActivityDot";
 import { WorkspaceSearch } from "./HistorySearch";
 import { InboxLink } from "./Inbox";
 import { useLayoutEffect, useState } from "preact/hooks";
@@ -8,7 +9,7 @@ import { soleAgent } from "../lib/mobile";
 import { pairPath, scanned } from "../lib/pairlink";
 import { useHomeShortcut } from "./HomeShortcut";
 import { QrScanner } from "./QrScanner";
-import { Bar, Banner, Link, StateBadge, agentStatus } from "./parts";
+import { Bar, Banner, Link, agentStatus } from "./parts";
 import { Icon } from "./desktop/icons";
 
 /** Only opening the app at / goes straight in: 添加工作机 in the switcher (or any later visit) lands on this list. */
@@ -102,7 +103,7 @@ export function Home() {
                     <div class="title">{sessionTitle(s)}</div>
                     <div class="sub">{store.agents.value[s.agentId]?.name} · {s.harness}</div>
                   </span>
-                  <StateBadge state={s.state} />
+                  <SessionDot session={s} />
                 </Link>
               ))}
             </div>
