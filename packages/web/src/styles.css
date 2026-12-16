@@ -568,8 +568,6 @@ header.bar .mb-title h1 { flex: 0 1 auto; }
 .library-download small { color:var(--muted); white-space:nowrap }
 .lib-chips { flex-basis:100%; min-width:0 }
 .composer .lib-chips button { height:auto; max-width:100%; white-space:normal; overflow-wrap:anywhere; padding:4px 8px }
-.lib-outputs { margin:10px 0; min-width:0 }
-.lib-outputs summary { cursor:pointer; color:var(--muted) }
 
 .library-crumbs { display:flex; align-items:center; flex-wrap:wrap; margin:8px 0; gap:3px; overflow-wrap:anywhere }
 .library-crumbs button { font-size:13px; padding:3px 6px }

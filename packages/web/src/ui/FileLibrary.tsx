@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { signal } from "@preact/signals";
 import type { LibraryFile, LibraryKind } from "@harelay/protocol";
 import { getNet, run, store } from "../app";
 import { DownloadCard, useFileUploads } from "./LibraryTransfer";
@@ -311,44 +312,52 @@ export function LibraryDialog({
   );
 }
 
-export function SessionOutputs({ agentId, sid, refresh }: { agentId: string; sid: string; refresh: string }) {
-  const a = store.agents.value[agentId];
-  const online = agentReady(a);
+export const sessionOutputs = signal<string | null>(null);
+
+export function SessionOutputsDialog({ agentId, sid, onClose }: { agentId: string; sid: string; onClose: () => void }) {
+  const online = agentReady(store.agents.value[agentId]);
   const [files, setFiles] = useState<LibraryFile[]>([]);
   const [next, setNext] = useState<number>(),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(true),
+    [error, setError] = useState<{ message: string; before?: number }>();
   const generation = useRef(0);
   const load = async (before?: number) => {
     const n = ++generation.current;
     setBusy(true);
+    setError(undefined);
     try {
       const r = await getNet().request(agentId, { t: "library_list", sid, kind: "output", before });
-      if (n === generation.current && r.t === "library_page") {
-        setFiles((old) => (before ? [...old, ...r.files] : r.files));
+      if (r.t !== "library_page") throw Error("工作机未返回会话产出");
+      if (n === generation.current) {
+        setFiles((old) => (before !== undefined ? [...old, ...r.files] : r.files));
         setNext(r.next);
       }
+    } catch (e) {
+      if (n === generation.current) setError({ message: e instanceof Error ? e.message : String(e), before });
     } finally {
       if (n === generation.current) setBusy(false);
     }
   };
   useEffect(() => {
-    if (online && a?.libraryLimit) void load().catch(() => {});
+    if (online) void load();
     return () => {
       generation.current++;
     };
-  }, [sid, agentId, online, a?.libraryLimit, refresh]);
-  if (!files.length) return null;
+  }, [sid, agentId, online]);
   return (
-    <details class="lib-outputs" open>
-      <summary>会话产出</summary>
-      {files.map((f) => (
+    <Dialog title="会话产出" wide onClose={onClose}
+      footer={<button type="button" class="dk-btn ghost" onClick={onClose}>关闭</button>}>
+      {!online ? <p role="status">等待工作机连接…</p> : files.map((f) => (
         <DownloadCard key={f.id} agentId={agentId} file={f} sid={sid} />
       ))}
-      {next !== undefined && (
-        <button class="ghost" disabled={busy} onClick={() => run(() => load(next))}>
+      {online && busy && <p role="status">正在加载会话产出…</p>}
+      {online && !busy && !error && !files.length && <p>这个会话还没有发布文件。</p>}
+      {online && error && <div role="alert">{error.message} <button type="button" class="ghost" onClick={() => void load(error.before)}>重试</button></div>}
+      {online && !error && next !== undefined && (
+        <button type="button" class="ghost" disabled={busy} onClick={() => void load(next)}>
           更多产出
         </button>
       )}
-    </details>
+    </Dialog>
   );
 }

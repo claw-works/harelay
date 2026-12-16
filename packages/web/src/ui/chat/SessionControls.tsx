@@ -1,6 +1,7 @@
 import { createPortal } from "preact/compat";
 import { Review } from "./Review";
 import { Icon } from "../desktop/icons";
+import { SessionOutputsDialog, sessionOutputs } from "../FileLibrary";
 import { openProjectFiles } from "../../router";
 import { preparedTransfer, transferHistorySession } from "../../lib/transfers";
 import { PreparedTransfer, TransferDialog } from "./Transfer";
@@ -83,6 +84,11 @@ export function SessionControls(props: { agentId: string; sid: string; mobile?: 
   const [handoff,setHandoff] = useState(false);
   const [open, setOpen] = useState(false);
   const [review, setReview] = useState(false);
+  const key = sessionKey(agentId, sid);
+  const showOutputs = sessionOutputs.value === key;
+  useEffect(() => () => {
+    if (sessionOutputs.peek() === key) sessionOutputs.value = null;
+  }, [key]);
   const anchor = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -125,12 +131,14 @@ export function SessionControls(props: { agentId: string; sid: string; mobile?: 
         </>}
         {props.mobile && project && <button class="ghost" onClick={() => { setOpen(false); openProjectFiles(agentId, { project }); }}>项目文件</button>}
         {s.botId && <button class="ghost" onClick={() => { setOpen(false); openProjectFiles(agentId, { bot: s.botId! }); }}>Bot 文件</button>}
+        {!!a?.libraryLimit && <button class="ghost" disabled={off} onClick={() => { setOpen(false); sessionOutputs.value = key; }}>会话产出</button>}
         {root && <button class="ghost" disabled={off} onClick={() => { setOpen(false); setReview(true); }}>改动</button>}
         {a?.handoff && <button class="ghost" disabled={off} onClick={() => { setOpen(false); setTransfer(true); }}>跨工作机转交</button>}
         {a?.transfers && <button class="ghost" disabled={off} onClick={() => { setOpen(false); transferHistorySession.value = sessionKey(agentId, sid); }}>转交记录</button>}
         {a?.handoff && <button class="ghost" disabled={off} onClick={() => { setOpen(false); setHandoff(true); }}>交接</button>}
       </div>}
       {review && root && createPortal(<Review session={s} root={root} onClose={() => setReview(false)} />, document.body)}
+      {showOutputs && createPortal(<SessionOutputsDialog key={key} agentId={agentId} sid={sid} onClose={() => { sessionOutputs.value = null; }} />, document.body)}
       {preset && createPortal(<PreparedTransfer session={s} id={preset} onClose={() => { preparedTransfer.value = null; }} />, document.body)}
       {transfer && !preset && createPortal(<TransferDialog session={s} onClose={() => setTransfer(false)} />, document.body)}
       {handoff && createPortal(<Handoff session={s} onClose={() => setHandoff(false)} />, document.body)}

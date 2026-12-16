@@ -1,5 +1,5 @@
 import { splitAttachments } from "@harelay/protocol";
-import { DownloadCard, SessionOutputs } from "../FileLibrary";
+import { DownloadCard, sessionOutputs } from "../FileLibrary";
 import { TransferCards } from "./TransferCards";
 import { approvalFocus } from "../Inbox";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -53,6 +53,9 @@ function ItemView(props: { agentId:string; sid:string; item: Item; pendingIds: S
     }
     case "assistant":
       return <div class="msg assistant"><Markdown text={it.text} /><CopyButton text={it.text} label="复制整条" /></div>;
+    case "output":
+      return it.file ? <DownloadCard agentId={props.agentId} sid={props.sid} file={it.file} />
+        : <button type="button" class="ghost" onClick={() => { sessionOutputs.value = sessionKey(props.agentId, props.sid); }}>查看会话产出</button>;
     case "notice":
       return <div class={`notice ${it.tone}`}>{it.text}</div>;
     case "auto":
@@ -94,7 +97,7 @@ export function Transcript(props: { agentId: string; sid: string }) {
   if (!first.current) wasNear.current = nearBottom(scroller());
 
   const events = page?.events ?? s?.events;
-  const items = useMemo(() => buildTranscript(events ?? []), [events]);
+  const items = useMemo(() => buildTranscript(events ?? [], sid), [events, sid]);
   useEffect(() => {
     if (page) return;
     if (!first.current && !wasNear.current) return;
@@ -142,13 +145,6 @@ export function Transcript(props: { agentId: string; sid: string }) {
     return "发一条消息开始吧。";
   };
   const notice = emptyNotice();
-  // A turn end also covers adapters that omit the original MCP tool name.
-  const publishes = new Set<string>();
-  let outputSeq = 0;
-  for (const {seq,ev} of s.events) {
-    if (ev.k === "tool_call" && ev.tool.endsWith("publish_file")) publishes.add(ev.callId);
-    if (ev.k === "turn_end" || (ev.k === "tool_result" && publishes.has(ev.callId))) outputSeq = seq;
-  }
 
   return (
     <div class="transcript" ref={root}>
@@ -165,7 +161,6 @@ export function Transcript(props: { agentId: string; sid: string }) {
         row.kind === "tools"
           ? <ToolGroupView key={row.key} group={row} renderItem={renderItem} />
           : renderItem(row))}
-      {!page && <SessionOutputs key={sessionKey(agentId,sid)} agentId={agentId} sid={sid} refresh={s.epoch+"/"+outputSeq} />}
       <TransferCards key={sessionKey(agentId, sid)} agentId={agentId} sid={sid} showInline={!page} />
       {waking && <div class="notice waking" role="status">正在唤醒 {s.harness}…</div>}
       {!waking && s.state === "running" && <div class="notice working" role="status">正在工作<span class="dots" aria-hidden="true" /></div>}

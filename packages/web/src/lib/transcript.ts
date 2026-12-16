@@ -6,6 +6,7 @@ export type ApprovalStatus = "pending" | Decision | "expired";
 export type Item =
   | { kind: "user"; key: string; text: string; files?: FileRef[]; images?: ImagePreview[] }
   | { kind: "assistant"; key: string; text: string }
+  | { kind: "output"; key: string; file?: FileRef }
   | { kind: "tool"; key: string; callId: string; tool: string; input: unknown; result?: { ok: boolean; output: string }; stopped?: true }
   /** `scope`: names what "allow for this session" would cover; missing from older agents, which cannot do it. */
   | { kind: "approval"; key: string; approvalId: string; tool: string; input: unknown; reason?: string; scope?: string; status: ApprovalStatus }
@@ -16,6 +17,25 @@ export type Item =
 type Assistant = Extract<Item, { kind: "assistant" }>;
 type Tool = Extract<Item, { kind: "tool" }>;
 type Approval = Extract<Item, { kind: "approval" }>;
+
+function isPublishCall(call: Tool) {
+  if (["publish_file", "mcp__harelay_automation__publish_file", "harelay_automation/publish_file"].includes(call.tool)) return true;
+  // Codex exposes the server and tool inside its generic MCP item.
+  const input = call.input as { server?: string; tool?: string } | null;
+  return call.tool === "mcpToolCall" && input?.server === "harelay_automation" && input.tool === "publish_file";
+}
+
+function publishedFile(output: string, sid: string): FileRef | undefined {
+  try {
+    const file = JSON.parse(output);
+    if (file?.kind === "output" && file.sid === sid && typeof file.id === "string" && /^[a-f0-9-]{36}$/.test(file.id)
+      && typeof file.hash === "string" && /^[0-9a-f]{64}$/.test(file.hash)
+      && typeof file.name === "string" && file.name.length > 0 && file.name.length <= 240
+      && Number.isSafeInteger(file.size) && file.size >= 0) {
+      return { id: file.id, name: file.name, hash: file.hash, size: file.size };
+    }
+  } catch { /* Some harnesses omit the file metadata from their tool result. */ }
+}
 
 export interface ToolGroup {
   kind: "tools";
@@ -41,7 +61,7 @@ export function groupToolActivity(items: Item[], pendingIds: Set<string>): (Item
 }
 
 /** Folds the raw event stream into display items. Pure; call it again whenever events change. */
-export function buildTranscript(events: SeqEvent[]): Item[] {
+export function buildTranscript(events: SeqEvent[], sid?: string): Item[] {
   const items: Item[] = [];
   const tools = new Map<string, Tool>();
   const approvals = new Map<string, Approval>();
@@ -80,9 +100,16 @@ export function buildTranscript(events: SeqEvent[]): Item[] {
       }
       case "tool_result": {
         const t = tools.get(ev.callId);
+        const publish = t && isPublishCall(t);
+        const wasPublished = publish && t.result?.ok;
         const result = { ok: ev.ok, output: ev.output };
         if (t) t.result = result;
         else items.push({ kind: "tool", key, callId: ev.callId, tool: "工具", input: undefined, result });
+        // A history page can begin at the result, with its call on the preceding page.
+        if (sid && ev.ok && !wasPublished && (publish || !t)) {
+          const file = publishedFile(ev.output, sid);
+          if (file || publish) items.push({ kind: "output", key: "output-" + key, file });
+        }
         break;
       }
       case "approval_request": {

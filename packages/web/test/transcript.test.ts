@@ -4,6 +4,37 @@ import { buildTranscript, formatInput, groupToolActivity, isTruncatedInput, tool
 
 const seq = (evs: HarnessEvent[]) => evs.map((ev, i) => ({ seq: i + 1, ev }));
 
+test("published files stay at the result event across new turns and history pages", () => {
+  const file = { id: "7e76cd4b-c550-4aaa-895e-b4bb4d4f0edd", name: "报告.md", size: 100, hash: "a".repeat(64) };
+  const output = JSON.stringify({ ...file, kind: "output", sid: "s" });
+  const events = seq([
+    { k: "tool_call", callId: "a", tool: "mcp__harelay_automation__publish_file", input: { path: file.name } },
+    { k: "tool_result", callId: "a", ok: true, output },
+    { k: "text", text: "已经发布" },
+    { k: "turn_end", status: "completed" },
+    { k: "user_text", text: "下一轮" },
+    { k: "text", text: "新的回复" },
+  ]);
+  const card = { kind: "output", key: "output-2", file } as const;
+  const rows = groupToolActivity(buildTranscript(events, "s"), new Set());
+  expect(rows.map(r => r.kind)).toEqual(["tools", "output", "assistant", "user", "assistant"]);
+  expect(rows[1]).toEqual(card);
+  expect(buildTranscript(events.slice(1, 3), "s")).toContainEqual(card);
+  expect(buildTranscript(events.slice(3), "s").some(i => i.kind === "output")).toBe(false);
+  expect(buildTranscript(events.slice(1, 3), "other").some(i => i.kind === "output")).toBe(false);
+  expect(buildTranscript(events, "s").filter(i => i.kind === "output")).toEqual([card]);
+});
+
+test("only successful publications link to session outputs when the harness omits a receipt", () => {
+  const call = (id: string, server: string): HarnessEvent => ({
+    k: "tool_call", callId: id, tool: "mcpToolCall", input: { server, tool: "publish_file" },
+  });
+  const result = (id: string, ok: boolean): HarnessEvent => ({ k: "tool_result", callId: id, ok, output: "" });
+  const events = seq([call("a", "harelay_automation"), result("a", true), result("a", true),
+    call("b", "other"), result("b", true), call("c", "harelay_automation"), result("c", false)]);
+  expect(buildTranscript(events, "s").filter(i => i.kind === "output")).toEqual([{ kind: "output", key: "output-2", file: undefined }]);
+});
+
 test("tool groups preserve message order and keep a live approval visible until resolved", () => {
   const events = seq([
     { k: "text", text: "checking" },
