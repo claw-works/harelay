@@ -15,12 +15,12 @@ const decode = (s: string) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: 
   return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
 });
 
-function codeBlock(key: number, text: string, info: string | undefined) {
+function codeBlock(key: number, text: string, info: string | undefined, copyCode: boolean) {
   const lang = info?.split(/\s/)[0] || undefined;
   // the one HTML string we render: highlight() returns hljs's escaped output (same as the file viewer)
   const html = highlight(text, lang);
   return h("div", { key, class: "md-code" },
-    h("div", { class: "md-code-bar" }, h("span", null, lang ?? ""), h(CopyButton, { text, label: "复制代码" })),
+    (lang || copyCode) && h("div", { class: "md-code-bar" }, h("span", null, lang ?? ""), copyCode && h(CopyButton, { text, label: "复制代码" })),
     html === null ? h("pre", null, h("code", null, text)) : h("pre", { class: "hljs" }, h("code", { dangerouslySetInnerHTML: { __html: html } })));
 }
 
@@ -48,7 +48,7 @@ function inline(tokens: Token[] | undefined): ComponentChildren[] {
   });
 }
 
-function blocks(tokens: Token[]): ComponentChildren[] {
+function blocks(tokens: Token[], copyCode: boolean): ComponentChildren[] {
   return tokens.map((t, i) => {
     const k = { key: i };
     switch (t.type) {
@@ -57,13 +57,13 @@ function blocks(tokens: Token[]): ComponentChildren[] {
       case "paragraph": return h("p", k, inline(t.tokens));
       case "text": return h("span", k, t.tokens ? inline(t.tokens) : decode(t.text)); // tight list items
       case "heading": return h(`h${Math.min(t.depth, 6)}`, k, inline(t.tokens));
-      case "code": return codeBlock(i, t.text, t.lang);
-      case "blockquote": return h("blockquote", k, blocks(t.tokens ?? []));
+      case "code": return codeBlock(i, t.text, t.lang, copyCode);
+      case "blockquote": return h("blockquote", k, blocks(t.tokens ?? [], copyCode));
       case "hr": return h("hr", k);
       case "html": return h("p", { ...k, class: "md-html" }, t.text);
       case "list": {
         const l = t as Tokens.List;
-        const items = l.items.map((it, j) => h("li", { key: j, class: it.task ? "task" : undefined }, blocks(it.tokens)));
+        const items = l.items.map((it, j) => h("li", { key: j, class: it.task ? "task" : undefined }, blocks(it.tokens, copyCode)));
         return l.ordered ? h("ol", { ...k, start: l.start === "" || l.start === 1 ? undefined : l.start }, items) : h("ul", k, items);
       }
       case "table": {
@@ -79,12 +79,12 @@ function blocks(tokens: Token[]): ComponentChildren[] {
 }
 
 /** Markdown (GFM) to VNodes from marked's tokens; no HTML strings except highlight()'s escaped code. Partial input is fine: an unclosed fence lexes as a code block. */
-export function renderMarkdown(src: string) {
+export function renderMarkdown(src: string, copyCode = true) {
   let body: ComponentChildren;
-  try { body = blocks(Lexer.lex(src, { gfm: true, breaks: true })); } catch { body = h("p", null, src); }
+  try { body = blocks(Lexer.lex(src, { gfm: true, breaks: true }), copyCode); } catch { body = h("p", null, src); }
   return h("div", { class: "md" }, body);
 }
 
-export function Markdown(props: { text: string }) {
-  return useMemo(() => renderMarkdown(props.text), [props.text]);
+export function Markdown(props: { text: string; copyCode?: boolean }) {
+  return useMemo(() => renderMarkdown(props.text, props.copyCode), [props.text, props.copyCode]);
 }

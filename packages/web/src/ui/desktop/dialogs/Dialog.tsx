@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { PALETTE } from "../state";
 
-const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 /** Modal with a backdrop: Esc or a click outside closes it (`dismissOnBackdrop: false` keeps typed work on a stray click), the first field gets focus and Tab stays inside. */
 export function Dialog(props: { title: string; wide?: boolean; dismissOnBackdrop?: boolean; onClose: () => void; onSubmit?: () => void; children: ComponentChildren; footer: ComponentChildren }) {

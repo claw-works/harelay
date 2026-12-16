@@ -1,5 +1,5 @@
 import { signal } from "@preact/signals";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useId, useState } from "preact/hooks";
 import type { InboxImage, IndexSession, TaskReceipt } from "@harelay/protocol";
 import { getNet, store } from "../app";
 import { receivedNotices, type ReceivedNotice } from "../lib/notification-history";
@@ -113,46 +113,43 @@ function MessageRow({ message: m }: { message: Message }) {
   const [reading, setReading] = useState(false);
   const s = m.session;
   const project = s && (m.agent.projects.find((p) => p.id === s.projectId)?.name ?? baseName(s.cwd));
-  const content = (
-    <>
-      <span class="message-line">
-        <strong>{m.title}</strong>
-        <time dateTime={new Date(m.at).toISOString()}>
-          {new Date(m.at).toLocaleString(undefined, {
-            month: "numeric",
-            day: "numeric",
-            hour: "2-digit",
-            minute: "2-digit",
-          })}
-        </time>
-      </span>
-      {m.detail && <span>{m.detail}</span>}
-      {!!m.result?.imageCount && <small>{m.result.imageCount} 张图片</small>}
-      <small>{[m.agent.name, project, s?.title].filter(Boolean).join(" · ")}</small>
-    </>
-  );
-  if (m.result)
-    return (
-      <>
-        <button class="work-result message-row" onClick={() => setReading(true)}>
-          {content}
-        </button>
-        {reading && <ResultDialog agent={m.agent} result={m.result} onClose={() => setReading(false)} />}
-      </>
-    );
-  if (!s) return <div class="work-result message-row">{content}</div>;
+  const sourceId = useId();
+  const open = m.result ? () => setReading(true) : s ? () => {
+    store.setActiveAgent(m.agent.id);
+    approvalFocus.value = m.approvalId ? { agentId: m.agent.id, sid: s.sid, id: m.approvalId } : null;
+    if (wide.value) navigate("/");
+    openSession(m.agent.id, s.sid, true);
+  } : undefined;
+
   return (
-    <button
-      class="work-result message-row"
-      onClick={() => {
-        store.setActiveAgent(m.agent.id);
-        approvalFocus.value = m.approvalId ? { agentId: m.agent.id, sid: s.sid, id: m.approvalId } : null;
-        if (wide.value) navigate("/");
-        openSession(m.agent.id, s.sid, true);
-      }}
-    >
-      {content}
-    </button>
+    <>
+      <article class="work-result message-row" onClick={open && (e => {
+        // Links and controls in Markdown have their own actions. Selecting text should keep the list open too.
+        if (!(e.target instanceof Element) || e.target.closest("a,button,input") || window.getSelection()?.isCollapsed === false) return;
+        e.currentTarget.querySelector<HTMLButtonElement>(".message-open")?.focus({ preventScroll: true });
+        open();
+      })}>
+        <div class="message-line">
+          {open ? <button type="button" class="message-open" aria-describedby={sourceId} onClick={open}>
+            {m.title}
+          </button> : <strong>{m.title}</strong>}
+          <time dateTime={new Date(m.at).toISOString()}>
+            {new Date(m.at).toLocaleString(undefined, {
+              month: "numeric",
+              day: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+            })}
+          </time>
+        </div>
+        {m.detail && (m.approvalId !== undefined
+          ? <span class="approval-summary">{m.detail}</span>
+          : <Markdown text={m.detail} copyCode={false} />)}
+        {!!m.result?.imageCount && <small>{m.result.imageCount} 张图片</small>}
+        <small id={sourceId}>{[m.agent.name, project, s?.title].filter(Boolean).join(" · ")}</small>
+      </article>
+      {reading && m.result && <ResultDialog agent={m.agent} result={m.result} onClose={() => setReading(false)} />}
+    </>
   );
 }
 
@@ -211,7 +208,7 @@ function ResultDialog({
           {error}
         </div>
       )}
-      {(body || result.preview) && <Markdown text={body ?? result.preview} />}
+      {(body || result.preview) && <Markdown text={body ?? result.preview} copyCode={body !== undefined} />}
       {images.length > 0 && <InboxImages agentId={agent.id} resultId={result.id} images={images} online={online} />}
     </Dialog>
   );

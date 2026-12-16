@@ -44,6 +44,15 @@ test("an unclosed fence renders as a code block in progress; inner markup stays 
   expect(md("```nope\n<b>x</b>\n```")).toContain("<pre><code>&lt;b>x&lt;/b></code></pre>");
 });
 
+test("an inbox excerpt renders nested code without offering to copy a partial block", () => {
+  const excerpt = "> ```ts\n> const value = 1";
+  const out = renderToString(renderMarkdown(excerpt, false));
+  expect(out).toContain("<blockquote>");
+  expect(out).toContain("hljs-keyword");
+  expect(out).not.toContain("复制代码");
+  expect(md(excerpt)).toContain("复制代码");
+});
+
 test("partial markers while streaming do not crash", () => {
   for (const s of ["**b", "a `b", "[x](y", "| a | b |\n|--", "- [", "> ", "1. ", "```", "~~x", "![a](", "&#99999999;"]) expect(() => md(s)).not.toThrow();
 });

@@ -1,6 +1,7 @@
 import { INBOX_IMAGE_CHUNK_BYTES, MAX_INBOX_IMAGE_BYTES, type InboxImage } from "@harelay/protocol";
 import { useEffect, useState } from "preact/hooks";
 import { getNet } from "../app";
+import { Markdown } from "../lib/markdown";
 import { ZoomPicture } from "./ZoomPicture";
 
 interface Props {
@@ -116,7 +117,7 @@ function InboxPicture({ agentId, resultId, image, online }: Props & { image: Inb
           </a>
         )}
       </figcaption>
-      {image.caption && <p>{image.caption}</p>}
+      {image.caption && <Markdown text={image.caption} />}
     </figure>
   );
 }
