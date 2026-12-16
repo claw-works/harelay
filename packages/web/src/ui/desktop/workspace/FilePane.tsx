@@ -190,7 +190,7 @@ export function FilePane(props: { agentId: string; root: WsRoot; path: string; p
         : "imageSrc" in file ? <div class="dk-file-image">
             <img src={file.imageSrc} alt={path} onError={() => setFile({ error: "浏览器无法解码这张图片", retry: true })} />
           </div>
-        : loaded ? <TextFilePreview path={path} content={loaded.content}>
+        : loaded ? <TextFilePreview path={path} content={loaded.content} size={loaded.size}>
             <div class="dk-scroll dk-code-scroll">{loaded.size > MAX_FILE_EDIT_BYTES
               ? <pre class="dk-code">{loaded.content}</pre>
               : <Code content={loaded.content} path={path} />}</div>

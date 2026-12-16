@@ -132,7 +132,7 @@ export function workspaceRoot(o: { projectFilter: string | null; tab?: Tab; sess
 const LANG: Record<string, string> = {
   js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascript", ts: "typescript", tsx: "typescript", mts: "typescript",
   json: "json", py: "python", sh: "bash", bash: "bash", zsh: "bash", css: "css", html: "xml", xml: "xml", svg: "xml",
-  md: "markdown", yml: "yaml", yaml: "yaml", toml: "ini", ini: "ini", go: "go", rs: "rust", java: "java", kt: "kotlin",
+  md: "markdown", markdown: "markdown", yml: "yaml", yaml: "yaml", toml: "ini", ini: "ini", go: "go", rs: "rust", java: "java", kt: "kotlin",
   sql: "sql", diff: "diff", patch: "diff", c: "c", h: "c", cpp: "cpp", rb: "ruby", swift: "swift",
 };
 /** The highlight.js language for a path, by extension (or the Dockerfile name). */

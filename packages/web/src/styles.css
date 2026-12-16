@@ -309,6 +309,9 @@ main.session { min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; 
 
 /* file and diff tabs */
 .file-preview-tools { display:flex; flex:none; justify-content:flex-end; align-items:center; gap:8px; padding:4px 12px; border-bottom:1px solid var(--line); }
+.file-preview-modes { display:flex; gap:2px; margin-inline-end:auto; }
+.file-preview-modes button[aria-pressed=true] { background:var(--panel); color:var(--accent); border-color:var(--accent); }
+.file-markdown { flex:1; overflow:auto; min-width:0; min-height:0; padding:18px; line-height:1.55; overflow-wrap:anywhere; }
 @media (pointer:coarse) { .file-preview-tools .dk-btn { min-height:44px; } }
 .dk-code-scroll { overflow: auto; }
 .dk-file-image { display: grid; place-items: center; flex: 1; min-height: 0; min-width: 0; padding: 16px; overflow: hidden; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
@@ -603,7 +606,6 @@ header.bar .mb-title h1 { flex: 0 1 auto; }
 .lb-branch { margin-left:9px; padding-left:3px; border-left:1px solid var(--line) }
 .lb-tree { padding-top:6px }
 .lb-more { margin:8px 0 }
-.lb-markdown { flex:1; overflow:auto; min-height:0; padding:18px; line-height:1.55; overflow-wrap:anywhere }
 .lb-fallback { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:16px; color:var(--dim); overflow-wrap:anywhere }
 .lb-phone-page { display:flex; height:100dvh; min-height:0; flex-direction:column; padding-bottom:env(safe-area-inset-bottom) }
 .lb-mobile .lb-head { flex-wrap:nowrap; padding:max(10px, env(safe-area-inset-top)) 10px 10px }

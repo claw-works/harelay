@@ -3,7 +3,6 @@ import { useEffect, useState } from "preact/hooks";
 import { getNet } from "../../app";
 import { fileSize, readLibraryFile } from "../../lib/file-library";
 import { decodeFilePreview, type FilePreview } from "../../lib/file-preview";
-import { Markdown } from "../../lib/markdown";
 import { DownloadCard } from "../LibraryTransfer";
 import { TextFilePreview } from "../TextFilePreview";
 import { Code, AudioPreview } from "../desktop/workspace/FilePane";
@@ -61,12 +60,10 @@ export function LibraryPreview({ agentId, file }: { agentId: string; file: Libra
       </div>
     );
   const content = data.content ?? "";
-  return <TextFilePreview path={file.name} content={content}>
-    {!content ? <div class="empty">空文件</div>
-      : /\.(txt|log)$/i.test(file.name) ? <pre class="lb-text">{content}</pre>
-      : /\.(md|markdown)$/i.test(file.name) && data.size <= MAX_FILE_EDIT_BYTES
-        ? <article class="lb-markdown"><Markdown text={content} /></article>
-        : <div class="dk-scroll dk-code-scroll">{data.size > MAX_FILE_EDIT_BYTES
+  return <TextFilePreview path={file.name} content={content} size={data.size}>
+    {/\.(txt|log)$/i.test(file.name)
+      ? <pre class="lb-text">{content}</pre>
+      : <div class="dk-scroll dk-code-scroll">{data.size > MAX_FILE_EDIT_BYTES
           ? <pre class="dk-code">{content}</pre>
           : <Code content={content} path={file.name} />}</div>}
   </TextFilePreview>;
