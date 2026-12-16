@@ -5,6 +5,7 @@ import { fileSize, readLibraryFile } from "../../lib/file-library";
 import { decodeFilePreview, type FilePreview } from "../../lib/file-preview";
 import { Markdown } from "../../lib/markdown";
 import { DownloadCard } from "../LibraryTransfer";
+import { TextFilePreview } from "../TextFilePreview";
 import { Code, AudioPreview } from "../desktop/workspace/FilePane";
 
 export function LibraryPreview({ agentId, file }: { agentId: string; file: LibraryFile }) {
@@ -60,21 +61,13 @@ export function LibraryPreview({ agentId, file }: { agentId: string; file: Libra
       </div>
     );
   const content = data.content ?? "";
-  if (!content) return <div class="empty">空文件</div>;
-  if (/\.(txt|log)$/i.test(file.name)) return <pre class="lb-text">{content}</pre>;
-  if (/\.(md|markdown)$/i.test(file.name) && data.size <= MAX_FILE_EDIT_BYTES)
-    return (
-      <article class="lb-markdown">
-        <Markdown text={content} />
-      </article>
-    );
-  return (
-    <div class="dk-scroll dk-code-scroll">
-      {data.size > MAX_FILE_EDIT_BYTES ? (
-        <pre class="dk-code">{content}</pre>
-      ) : (
-        <Code content={content} path={file.name} />
-      )}
-    </div>
-  );
+  return <TextFilePreview path={file.name} content={content}>
+    {!content ? <div class="empty">空文件</div>
+      : /\.(txt|log)$/i.test(file.name) ? <pre class="lb-text">{content}</pre>
+      : /\.(md|markdown)$/i.test(file.name) && data.size <= MAX_FILE_EDIT_BYTES
+        ? <article class="lb-markdown"><Markdown text={content} /></article>
+        : <div class="dk-scroll dk-code-scroll">{data.size > MAX_FILE_EDIT_BYTES
+          ? <pre class="dk-code">{content}</pre>
+          : <Code content={content} path={file.name} />}</div>}
+  </TextFilePreview>;
 }

@@ -97,10 +97,14 @@ export async function readLibraryFile(
 }
 export async function downloadFile(net: Net, worker: string, file: FileRef, sid?: string, expectedHash?: string) {
   const blob = await readLibraryFile(net, worker, file, sid, expectedHash);
+  downloadBlob(blob, file.name);
+}
+
+export function downloadBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob),
     a = document.createElement("a");
   a.href = url;
-  a.download = file.name;
+  a.download = name;
   document.body.append(a);
   a.click();
   a.remove();

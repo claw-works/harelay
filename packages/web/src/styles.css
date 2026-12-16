@@ -308,6 +308,8 @@ main.session { min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; 
   background: color-mix(in srgb, var(--warn) 10%, var(--panel)); border-bottom: 1px solid var(--line); }
 
 /* file and diff tabs */
+.file-preview-tools { display:flex; flex:none; justify-content:flex-end; align-items:center; gap:8px; padding:4px 12px; border-bottom:1px solid var(--line); }
+@media (pointer:coarse) { .file-preview-tools .dk-btn { min-height:44px; } }
 .dk-code-scroll { overflow: auto; }
 .dk-file-image { display: grid; place-items: center; flex: 1; min-height: 0; min-width: 0; padding: 16px; overflow: hidden; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 .dk-file-image img { max-width: 100%; max-height: 100%; object-fit: contain; }

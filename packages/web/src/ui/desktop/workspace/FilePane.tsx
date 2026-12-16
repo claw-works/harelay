@@ -6,6 +6,7 @@ import { highlight } from "../../../lib/highlight";
 import { RequestError } from "../../../lib/net";
 import { agentReady } from "../../../lib/store";
 import { ZoomPicture } from "../../ZoomPicture";
+import { TextFilePreview } from "../../TextFilePreview";
 import { confirmDiscard, discardDraft, drafts, refreshGit, rootName, setDirty } from "./state";
 
 type File = { content: string; hash: string; size: number } | { imageSrc: string } | { audio: Blob } | "loading" | { error: string; retry?: boolean };
@@ -189,9 +190,11 @@ export function FilePane(props: { agentId: string; root: WsRoot; path: string; p
         : "imageSrc" in file ? <div class="dk-file-image">
             <img src={file.imageSrc} alt={path} onError={() => setFile({ error: "浏览器无法解码这张图片", retry: true })} />
           </div>
-        : loaded ? <div class="dk-scroll dk-code-scroll">{loaded.size > MAX_FILE_EDIT_BYTES
-            ? <pre class="dk-code">{loaded.content}</pre>
-            : <Code content={loaded.content} path={path} />}</div>
+        : loaded ? <TextFilePreview path={path} content={loaded.content}>
+            <div class="dk-scroll dk-code-scroll">{loaded.size > MAX_FILE_EDIT_BYTES
+              ? <pre class="dk-code">{loaded.content}</pre>
+              : <Code content={loaded.content} path={path} />}</div>
+          </TextFilePreview>
         : (
           <div class="empty">
             {"error" in file ? file.error : ""}
