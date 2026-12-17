@@ -20,6 +20,8 @@ export interface AcpOptions {
   /** A private ACP server (and its session-scoped MCP tools) exits with its only session. */
   dedicated?: boolean;
   strictModel?: boolean;
+  /** DSH restores its provider default effort when the client reselects the current model. */
+  resetEffortByModel?: boolean;
   onExit?: () => void;
   kiro?: boolean;
   /** ACP session/resume restores context without replaying messages to the client. */
@@ -136,7 +138,7 @@ export class AcpAdapter implements HarnessAdapter {
   }
 
   private add(id: string, rpc: StdioRpc, caps: Json, cwd: string, instructions?: string): AcpSession {
-    const s = new AcpSession(id, rpc, caps, this.o.cancelGraceMs ?? 10_000, () => this.sessions.get(id) === s && this.sessions.delete(id), cwd, instructions, this.o.dedicated);
+    const s = new AcpSession(id, rpc, caps, this.o.cancelGraceMs ?? 10_000, () => this.sessions.get(id) === s && this.sessions.delete(id), cwd, instructions, this.o.dedicated, this.o.resetEffortByModel);
     this.sessions.set(id, s);
     return s;
   }
@@ -243,15 +245,12 @@ class AcpSession implements HarnessSession {
   private model?: string;
   private effort?: string;
   private thoughtLevel?: { id: string; values: string[]; current: string };
-  private defaultThought = new Map<string, string>();
   readThoughtLevel(response: Json) {
     if (!Array.isArray(response?.configOptions)) return;
     const option = response.configOptions.find((o: Json) => o?.category === "thought_level" && o.type === "select"
       && str(o.id) && Array.isArray(o.options));
     this.thoughtLevel = option && { id: option.id, current: option.currentValue,
       values: option.options.map((o: Json) => o?.value).filter((v: unknown) => typeof v === "string") };
-    if (this.model && this.thoughtLevel && !this.defaultThought.has(this.model))
-      this.defaultThought.set(this.model, option.currentValue);
   }
   kiroEffort?: KiroEffort;
   modelChoices() {
@@ -261,7 +260,7 @@ class AcpSession implements HarnessSession {
     return this.models?.list.map(m => m.id === this.defaultModel ? { ...m, isDefault: true } : m);
   }
 
-  constructor(readonly id: string, readonly rpc: StdioRpc, private caps: Json, private cancelGraceMs: number, private onClose: () => boolean, private cwd: string, private instructions?: string, private dedicated = false) {
+  constructor(readonly id: string, readonly rpc: StdioRpc, private caps: Json, private cancelGraceMs: number, private onClose: () => boolean, private cwd: string, private instructions?: string, private dedicated = false, private resetEffortByModel = false) {
     this.resumeId = Promise.resolve(id);
   }
 
@@ -376,9 +375,11 @@ class AcpSession implements HarnessSession {
     if (this.kiroEffort) return this.kiroEffort.set(model, effort, this.models!);
     const control = this.thoughtLevel;
     if (!control && !effort) return;
-    const value = effort || (control?.values.includes("default") ? "default"
-      : control?.values.includes("") ? "" : this.defaultThought.get(model));
-    if (value === undefined) throw Error("当前 ACP 模型没有默认思考强度");
+    if (!effort && this.resetEffortByModel && !control?.values.includes("")) {
+      this.readThoughtLevel(await this.rpc.request(...this.models!.set(this.id, model), 15_000));
+      return;
+    }
+    const value = effort || (control?.values.includes("") ? "" : "default");
     if (!control?.values.includes(value)) throw Error("当前 ACP 模型不支持这个思考强度");
     if (control.current === value) return;
     this.readThoughtLevel(await this.rpc.request("session/set_config_option", { sessionId: this.id, configId: control.id, value }, 15_000));

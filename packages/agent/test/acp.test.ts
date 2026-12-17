@@ -220,6 +220,25 @@ test("resume-only ACP restores local messages after native resume accepts the wo
   expect(seen).toEqual(["/work", "original"]);
 });
 
+test("DSH clears a persisted effort by reselecting the model after resume", async () => {
+  const model = { id: "model", category: "model", type: "select", currentValue: "m", options: [{ value: "m" }] };
+  const effort = { id: "reasoning_effort", category: "thought_level", type: "select", currentValue: "low", options: [{ value: "low" }, { value: "off" }] };
+  const on = {
+    initialize: [{ reply: { agentCapabilities: { sessionCapabilities: { resume: {}, close: {} } } } }],
+    "session/resume": [{ reply: { configOptions: [model, effort] } }],
+    "session/set_config_option": [chunk("$line"), { reply: { configOptions: [model, { ...effort, currentValue: "off" }] } }],
+    "session/close": [{ reply: {} }],
+  };
+  const a = new AcpAdapter("dsh", { command: "bun", args: [FAKE, JSON.stringify({ jsonrpc2: true, on })], resetEffortByModel: true });
+  opened.push(a);
+  const s = await a.start({ cwd: "/work", resumeId: "original", effort: "low" });
+  const { evs, done } = collect(s);
+  await s.configure!({});
+  await s.close();
+  await done;
+  expect(texts(evs).map(text => JSON.parse(text).params)).toEqual([{ sessionId: "original", configId: "model", value: "m" }]);
+});
+
 test("fs/*, terminal/* and _kiro/* requests get -32601; permission for an unknown session is cancelled", async () => {
   const ask = (method: string, params: object = {}) => [{ request: { method, params: { sessionId: "$params.sessionId", ...params } } }, ANSWER];
   const a = adapter({ "session/prompt": [

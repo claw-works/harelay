@@ -10,7 +10,7 @@ import { childEnv } from "../util/env";
 export class DshAdapter extends AcpAdapter {
   private probing?: Promise<ModelInfo[]>;
   constructor(private command = "dsh", private home = process.env.DSH_HOME || join(homedir(), ".dsh")) {
-    super("dsh", { command, args: ["acp"], env: { ...childEnv(), DSH_HOME: home }, strictModel: true,
+    super("dsh", { command, args: ["acp"], env: { ...childEnv(), DSH_HOME: home }, strictModel: true, resetEffortByModel: true,
       resumeHistory: (cwd, id) => dshHistory(home, cwd, id) });
   }
 
