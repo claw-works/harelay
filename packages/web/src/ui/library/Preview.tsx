@@ -4,10 +4,11 @@ import { getNet } from "../../app";
 import { fileSize, readLibraryFile } from "../../lib/file-library";
 import { decodeFilePreview, type FilePreview } from "../../lib/file-preview";
 import { DownloadCard } from "../LibraryTransfer";
+import type { FileLinks } from "../../lib/markdown";
 import { TextFilePreview } from "../TextFilePreview";
 import { Code, AudioPreview } from "../desktop/workspace/FilePane";
 
-export function LibraryPreview({ agentId, file, sid }: { agentId: string; file: FileRef; sid?: string }) {
+export function LibraryPreview({ agentId, file, sid, fileLinks }: { agentId: string; file: FileRef; sid?: string; fileLinks?: FileLinks }) {
   const [data, setData] = useState<FilePreview>(),
     [error, setError] = useState(""),
     [retry, setRetry] = useState(0);
@@ -60,7 +61,7 @@ export function LibraryPreview({ agentId, file, sid }: { agentId: string; file: 
       </div>
     );
   const content = data.content ?? "";
-  return <TextFilePreview path={file.name} content={content} size={data.size}>
+  return <TextFilePreview fileLinks={fileLinks} path={file.name} content={content} size={data.size}>
     {/\.(txt|log)$/i.test(file.name)
       ? <pre class="lb-text">{content}</pre>
       : <div class="dk-scroll dk-code-scroll">{data.size > MAX_FILE_EDIT_BYTES

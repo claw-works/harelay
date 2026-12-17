@@ -3,13 +3,14 @@ import { useState } from "preact/hooks";
 import { MAX_FILE_EDIT_BYTES } from "@harelay/protocol";
 import { langOf } from "../lib/desktop";
 import { downloadBlob } from "../lib/file-library";
-import { Markdown } from "../lib/markdown";
+import { Markdown, type FileLinks } from "../lib/markdown";
 
-export function TextFilePreview({ path, content, size, children }: {
+export function TextFilePreview({ path, content, size, children, fileLinks }: {
   path: string;
   content: string;
   size: number;
   children: ComponentChildren;
+  fileLinks?: FileLinks;
 }) {
   const name = path.split("/").pop() || path;
   // Leave large documents in source view until the reader asks to render them.
@@ -24,7 +25,7 @@ export function TextFilePreview({ path, content, size, children }: {
       <button type="button" class="dk-btn ghost sm" onClick={download}>下载</button>
     </div>
     {!content ? <div class="empty">空文件</div>
-      : markdown ? <article class="file-markdown"><Markdown text={content.replace(/^\uFEFF/, "")} /></article>
+      : markdown ? <article class="file-markdown"><Markdown fileLinks={fileLinks} text={content.replace(/^\uFEFF/, "")} /></article>
       : children}
   </>;
 }

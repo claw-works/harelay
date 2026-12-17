@@ -17,7 +17,7 @@ import { Session } from "./Session";
 
 export function App() {
   const files = projectFiles.value;
-  return <><Page />{files && ("attachment" in files ? <SessionFilePreview key={files.agentId + "/" + files.sid} {...files} /> : <WorkspaceFiles key={files.agentId + "/" + rootKey(files.root)} {...files} />)}</>;
+  return <><Page />{files && ("attachment" in files ? <SessionFilePreview key={files.agentId + "/" + files.sid + "/" + files.attachment.id} {...files} /> : <WorkspaceFiles key={files.agentId + "/" + rootKey(files.root)} {...files} />)}</>;
 }
 
 function Page() {

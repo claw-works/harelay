@@ -628,3 +628,4 @@ header.bar .mb-title h1 { flex: 0 1 auto; }
 .session-file-card { display:flex; align-items:stretch; gap:6px; min-width:0; }
 .session-file-card > :first-child { flex:1; }
 .session-file-card > :last-child { flex:none; }
+.md button.md-file-link, .msg.user button.md-file-link { display:inline; min-height:0; padding:0; border:0; border-radius:0; color:var(--accent); background:transparent; font:inherit; text-align:inherit; text-decoration:underline; cursor:pointer; overflow-wrap:anywhere; }

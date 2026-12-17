@@ -5,8 +5,9 @@ import { TransferCards } from "./TransferCards";
 import { approvalFocus } from "../Inbox";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { Decision, SeqEvent } from "@harelay/protocol";
-import { getNet, run, store, visibleTranscript } from "../../app";
-import { Markdown } from "../../lib/markdown";
+import { banner, getNet, run, store, visibleTranscript } from "../../app";
+import { sessionFileLinks } from "../worker-file-links";
+import { Markdown, UserMessageText, type FileLinks } from "../../lib/markdown";
 import { agentReady, sessionKey } from "../../lib/store";
 import { scopeLabel } from "../../lib/approval";
 import { buildTranscript, groupToolActivity, type Item } from "../../lib/transcript";
@@ -41,7 +42,7 @@ export function SessionPlaceholder({ agentId }: { agentId: string }) {
   return <div class="empty" role="status">{missing ? "找不到这个会话。" : "正在加载会话记录…"}</div>;
 }
 
-function ItemView(props: { agentId:string; sid:string; item: Item; pendingIds: Set<string>; busy: Set<string>; onDecide: (approvalId: string, d: Decision, scope?: "session") => void }) {
+function ItemView(props: { agentId:string; sid:string; fileLinks: FileLinks; item: Item; pendingIds: Set<string>; busy: Set<string>; onDecide: (approvalId: string, d: Decision, scope?: "session") => void }) {
   const it = props.item;
   switch (it.kind) {
     case "user": {
@@ -49,11 +50,11 @@ function ItemView(props: { agentId:string; sid:string; item: Item; pendingIds: S
       return <div class="msg user">
         {it.images?.map((image, i) => <ChatPicture key={i} agentId={props.agentId} sid={props.sid}
           image={image} alt={`已发送的图片 ${i + 1}`} />)}
-        {text}{files.map(f=><SessionFileCard key={f.id} file={f} agentId={props.agentId} sid={props.sid}/>)}{text && <CopyButton text={text} label="复制整条" />}
+        {text && <UserMessageText text={text} fileLinks={props.fileLinks} />}{files.map(f=><SessionFileCard key={f.id} file={f} agentId={props.agentId} sid={props.sid}/>)}{text && <CopyButton text={text} label="复制整条" />}
       </div>;
     }
     case "assistant":
-      return <div class="msg assistant"><Markdown text={it.text} /><CopyButton text={it.text} label="复制整条" /></div>;
+      return <div class="msg assistant"><Markdown fileLinks={props.fileLinks} text={it.text} /><CopyButton text={it.text} label="复制整条" /></div>;
     case "output":
       return it.file ? <SessionFileCard agentId={props.agentId} sid={props.sid} file={it.file} />
         : <button type="button" class="ghost" onClick={() => { sessionOutputs.value = sessionKey(props.agentId, props.sid); }}>查看会话产出</button>;
@@ -97,6 +98,9 @@ export function Transcript(props: { agentId: string; sid: string }) {
   const wasNear = useRef(true);
   if (!first.current) wasNear.current = nearBottom(scroller());
 
+  const projects = store.agents.value[agentId]?.projects;
+  const fileLinks = useMemo(() => sessionFileLinks(agentId, sid, text => { banner.value = { tone: "error", text }; }),
+    [agentId, sid, s?.projectId, s?.botId, s?.cwd, projects]);
   const events = page?.events ?? s?.events;
   const items = useMemo(() => buildTranscript(events ?? [], sid), [events, sid]);
   useEffect(() => {
@@ -133,7 +137,7 @@ export function Transcript(props: { agentId: string; sid: string }) {
     try { await run(() => getNet().approve(agentId, sid, approvalId, d, scope)); }
     finally { setBusy((b) => { const n = new Set(b); n.delete(approvalId); return n; }); }
   };
-  const renderItem = (it: Item) => <ItemView key={it.key} agentId={agentId} sid={sid} item={it} pendingIds={pendingIds} busy={busy} onDecide={decide} />;
+  const renderItem = (it: Item) => <ItemView key={it.key} agentId={agentId} sid={sid} item={it} fileLinks={fileLinks} pendingIds={pendingIds} busy={busy} onDecide={decide} />;
   const ready = agentReady(store.agents.value[agentId]);
   const emptyNotice = () => {
     if (items.length || extra.length || waking) return null;
