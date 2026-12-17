@@ -284,7 +284,7 @@ npm install -g @github/copilot
 copilot --version
 ```
 
-**改用 Amazon Bedrock**　下面的例子使用 Copilot CLI 1.0.128、`us-east-1` 的 Anthropic Messages 端点和 Claude Sonnet 4.6。推理由 AWS 计费。工作机需要可调用该模型并可使用 Bedrock 短期 API 密钥的 AWS 身份。使用实例角色时，AWS 工具会从默认凭据链取得临时凭据。
+**改用 Amazon Bedrock**　下面的例子使用 Copilot CLI 1.0.128 和 `us-east-1` 区域。Claude 使用 Anthropic Messages API，GPT 使用 OpenAI Responses API。推理由 AWS 计费。工作机需要可调用所选模型并可使用 Bedrock 短期 API 密钥的 AWS 身份。使用实例角色时，AWS 工具会从默认凭据链取得临时凭据。
 
 ```sh
 python3 -m venv "$HOME/.local/share/harelay/copilot-bedrock-venv"
@@ -300,6 +300,12 @@ python3 -m venv "$HOME/.local/share/harelay/copilot-bedrock-venv"
     "type": "anthropic",
     "baseUrl": "https://bedrock-runtime.us-east-1.amazonaws.com/anthropic",
     "apiKeyCommand": "\"$HOME/.local/share/harelay/copilot-bedrock-venv/bin/python\" -c 'from aws_bedrock_token_generator import provide_token; print(provide_token(region=\"us-east-1\"))'"
+  }, {
+    "name": "bedrock-openai",
+    "type": "openai",
+    "baseUrl": "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+    "wireApi": "responses",
+    "apiKeyCommand": "\"$HOME/.local/share/harelay/copilot-bedrock-venv/bin/python\" -c 'from aws_bedrock_token_generator import provide_token; print(provide_token(region=\"us-east-1\"))'"
   }],
   "models": [{
     "id": "claude-sonnet-4.6",
@@ -311,6 +317,21 @@ python3 -m venv "$HOME/.local/share/harelay/copilot-bedrock-venv"
     "provider": "bedrock",
     "modelId": "claude-opus-5.5",
     "wireModel": "global.anthropic.claude-opus-5-5"
+  }, {
+    "id": "gpt-6.2-astra",
+    "provider": "bedrock-openai",
+    "modelId": "gpt-6.2-astra",
+    "wireModel": "global.openai.gpt-6.2-astra"
+  }, {
+    "id": "gpt-6.2-sol",
+    "provider": "bedrock-openai",
+    "modelId": "gpt-6.2-sol",
+    "wireModel": "global.openai.gpt-6.2-sol"
+  }, {
+    "id": "gpt-6.3-astra",
+    "provider": "bedrock-openai",
+    "modelId": "gpt-6.3-astra",
+    "wireModel": "global.openai.gpt-6.3-astra"
   }]
 }
 ```
@@ -324,7 +345,7 @@ COPILOT_OFFLINE=true copilot -p 'Reply with OK.'
 
 仅使用 Bedrock 时，让工作机启动进程继承 `COPILOT_OFFLINE=true`。systemd 用户服务可通过 `systemctl --user edit harelay-agent` 在 `[Service]` 下加入 `Environment=COPILOT_OFFLINE=true`，重启工作机服务后生效。使用 nohup 时在 `nohup harelay start` 前加上该环境变量。这个开关会关闭 Copilot 的 GitHub 登录、内置 GitHub MCP 和云端功能；配置的 Bedrock 端点仍可联网。
 
-[GitHub 自定义模型说明](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-llm-models) · [Amazon Bedrock Messages API](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-messages-api.html)
+[GitHub 自定义模型说明](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-llm-models) · [Amazon Bedrock Messages API](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-messages-api.html) · [Amazon Bedrock Responses API](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-responses-api.html)
 
 ### 在工作机使用 Pi 和 Amazon Bedrock
 
