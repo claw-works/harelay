@@ -1,4 +1,4 @@
-Claude, Codex, GitHub Copilot, Kiro, OpenCode and Qwen icons from LobeHub/lobe-icons
+Claude, Codex, DeepSeek, GitHub Copilot, Kiro, OpenCode and Qwen icons from LobeHub/lobe-icons
 https://github.com/lobehub/lobe-icons/tree/7b99c6da401e58a966f9f6f3373b000be01b14ba/packages/static-svg/icons
 
 MIT License

@@ -1,6 +1,6 @@
 # harelay
 
-在手机或电脑浏览器里使用工作机上的 Claude Code、Codex、Kiro、Pi、GitHub Copilot CLI、OpenCode 和 Qwen Code。**Relay server** 提供网页并转发加密消息，**工作机 agent** 在本地项目目录中运行编码工具（harness）。两个进程可以部署在同一台服务器，也可以分开部署。工作机只需能连出到 relay。
+在手机或电脑浏览器里使用工作机上的 Claude Code、Codex、Kiro、Pi、GitHub Copilot CLI、OpenCode、Qwen Code 和 DeepSeek Harness（DSH）。**Relay server** 提供网页并转发加密消息，**工作机 agent** 在本地项目目录中运行编码工具（harness）。两个进程可以部署在同一台服务器，也可以分开部署。工作机只需能连出到 relay。
 
 ## 1. 启动 relay server
 
@@ -391,6 +391,40 @@ qwen -p '只回复 OK'
 **使用 Bedrock**　Qwen Code 0.30.5 支持 OpenAI 兼容端点。使用 LiteLLM 时，给它配置工作机的 AWS 角色和 `bedrock/converse/qwen.qwen3-coder-next` 等模型，再把 `modelProviders.openai` 条目的 `baseUrl` 指向本机网关的 `/v1`，`id` 填网关的模型别名，`envKey` 指定本地网关密钥的变量名。设置 `security.auth.selectedType` 为 `openai`，`model.name` 为默认别名。AWS 临时凭据由网关通过 AWS 凭据链取得。
 
 [Qwen Code 认证说明](https://github.com/QwenLM/qwen-code/blob/v0.30.5/docs/users/configuration/auth.md) · [Qwen Code 模型配置](https://github.com/QwenLM/qwen-code/blob/v0.30.5/docs/users/configuration/model-providers.md) · [LiteLLM Bedrock 配置](https://docs.litellm.ai/docs/providers/bedrock)
+
+### 在工作机使用 DeepSeek Harness（DSH）
+
+harelay 使用官方 `dsh acp` 接口。以工作机服务用户安装 DSH，确认服务的 `PATH` 能找到 `dsh`。下列命令按已验证的版本固定安装，需要 Node.js 24.22.3 以上的 24.x，或 26.13.1 以上的版本。
+
+```sh
+npm install -g @deepseek-ai/dsh@0.3.0-rc.3
+dsh --version
+dsh acp --help
+```
+
+使用官方 DeepSeek 服务时，给工作机进程配置 `DEEPSEEK_API_KEY`。已有 AWS 工作机角色时，也可以使用 DSH 自带的 Bedrock 提供商。在 `~/.dsh/profiles/acp/cordis.patch.yml` 加入下列配置，已有同名条目时合并配置。在 `~/.dsh/.env` 设置 `AWS_PROFILE=default`（或自己的 AWS profile）和 `AWS_REGION=us-east-1`，让 DSH 识别 Bedrock 路由并使用 AWS 凭据链。
+
+```yaml
+- id: llm-pi-ai
+  config:
+    providers:
+      amazon-bedrock:
+        models:
+          - id: deepseek.v3.2
+            name: DeepSeek V3.2 (Bedrock)
+            contextWindow: 131072
+            maxTokens: 4096
+- id: acp
+  config:
+    provider: amazon-bedrock
+    model: deepseek.v3.2
+```
+
+重启工作机后，从「新建会话」选择 `dsh`。会话操作菜单提供模型选择，以及当前模型声明的思考强度。DSH 需要授权时会把请求送到浏览器。
+
+终端的 DSH 会话可从项目的「⋯ → 续接外部会话 → dsh」打开。请先退出持有该会话的终端，并确保两端使用同一个 `DSH_HOME` 和项目目录。DSH 负责恢复模型上下文。使用默认 v4 JSONL 存储时，网页还会显示最近 100 条用户和助手文本，支持原生 Zstandard 压缩记录。自定义存储后端的旧消息预览取决于其是否保留默认格式。
+
+[DSH ACP 协议](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/acp/acp/README.md) · [DSH 提供商配置](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/llm/llm-pi-ai/README.md)
 
 ### 在工作机使用 Pi 和 Amazon Bedrock
 

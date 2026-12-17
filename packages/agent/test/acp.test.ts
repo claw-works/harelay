@@ -200,6 +200,26 @@ test("resume via session/load puts replayed history first; unsupported loadSessi
   expect(await b.listSessions()).toEqual([]);
 });
 
+test("resume-only ACP restores local messages after native resume accepts the workspace", async () => {
+  const seen: string[] = [];
+  const on = {
+    initialize: [{ reply: { agentCapabilities: { sessionCapabilities: { resume: {}, close: {} } } } }],
+    "session/resume": [{ reply: {} }], "session/resume#2": [{ error: { code: -32602, message: "already active" } }],
+    "session/close": [{ reply: {} }],
+  };
+  const a = new AcpAdapter("dsh", { command: "bun", args: [FAKE, JSON.stringify({ jsonrpc2: true, on })],
+    resumeHistory: async (cwd, id) => { seen.push(cwd, id); return [{ k: "user_text", text: "old prompt" }]; } });
+  opened.push(a);
+  const s = await a.start({ cwd: "/work", resumeId: "original" });
+  const { evs, done } = collect(s);
+  await expect(a.start({ cwd: "/work", resumeId: "original" })).rejects.toMatchObject({ code: "busy" });
+  await s.close();
+  await done;
+  expect(evs).toEqual([{ k: "user_text", text: "old prompt" }]);
+  await expect(a.start({ cwd: "/other", resumeId: "occupied" })).rejects.toThrow("already active");
+  expect(seen).toEqual(["/work", "original"]);
+});
+
 test("fs/*, terminal/* and _kiro/* requests get -32601; permission for an unknown session is cancelled", async () => {
   const ask = (method: string, params: object = {}) => [{ request: { method, params: { sessionId: "$params.sessionId", ...params } } }, ANSWER];
   const a = adapter({ "session/prompt": [

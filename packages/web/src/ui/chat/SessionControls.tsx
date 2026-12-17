@@ -13,17 +13,18 @@ import { LEVEL_NAME, pickLevel } from "../../lib/approval";
 import { agentReady, sessionKey } from "../../lib/store";
 
 /** Reload an empty catalog when the picker opens again. */
-function useModels(agentId: string, harness: string, sid?: string) {
+function useModels(agentId: string, harness: string, sid?: string, activeModel?: string) {
   const [items, setItems] = useState<ModelInfo[]>([]);
   const ready = agentReady(store.agents.value[agentId]);
   const at = useRef("");
-  at.current = `${agentId}\u0000${harness}\u0000${sid ?? ""}`;
+  const route = harness === "dsh" && sid ? activeModel ?? "" : "";
+  at.current = `${agentId}\u0000${harness}\u0000${sid ?? ""}\u0000${route}`;
   const load = () => {
     if (!harness || !ready) return;
     const k = at.current;
-    void getNet().listModels(agentId, harness, sid).then((m) => { if (at.current === k) setItems(m); }, () => {});
+    void getNet().listModels(agentId, harness, sid, route).then((m) => { if (at.current === k) setItems(m); }, () => {});
   };
-  useEffect(() => { setItems([]); load(); }, [agentId, harness, ready, sid]);
+  useEffect(() => { setItems([]); load(); }, [agentId, harness, ready, sid, route]);
   return { items, reload: () => { if (!items.length) load(); } };
 }
 
@@ -44,7 +45,7 @@ export function EffortSelect(props: {
   agentId: string; harness: string; sid?: string; model: string; value: string;
   onChange: (v: string) => void; disabled?: boolean; fieldClass?: string;
 }) {
-  const { items } = useModels(props.agentId, props.harness, props.sid);
+  const { items } = useModels(props.agentId, props.harness, props.sid, props.model);
   const levels = selectedModel(items, props.model)?.efforts;
   if (!levels?.length && !props.value) return null;
   return <label class={props.fieldClass}><span>思考强度</span>
@@ -110,7 +111,7 @@ export function SessionControls(props: { agentId: string; sid: string; mobile?: 
   const a = store.agents.value[agentId];
   const project = s.projectId ?? a?.projects.find(p => p.path === s.cwd)?.id;
   const root = project ? { project } : s.botId ? { bot: s.botId } : undefined;
-  const modelSession = ["kiro", "copilot", "opencode", "qwen"].includes(s.harness) ? sid : undefined;
+  const modelSession = ["kiro", "copilot", "opencode", "qwen", "dsh"].includes(s.harness) ? sid : undefined;
   const off = !!sending || !agentReady(store.agents.value[agentId]);
   const update = async (p: { model?: string; effort?: string; approval?: ApprovalLevel }) => {
     setSending(p);
@@ -124,7 +125,7 @@ export function SessionControls(props: { agentId: string; sid: string; mobile?: 
         <label>模型
           <ModelSelect agentId={agentId} harness={s.harness} sid={modelSession} value={sending?.model ?? s.model ?? ""} disabled={off} onChange={(model) => void update({ model })} />
         </label>
-        <EffortSelect agentId={agentId} harness={s.harness} sid={modelSession} model={sending?.model ?? s.model ?? ""}
+        <EffortSelect agentId={agentId} harness={s.harness} sid={modelSession} model={s.model ?? ""}
           value={sending?.effort ?? s.effort ?? ""} disabled={off} onChange={(effort) => void update({ effort })} />
         <label>审批模式
           <LevelSelect value={sending?.approval ?? s.approval ?? "normal"} disabled={off} onChange={(approval) => void update({ approval })} />

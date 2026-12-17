@@ -330,8 +330,8 @@ export class Net {
    * Kiro capabilities depend on the session engine. Keep its session catalog separate from the new-session picker.
    * Cache successful lists for 10 minutes.
    */
-  listModels(agentId: DeviceId, harness: string, sid?: string): Promise<ModelInfo[]> {
-    const k = `${agentId}\u0000${harness}\u0000${sid ?? ""}`;
+  listModels(agentId: DeviceId, harness: string, sid?: string, route = ""): Promise<ModelInfo[]> {
+    const k = `${agentId}\u0000${harness}\u0000${sid ?? ""}\u0000${route}`;
     const hit = this.models.get(k);
     if (hit && Date.now() - hit.at < 600_000) return hit.p;
     const p = this.request(agentId, { t: "list_models", harness, sid }).then((r) => {

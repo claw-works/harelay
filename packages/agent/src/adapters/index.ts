@@ -4,6 +4,7 @@ import { AcpAdapter } from "./acp";
 import { ClaudeAdapter } from "./claude";
 import { CodexAdapter } from "./codex";
 import { CopilotAdapter } from "./copilot";
+import { DshAdapter } from "./dsh";
 import { FakeAdapter } from "./fake";
 import { PiAdapter } from "./pi";
 import { KiroAdapter } from "./kiro";
@@ -15,6 +16,7 @@ export const DEFAULT_ACP = {
   kiro: { command: "kiro-cli", args: ["acp"] },
   copilot: { command: "copilot", args: ["--acp"] },
   opencode: { command: "opencode", args: ["acp"] },
+  dsh: { command: "dsh", args: ["acp"] },
   qwen: { command: "qwen", args: ["--acp"] },
 };
 
@@ -38,6 +40,8 @@ export function buildAdapters(config: Config, env: Record<string, string | undef
   for (const [name, c] of Object.entries(acp)) {
     const kiro = name === "kiro" && basename(c.command) === "kiro-cli" && c.args?.length === 1 && c.args[0] === "acp";
     if (kiro) list.push(new KiroAdapter(c.command));
+    else if (name === "dsh" && basename(c.command) === "dsh" && c.args?.length === 1 && c.args[0] === "acp")
+      list.push(new DshAdapter(c.command, env.DSH_HOME));
     else if (name === "qwen" && basename(c.command) === "qwen" && c.args?.length === 1 && c.args[0] === "--acp")
       list.push(new QwenAdapter(c.command));
     else if (name === "opencode" && basename(c.command) === "opencode" && c.args?.length === 1 && c.args[0] === "acp")

@@ -19,8 +19,11 @@ export interface AcpOptions {
   env?: Record<string, string>;
   /** A private ACP server (and its session-scoped MCP tools) exits with its only session. */
   dedicated?: boolean;
+  strictModel?: boolean;
   onExit?: () => void;
   kiro?: boolean;
+  /** ACP session/resume restores context without replaying messages to the client. */
+  resumeHistory?: (cwd: string, id: string) => Promise<HarnessEvent[]>;
   /** How long a cancelled prompt may take to settle before the turn is ended anyway. */
   cancelGraceMs?: number;
   /** Backoff after a failed start/initialize before the agent is spawned again. */
@@ -86,14 +89,21 @@ export class AcpAdapter implements HarnessAdapter {
     const { rpc, caps } = await this.conn();
     const mcpServers = opts.automation ? [{ name: "harelay_automation", ...opts.automation, env: [] }] : [];
     if (opts.resumeId) {
-      if (!caps.loadSession) throw new HarelayError("resume_unsupported", `${this.name} cannot resume sessions`);
+      if (!caps.loadSession && !caps.sessionCapabilities?.resume) throw new HarelayError("resume_unsupported", `${this.name} cannot resume sessions`);
+      if (!caps.loadSession && this.sessions.has(opts.resumeId)) throw new HarelayError("busy", "该会话已在运行");
       // Registered before the call so the history replayed as session/update lands in this session first.
       // Instructions too: a session created but never prompted has no persona in its history yet.
       const s = this.add(opts.resumeId, rpc, caps, opts.cwd, opts.instructions);
       try {
-        return await this.withModels(s, await rpc.request("session/load", { sessionId: opts.resumeId, cwd: opts.cwd, mcpServers }), opts);
+        const result = await rpc.request(caps.loadSession ? "session/load" : "session/resume", { sessionId: opts.resumeId, cwd: opts.cwd, mcpServers });
+        if (!caps.loadSession && this.o.resumeHistory) {
+          s.restore(await this.o.resumeHistory(opts.cwd, opts.resumeId));
+        }
+        return await this.withModels(s, result, opts);
       } catch (e) {
         if (this.sessions.get(opts.resumeId) === s) this.sessions.delete(opts.resumeId);
+        if (!caps.loadSession && e instanceof RpcError && e.message === "Internal error")
+          throw new HarelayError("resume_failed", `${this.name} 无法续接会话。请确认原终端已经退出，并从原项目目录重试。`);
         throw e;
       }
     }
@@ -113,7 +123,7 @@ export class AcpAdapter implements HarnessAdapter {
       if (m && (!this.o.kiro || !opts.resumeId)) this.modelList = s.modelChoices()!;
       await s.configure(opts);
     } catch (e) {
-      if (opts.effort !== undefined || (this.o.dedicated && opts.model)) { await s.close(); throw e; }
+      if (opts.effort !== undefined || ((this.o.dedicated || this.o.strictModel) && opts.model)) { await s.close(); throw e; }
       s.events.push({ k: "error", message: `无法切换到模型 ${opts.model}：${e instanceof Error ? e.message : String(e)}` });
     }
     return s;
@@ -233,21 +243,31 @@ class AcpSession implements HarnessSession {
   private model?: string;
   private effort?: string;
   private thoughtLevel?: { id: string; values: string[]; current: string };
+  private defaultThought = new Map<string, string>();
   readThoughtLevel(response: Json) {
     if (!Array.isArray(response?.configOptions)) return;
     const option = response.configOptions.find((o: Json) => o?.category === "thought_level" && o.type === "select"
       && str(o.id) && Array.isArray(o.options));
     this.thoughtLevel = option && { id: option.id, current: option.currentValue,
       values: option.options.map((o: Json) => o?.value).filter((v: unknown) => typeof v === "string") };
+    if (this.model && this.thoughtLevel && !this.defaultThought.has(this.model))
+      this.defaultThought.set(this.model, option.currentValue);
   }
   kiroEffort?: KiroEffort;
   modelChoices() {
-    if (!this.kiroEffort) return this.models?.list;
+    if (!this.kiroEffort && !this.thoughtLevel) return this.models?.list;
+    if (!this.kiroEffort) return this.models?.list.map(m => ({ ...m, ...(m.id === this.defaultModel && { isDefault: true }),
+      ...(m.id === this.model && { efforts: this.thoughtLevel!.values.filter(v => v && v !== "default") }) }));
     return this.models?.list.map(m => m.id === this.defaultModel ? { ...m, isDefault: true } : m);
   }
 
   constructor(readonly id: string, readonly rpc: StdioRpc, private caps: Json, private cancelGraceMs: number, private onClose: () => boolean, private cwd: string, private instructions?: string, private dedicated = false) {
     this.resumeId = Promise.resolve(id);
+  }
+
+  restore(events: HarnessEvent[]) {
+    if (events.some(ev => ev.k === "user_text")) this.instructions = undefined;
+    for (const ev of events) this.events.push(ev);
   }
 
   update(u: Json) {
@@ -270,15 +290,17 @@ class AcpSession implements HarnessSession {
     const tc = params?.toolCall ?? {};
     const approvalId = String(tc.toolCallId ?? rpcId);
     const known = this.tools.get(approvalId) ?? {};
+    const nativeKind = str(tc.kind) ?? str(known.kind);
+    const toolName = str(tc._meta?.toolName) ?? str(tc.title) ?? str(known.title);
     this.approvals.get(approvalId)?.resolve(CANCELLED); // the agent asked again for the same tool call
     return new Promise((resolve) => {
       this.approvals.set(approvalId, { options: Array.isArray(params?.options) ? params.options : [], resolve });
       this.events.push({
         k: "approval_request", approvalId,
         // Qwen's permission title can be just "{}"; its metadata names the actual MCP tool.
-        tool: str(tc._meta?.toolName) ?? str(tc.title) ?? str(known.title) ?? str(tc.kind) ?? str(known.kind) ?? "tool",
+        tool: toolName ?? nativeKind ?? "tool",
         input: tc.rawInput ?? known.rawInput ?? null, reason: str(params?.title),
-        kind: acpKind(tc.kind ?? known.kind, tc.locations ?? known.locations, this.cwd), key: str(tc.kind) ?? str(known.kind) ?? "other",
+        kind: acpKind(tc.kind ?? known.kind, tc.locations ?? known.locations, this.cwd), key: !nativeKind || nativeKind === "other" ? toolName ?? "" : nativeKind,
       });
     });
   }
@@ -331,13 +353,14 @@ class AcpSession implements HarnessSession {
       if (this.kiroEffort && Array.isArray(r?.configOptions) && acpModels(r)?.current !== model)
         throw Error("Kiro 未确认模型切换");
       this.kiroEffort?.update(r);
-      this.readThoughtLevel(r);
       this.model = model;
+      this.readThoughtLevel(r);
     };
     if (changeModel) await switchModel(want);
-    if (o.effort !== undefined && (o.effort !== this.effort || changeModel)) {
+    const effort = o.effort ?? (this.effort && this.thoughtLevel && !this.kiroEffort && !changeModel ? "" : undefined);
+    if (effort !== undefined && (effort !== this.effort || changeModel)) {
       try {
-        await this.setEffort(want, o.effort);
+        await this.setEffort(want, effort);
       } catch (e) {
         if (changeModel && previous) {
           await switchModel(previous);
@@ -353,7 +376,9 @@ class AcpSession implements HarnessSession {
     if (this.kiroEffort) return this.kiroEffort.set(model, effort, this.models!);
     const control = this.thoughtLevel;
     if (!control && !effort) return;
-    const value = effort || "default";
+    const value = effort || (control?.values.includes("default") ? "default"
+      : control?.values.includes("") ? "" : this.defaultThought.get(model));
+    if (value === undefined) throw Error("当前 ACP 模型没有默认思考强度");
     if (!control?.values.includes(value)) throw Error("当前 ACP 模型不支持这个思考强度");
     if (control.current === value) return;
     this.readThoughtLevel(await this.rpc.request("session/set_config_option", { sessionId: this.id, configId: control.id, value }, 15_000));
