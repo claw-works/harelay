@@ -97,7 +97,7 @@ button.copy-button:hover, button.copy-button:focus-visible { color: var(--text);
 .md th, .md td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; overflow-wrap: normal; }
 .md th { background: color-mix(in srgb, var(--dim) 10%, transparent); font-weight: 600; white-space: nowrap; }
 .md td { min-width: 5em; }
-.md .md-link { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent); text-underline-offset: 2px; }
+.md .md-link, .plain-text-link { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent); text-underline-offset: 2px; }
 .md .md-img::before { content: "[图] "; color: var(--dim); }
 details.tool pre { margin: 8px 0 0; max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .approval { border: 1px solid var(--warn); border-radius: var(--radius); padding: 12px; background: color-mix(in srgb, var(--warn) 8%, var(--panel)); display: flex; flex-direction: column; gap: 10px; }

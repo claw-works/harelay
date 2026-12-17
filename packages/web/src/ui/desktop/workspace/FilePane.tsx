@@ -7,6 +7,7 @@ import { RequestError } from "../../../lib/net";
 import { agentReady } from "../../../lib/store";
 import { ZoomPicture } from "../../ZoomPicture";
 import { workspaceFileLinks } from "../../worker-file-links";
+import { PlainTextLinks } from "../../PlainTextLinks";
 import { TextFilePreview } from "../../TextFilePreview";
 import { confirmDiscard, discardDraft, drafts, refreshGit, rootName, setDirty } from "./state";
 
@@ -25,7 +26,7 @@ export function Code(props: { content: string; path: string }) {
   return (
     <div class="dk-code-wrap">
       <pre class="dk-ln" aria-hidden="true">{nums}</pre>
-      {html === null ? <pre class="dk-code">{content}</pre>
+      {html === null ? <pre class="dk-code"><PlainTextLinks text={content} /></pre>
         : <pre class="dk-code hljs"><code dangerouslySetInnerHTML={{ __html: html }} /></pre>}
     </div>
   );
@@ -193,7 +194,7 @@ export function FilePane(props: { agentId: string; root: WsRoot; path: string; p
           </div>
         : loaded ? <TextFilePreview fileLinks={workspaceFileLinks(agentId, root, "project" in root ? a?.projects.find(p => p.id === root.project)?.path : undefined, path.split("/").slice(0, -1).join("/"))} path={path} content={loaded.content} size={loaded.size}>
             <div class="dk-scroll dk-code-scroll">{loaded.size > MAX_FILE_EDIT_BYTES
-              ? <pre class="dk-code">{loaded.content}</pre>
+              ? <pre class="dk-code"><PlainTextLinks text={loaded.content} /></pre>
               : <Code content={loaded.content} path={path} />}</div>
           </TextFilePreview>
         : (

@@ -5,6 +5,7 @@ import { fileSize, readLibraryFile } from "../../lib/file-library";
 import { decodeFilePreview, type FilePreview } from "../../lib/file-preview";
 import { DownloadCard } from "../LibraryTransfer";
 import type { FileLinks } from "../../lib/markdown";
+import { PlainTextLinks } from "../PlainTextLinks";
 import { TextFilePreview } from "../TextFilePreview";
 import { Code, AudioPreview } from "../desktop/workspace/FilePane";
 
@@ -63,9 +64,9 @@ export function LibraryPreview({ agentId, file, sid, fileLinks }: { agentId: str
   const content = data.content ?? "";
   return <TextFilePreview fileLinks={fileLinks} path={file.name} content={content} size={data.size}>
     {/\.(txt|log)$/i.test(file.name)
-      ? <pre class="lb-text">{content}</pre>
+      ? <pre class="lb-text"><PlainTextLinks text={content} /></pre>
       : <div class="dk-scroll dk-code-scroll">{data.size > MAX_FILE_EDIT_BYTES
-          ? <pre class="dk-code">{content}</pre>
+          ? <pre class="dk-code"><PlainTextLinks text={content} /></pre>
           : <Code content={content} path={file.name} />}</div>}
   </TextFilePreview>;
 }
