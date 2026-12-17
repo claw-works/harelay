@@ -1,6 +1,6 @@
 # harelay
 
-在手机或电脑浏览器里使用工作机上的 Claude Code、Codex、Kiro、Pi 和 GitHub Copilot CLI。**Relay server** 提供网页并转发加密消息，**工作机 agent** 在本地项目目录中运行编码工具（harness）。两个进程可以部署在同一台服务器，也可以分开部署。工作机只需能连出到 relay。
+在手机或电脑浏览器里使用工作机上的 Claude Code、Codex、Kiro、Pi、GitHub Copilot CLI 和 OpenCode。**Relay server** 提供网页并转发加密消息，**工作机 agent** 在本地项目目录中运行编码工具（harness）。两个进程可以部署在同一台服务器，也可以分开部署。工作机只需能连出到 relay。
 
 ## 1. 启动 relay server
 
@@ -68,7 +68,7 @@ bun run agent unpair '我的浏览器'      # 可使用唯一的名称或 ID 前
 
 ### 配对后怎么用
 
-在新建会话、会话标题栏的「会话操作」以及 Bot 的默认设置中，可以选择「思考强度」。Codex、Claude Code、Kiro 和 Pi 的档位由工作机上的 harness 按模型提供。Kiro 的 V2、V3 会话均支持切换。使用 Kiro 时先选支持调节的具体模型（如 Claude Opus），即可看到档位。选「默认」可恢复默认强度。设置随会话保存，并同步到打开该会话的客户端。当前回合运行或等待审批时修改强度，将在下一条消息生效。工作机升级并重新上线后即可使用。
+在新建会话、会话标题栏的「会话操作」以及 Bot 的默认设置中，可以选择「思考强度」。Codex、Claude Code、Kiro、Pi 和 OpenCode 的档位由工作机上的 harness 按模型提供。Kiro 的 V2、V3 会话均支持切换。使用 Kiro 时先选支持调节的具体模型（如 Claude Opus），即可看到档位。选「默认」可恢复默认强度。设置随会话保存，并同步到打开该会话的客户端。当前回合运行或等待审批时修改强度，将在下一条消息生效。工作机升级并重新上线后即可使用。
 
 - **项目文件**　手机上点项目右侧「⋯ → 项目文件」，或在项目会话标题栏点「会话操作 → 项目文件」。展开目录，点文件全屏预览。点左上角返回或用系统返回键可回到原来的文件树。电脑上从项目会话右栏的「文件」进入。每个 Bot 都有独立的家目录（默认在工作机的 `~/.harelay/bots/<Bot ID>/`）。手机和电脑都能从 Bot 旁边的「⋯ → Bot 文件」进入，也可以在关联会话的「会话操作」里打开。两端都支持预览 UTF-8 文本、PNG、JPEG、GIF 和 WebP 图片，以及播放 MP3、WAV、FLAC、Ogg、M4A、AAC 和 WebM 音频。可播放的编码取决于浏览器。单个文件最多预览 2 MiB，电脑还可以直接编辑和保存 512 KiB 以内的文本。项目文件、Bot 文件和文件库的文本预览都可以点「下载」保存原文件，或在「原文」和「Markdown 预览」之间切换。512 KiB 以内的 `.md` 和 `.markdown` 文件默认显示 Markdown，其余文本默认显示原文。
 
@@ -346,6 +346,35 @@ COPILOT_OFFLINE=true copilot -p 'Reply with OK.'
 仅使用 Bedrock 时，让工作机启动进程继承 `COPILOT_OFFLINE=true`。systemd 用户服务可通过 `systemctl --user edit harelay-agent` 在 `[Service]` 下加入 `Environment=COPILOT_OFFLINE=true`，重启工作机服务后生效。使用 nohup 时在 `nohup harelay start` 前加上该环境变量。这个开关会关闭 Copilot 的 GitHub 登录、内置 GitHub MCP 和云端功能；配置的 Bedrock 端点仍可联网。
 
 [GitHub 自定义模型说明](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-llm-models) · [Amazon Bedrock Messages API](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-messages-api.html) · [Amazon Bedrock Responses API](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-responses-api.html)
+
+### 在工作机使用 OpenCode
+
+安装 OpenCode CLI，让启动工作机的服务用户能在 `PATH` 中找到 `opencode`，然后重启工作机。网页「新建会话」选择 `opencode` 即可使用。模型和思考强度取自工作机的 OpenCode 配置。终端会话结束后，从同一项目的「⋯ → 续接外部会话 → opencode」载入历史并接着聊。
+
+```sh
+npm install -g opencode-ai
+opencode --version
+opencode models
+```
+
+**使用 Amazon Bedrock**　在工作机的 `~/.config/opencode/opencode.json` 中配置模型和区域。下面的示例适用于这台使用 EC2 实例角色的工作机。OpenCode 1.19.6 通过 `profile` 启用 AWS 凭据链。如果工作机使用命名的 AWS profile，填入对应名称。
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "amazon-bedrock/us.anthropic.claude-sonnet-4-6",
+  "enabled_providers": ["amazon-bedrock"],
+  "provider": {
+    "amazon-bedrock": {
+      "options": { "region": "us-east-1", "profile": "default" }
+    }
+  }
+}
+```
+
+可用 `opencode models amazon-bedrock` 查看模型 ID。在网页的「会话操作」里可以切换模型，并为支持的模型调整思考强度。没有自定义权限规则时，harelay 启动的 OpenCode 会为工具操作申请审批。已有原生权限规则时，OpenCode 由这些规则决定哪些操作需要交给网页审批。
+
+[OpenCode ACP 文档](https://opencode.ai/docs/acp/) · [OpenCode 模型提供商](https://opencode.ai/docs/providers/#amazon-bedrock)
 
 ### 在工作机使用 Pi 和 Amazon Bedrock
 

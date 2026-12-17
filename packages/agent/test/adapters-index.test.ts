@@ -7,11 +7,11 @@ import { defaultConfig } from "../src/store";
 
 const names = (c = defaultConfig(), env: Record<string, string | undefined> = {}) => buildAdapters(c, env).map((a) => a.name);
 
-test("defaults to claude, codex, kiro, copilot, pi", () => {
-  expect(names()).toEqual(["claude", "codex", "kiro", "copilot", "pi"]);
+test("defaults to claude, codex, kiro, copilot, opencode, pi", () => {
+  expect(names()).toEqual(["claude", "codex", "kiro", "copilot", "opencode", "pi"]);
 });
 test("HARELAY_FAKE=1 adds fake", () => {
-  expect(names(defaultConfig(), { HARELAY_FAKE: "1" })).toEqual(["claude", "codex", "kiro", "copilot", "pi", "fake"]);
+  expect(names(defaultConfig(), { HARELAY_FAKE: "1" })).toEqual(["claude", "codex", "kiro", "copilot", "opencode", "pi", "fake"]);
 });
 test("custom ACP agents are added", () => {
   expect(names({ ...defaultConfig(), acp: { my: { command: "x", args: ["y"] } } })).toContain("my");

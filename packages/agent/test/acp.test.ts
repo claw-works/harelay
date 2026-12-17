@@ -311,6 +311,24 @@ test("models: cached from session/new; start with a model and configure switch i
   expect(texts(evs).map((t) => JSON.parse(t).params)).toEqual([{ sessionId: "/w", modelId: "haiku" }, { sessionId: "/w", modelId: "auto" }]);
 });
 
+test("ACP applies a model's advertised thought level and restores its native default", async () => {
+  const model = { id: "model", category: "model", currentValue: "sonnet", options: [{ value: "sonnet" }] };
+  const effort = { id: "effort", category: "thought_level", type: "select", currentValue: "low",
+    options: ["low", "high", "default"].map(value => ({ value })) };
+  const a = adapter({
+    "session/new": [{ reply: { sessionId: "/w", configOptions: [model, effort] } }],
+    "session/set_config_option": [chunk("$line"), { reply: { configOptions: [model, { ...effort, currentValue: "$params.value" }] } }],
+    "session/close": [{ reply: {} }],
+  });
+  const s = await a.start({ cwd: "/w", effort: "high" });
+  const { evs } = collect(s);
+  await expect(s.configure!({ effort: "unknown" })).rejects.toThrow();
+  await s.configure!({ effort: "" });
+  await until(() => texts(evs).length === 2);
+  expect(texts(evs).map(line => JSON.parse(line).params.value)).toEqual(["high", "default"]);
+  await s.close();
+});
+
 test("models: configOptions use session/set_config_option; a start whose model can't be set still starts", async () => {
   const configOptions = [{ id: "model", category: "model", currentValue: "auto", options: [{ value: "auto", name: "Auto" }, { value: "big", name: "Big" }] }];
   const a = adapter({

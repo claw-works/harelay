@@ -4,6 +4,7 @@ import copilotIcon from "/harness-icons/copilot.svg?url&inline";
 import codexIcon from "/harness-icons/codex.svg?url&inline";
 import piIcon from "/harness-icons/pi.svg?url&inline";
 import kiroIcon from "/harness-icons/kiro.svg?url&inline";
+import opencodeIcon from "/harness-icons/opencode.svg?url&inline";
 
 const P = {
   bell: "M2.5 11.5c1.4-1.3 1.6-2.3 1.6-5a3.9 3.9 0 0 1 7.8 0c0 2.7.2 3.7 1.6 5zM6.3 13.2a1.9 1.9 0 0 0 3.4 0",
@@ -49,6 +50,7 @@ const harnessIcons = new Map([
   ["codex", { name: "Codex", src: codexIcon }],
   ["pi", { name: "Pi", src: piIcon }],
   ["kiro", { name: "Kiro", src: kiroIcon }],
+  ["opencode", { name: "OpenCode", src: opencodeIcon }],
 ]);
 
 export function HarnessIcon({ harness }: { harness: string }) {

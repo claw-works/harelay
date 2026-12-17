@@ -15,6 +15,11 @@ const INTERRUPTED: HarnessEvent = { k: "turn_end", status: "interrupted" };
 export interface AcpOptions {
   command: string;
   args?: string[];
+  cwd?: string;
+  env?: Record<string, string>;
+  /** A private ACP server (and its session-scoped MCP tools) exits with its only session. */
+  dedicated?: boolean;
+  onExit?: () => void;
   kiro?: boolean;
   /** How long a cancelled prompt may take to settle before the turn is ended anyway. */
   cancelGraceMs?: number;
@@ -104,10 +109,11 @@ export class AcpAdapter implements HarnessAdapter {
     try {
       if (this.o.kiro && m) s.kiroEffort = await KiroEffort.read(s.rpc, s.id, r, m);
       s.initModels(m, opts.nativeDefaultModel);
+      s.readThoughtLevel(r);
       if (m && (!this.o.kiro || !opts.resumeId)) this.modelList = s.modelChoices()!;
       await s.configure(opts);
     } catch (e) {
-      if (opts.effort !== undefined) { await s.close(); throw e; }
+      if (opts.effort !== undefined || (this.o.dedicated && opts.model)) { await s.close(); throw e; }
       s.events.push({ k: "error", message: `无法切换到模型 ${opts.model}：${e instanceof Error ? e.message : String(e)}` });
     }
     return s;
@@ -120,7 +126,7 @@ export class AcpAdapter implements HarnessAdapter {
   }
 
   private add(id: string, rpc: StdioRpc, caps: Json, cwd: string, instructions?: string): AcpSession {
-    const s = new AcpSession(id, rpc, caps, this.o.cancelGraceMs ?? 10_000, () => this.sessions.get(id) === s && this.sessions.delete(id), cwd, instructions);
+    const s = new AcpSession(id, rpc, caps, this.o.cancelGraceMs ?? 10_000, () => this.sessions.get(id) === s && this.sessions.delete(id), cwd, instructions, this.o.dedicated);
     this.sessions.set(id, s);
     return s;
   }
@@ -135,7 +141,7 @@ export class AcpAdapter implements HarnessAdapter {
     let rpc: StdioRpc;
     try {
       rpc = new StdioRpc({
-        command: this.o.command, args: this.o.args, env: childEnv(), jsonrpc2: true,
+        command: this.o.command, args: this.o.args, cwd: this.o.cwd, env: this.o.env ?? childEnv(), jsonrpc2: true,
         onNotification: (method, params) => {
           if (method === "session/update") this.sessions.get(params?.sessionId)?.update(params.update);
         },
@@ -151,6 +157,7 @@ export class AcpAdapter implements HarnessAdapter {
             s.events.fail(new Error(`${this.name} agent exited`));
           }
           if (this.rpc === rpc) { this.rpc = null; this.ready = null; }
+          this.o.onExit?.();
         },
       });
     } catch (e) {
@@ -193,18 +200,29 @@ class AcpSession implements HarnessSession {
 
   private model?: string;
   private effort?: string;
+  private thoughtLevel?: { id: string; values: string[]; current: string };
+  readThoughtLevel(response: Json) {
+    if (!Array.isArray(response?.configOptions)) return;
+    const option = response.configOptions.find((o: Json) => o?.category === "thought_level" && o.type === "select"
+      && str(o.id) && Array.isArray(o.options));
+    this.thoughtLevel = option && { id: option.id, current: option.currentValue,
+      values: option.options.map((o: Json) => o?.value).filter((v: unknown) => typeof v === "string") };
+  }
   kiroEffort?: KiroEffort;
   modelChoices() {
     if (!this.kiroEffort) return this.models?.list;
     return this.models?.list.map(m => m.id === this.defaultModel ? { ...m, isDefault: true } : m);
   }
 
-  constructor(readonly id: string, readonly rpc: StdioRpc, private caps: Json, private cancelGraceMs: number, private onClose: () => boolean, private cwd: string, private instructions?: string) {
+  constructor(readonly id: string, readonly rpc: StdioRpc, private caps: Json, private cancelGraceMs: number, private onClose: () => boolean, private cwd: string, private instructions?: string, private dedicated = false) {
     this.resumeId = Promise.resolve(id);
   }
 
   update(u: Json) {
-    if (u?.sessionUpdate === "config_option_update") this.kiroEffort?.update(u);
+    if (u?.sessionUpdate === "config_option_update") {
+      this.kiroEffort?.update(u);
+      this.readThoughtLevel(u);
+    }
     if ((u?.sessionUpdate === "tool_call" || u?.sessionUpdate === "tool_call_update") && str(u.toolCallId)) {
       if (u.status === "completed" || u.status === "failed") this.tools.delete(u.toolCallId);
       else this.tools.set(u.toolCallId, { ...this.tools.get(u.toolCallId), ...Object.fromEntries(["title", "kind", "rawInput", "locations"].filter((k) => u[k] != null).map((k) => [k, u[k]])) });
@@ -273,7 +291,6 @@ class AcpSession implements HarnessSession {
       if (o.effort) throw Error("当前 ACP 会话不支持思考强度");
       return;
     }
-    if (o.effort && !this.kiroEffort) throw Error("当前 ACP 会话不支持思考强度");
     if (o.effort) this.kiroEffort?.validate(want, o.effort);
     const changeModel = want !== previous;
     const switchModel = async (model: string) => {
@@ -281,21 +298,33 @@ class AcpSession implements HarnessSession {
       if (this.kiroEffort && Array.isArray(r?.configOptions) && acpModels(r)?.current !== model)
         throw Error("Kiro 未确认模型切换");
       this.kiroEffort?.update(r);
+      this.readThoughtLevel(r);
       this.model = model;
     };
     if (changeModel) await switchModel(want);
     if (o.effort !== undefined && (o.effort !== this.effort || changeModel)) {
       try {
-        await this.kiroEffort?.set(want, o.effort, this.models);
+        await this.setEffort(want, o.effort);
       } catch (e) {
         if (changeModel && previous) {
           await switchModel(previous);
-          if (this.effort) await this.kiroEffort?.set(previous, this.effort, this.models);
+          if (this.effort) await this.setEffort(previous, this.effort);
         }
         throw e;
       }
     }
     this.effort = o.effort;
+  }
+
+  private async setEffort(model: string, effort: string) {
+    if (this.kiroEffort) return this.kiroEffort.set(model, effort, this.models!);
+    const control = this.thoughtLevel;
+    if (!control && !effort) return;
+    const value = effort || "default";
+    if (!control?.values.includes(value)) throw Error("当前 ACP 模型不支持这个思考强度");
+    if (control.current === value) return;
+    this.readThoughtLevel(await this.rpc.request("session/set_config_option", { sessionId: this.id, configId: control.id, value }, 15_000));
+    if (this.thoughtLevel?.current !== value) throw Error("ACP 未确认思考强度切换");
   }
 
   respondApproval(approvalId: string, decision: Decision): void {
@@ -318,6 +347,7 @@ class AcpSession implements HarnessSession {
     this.turn = null;
     if (registered && this.caps.sessionCapabilities?.close) await this.rpc.request("session/close", { sessionId: this.id }, 5_000).catch(() => {});
     this.events.end();
+    if (registered && this.dedicated) { this.rpc.close(); await this.rpc.exited; }
   }
 
   private cancelApprovals() {
