@@ -8,12 +8,14 @@ import { FakeAdapter } from "./fake";
 import { PiAdapter } from "./pi";
 import { KiroAdapter } from "./kiro";
 import { OpenCodeAdapter } from "./opencode";
+import { QwenAdapter } from "./qwen";
 import type { HarnessAdapter } from "./types";
 
 export const DEFAULT_ACP = {
   kiro: { command: "kiro-cli", args: ["acp"] },
   copilot: { command: "copilot", args: ["--acp"] },
   opencode: { command: "opencode", args: ["acp"] },
+  qwen: { command: "qwen", args: ["--acp"] },
 };
 
 // The standalone binary bundles the SDK's JS. Its native Claude CLI must be installed on the worker.
@@ -36,6 +38,8 @@ export function buildAdapters(config: Config, env: Record<string, string | undef
   for (const [name, c] of Object.entries(acp)) {
     const kiro = name === "kiro" && basename(c.command) === "kiro-cli" && c.args?.length === 1 && c.args[0] === "acp";
     if (kiro) list.push(new KiroAdapter(c.command));
+    else if (name === "qwen" && basename(c.command) === "qwen" && c.args?.length === 1 && c.args[0] === "--acp")
+      list.push(new QwenAdapter(c.command));
     else if (name === "opencode" && basename(c.command) === "opencode" && c.args?.length === 1 && c.args[0] === "acp")
       list.push(new OpenCodeAdapter(c.command));
     else if (name === "copilot" && basename(c.command) === "copilot" && c.args?.length === 1 && c.args[0] === "--acp")

@@ -4,14 +4,14 @@ import { realpath } from "node:fs/promises";
 import { promisify } from "node:util";
 import type { ModelInfo, SessionInfo } from "@harelay/protocol";
 import { childEnv } from "../util/env";
-import { AcpAdapter } from "./acp";
+import { DedicatedAcpSessions } from "./acp";
 import type { HarnessAdapter, HarnessStart, ModelContext } from "./types";
 
 const exec = promisify(execFile);
 
 export class OpenCodeAdapter implements HarnessAdapter {
   readonly name = "opencode";
-  private engines = new Set<AcpAdapter>();
+  private sessions = new DedicatedAcpSessions();
 
   constructor(private command = "opencode") {}
 
@@ -51,24 +51,10 @@ export class OpenCodeAdapter implements HarnessAdapter {
       const config = JSON.parse(await this.inspect(["debug", "config"], opts.cwd));
       if (!config.permission && !config.permissions) env.OPENCODE_PERMISSION = '{"*":"ask"}';
     }
-    signal?.throwIfAborted();
     // ACP registers MCP tools by directory, so two sessions in one project need separate servers.
     env.OPENCODE_SERVER_PASSWORD ||= randomUUID();
-    const engine = new AcpAdapter(this.name, { command: this.command, args: ["acp", "--hostname", "127.0.0.1", "--port", "0", "--mdns=false"],
-      cwd: opts.cwd, env, dedicated: true, onExit: () => this.engines.delete(engine) });
-    this.engines.add(engine);
-    const abort = () => { void engine.shutdown(); };
-    signal?.addEventListener("abort", abort, { once: true });
-    try {
-      return await engine.start(opts);
-    } catch (error) {
-      this.engines.delete(engine);
-      await engine.shutdown();
-      throw error;
-    } finally {
-      signal?.removeEventListener("abort", abort);
-    }
+    return this.sessions.start(this.name, { command: this.command, args: ["acp", "--hostname", "127.0.0.1", "--port", "0", "--mdns=false"], env }, opts, signal);
   }
 
-  async shutdown() { await Promise.all([...this.engines].map(engine => engine.shutdown())); }
+  shutdown() { return this.sessions.shutdown(); }
 }

@@ -110,7 +110,7 @@ export function SessionControls(props: { agentId: string; sid: string; mobile?: 
   const a = store.agents.value[agentId];
   const project = s.projectId ?? a?.projects.find(p => p.path === s.cwd)?.id;
   const root = project ? { project } : s.botId ? { bot: s.botId } : undefined;
-  const modelSession = ["kiro", "copilot", "opencode"].includes(s.harness) ? sid : undefined;
+  const modelSession = ["kiro", "copilot", "opencode", "qwen"].includes(s.harness) ? sid : undefined;
   const off = !!sending || !agentReady(store.agents.value[agentId]);
   const update = async (p: { model?: string; effort?: string; approval?: ApprovalLevel }) => {
     setSending(p);

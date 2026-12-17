@@ -1,6 +1,6 @@
 # harelay
 
-在手机或电脑浏览器里使用工作机上的 Claude Code、Codex、Kiro、Pi、GitHub Copilot CLI 和 OpenCode。**Relay server** 提供网页并转发加密消息，**工作机 agent** 在本地项目目录中运行编码工具（harness）。两个进程可以部署在同一台服务器，也可以分开部署。工作机只需能连出到 relay。
+在手机或电脑浏览器里使用工作机上的 Claude Code、Codex、Kiro、Pi、GitHub Copilot CLI、OpenCode 和 Qwen Code。**Relay server** 提供网页并转发加密消息，**工作机 agent** 在本地项目目录中运行编码工具（harness）。两个进程可以部署在同一台服务器，也可以分开部署。工作机只需能连出到 relay。
 
 ## 1. 启动 relay server
 
@@ -375,6 +375,22 @@ opencode models
 可用 `opencode models amazon-bedrock` 查看模型 ID。在网页的「会话操作」里可以切换模型，并为支持的模型调整思考强度。没有自定义权限规则时，harelay 启动的 OpenCode 会为工具操作申请审批。已有原生权限规则时，OpenCode 由这些规则决定哪些操作需要交给网页审批。
 
 [OpenCode ACP 文档](https://opencode.ai/docs/acp/) · [OpenCode 模型提供商](https://opencode.ai/docs/providers/#amazon-bedrock)
+
+### 在工作机使用 Qwen Code
+
+在工作机安装官方 CLI，以运行工作机服务的用户启动 `qwen`，通过 `/auth` 配置模型提供商。也可以沿用已有的 `~/.qwen/settings.json`。使用其他配置目录时，让工作机继承 `QWEN_HOME`。下面的命令可检验当前用户能否调用模型。
+
+```sh
+npm install -g @qwen-code/qwen-code
+qwen --version
+qwen -p '只回复 OK'
+```
+
+重启工作机后，在「新建会话」选 `qwen`。标题栏的「会话操作 → 模型」支持在同一对话里切换 Qwen Code 已配置的模型。工具审批通过网页处理。要接着聊一段终端对话，先退出原终端会话，再从对应项目的「⋯ → 续接外部会话 → qwen」选择记录。列表显示最近 200 个本项目会话。
+
+**使用 Bedrock**　Qwen Code 0.30.5 支持 OpenAI 兼容端点。使用 LiteLLM 时，给它配置工作机的 AWS 角色和 `bedrock/converse/qwen.qwen3-coder-next` 等模型，再把 `modelProviders.openai` 条目的 `baseUrl` 指向本机网关的 `/v1`，`id` 填网关的模型别名，`envKey` 指定本地网关密钥的变量名。设置 `security.auth.selectedType` 为 `openai`，`model.name` 为默认别名。AWS 临时凭据由网关通过 AWS 凭据链取得。
+
+[Qwen Code 认证说明](https://github.com/QwenLM/qwen-code/blob/v0.30.5/docs/users/configuration/auth.md) · [Qwen Code 模型配置](https://github.com/QwenLM/qwen-code/blob/v0.30.5/docs/users/configuration/model-providers.md) · [LiteLLM Bedrock 配置](https://docs.litellm.ai/docs/providers/bedrock)
 
 ### 在工作机使用 Pi 和 Amazon Bedrock
 

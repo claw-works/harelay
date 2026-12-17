@@ -178,6 +178,38 @@ export class AcpAdapter implements HarnessAdapter {
   }
 }
 
+/** Owns one ACP process per live session, including processes still starting up. */
+export class DedicatedAcpSessions {
+  private engines = new Set<AcpAdapter>();
+
+  async start(name: string, options: AcpOptions, session: HarnessStart, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const engine = new AcpAdapter(name, { ...options, cwd: session.cwd, dedicated: true,
+      onExit: () => this.engines.delete(engine) });
+    this.engines.add(engine);
+    const abort = () => { void engine.shutdown(); };
+    signal?.addEventListener("abort", abort, { once: true });
+    try {
+      return await engine.start(session);
+    } catch (error) {
+      this.engines.delete(engine);
+      await engine.shutdown();
+      throw error;
+    } finally {
+      signal?.removeEventListener("abort", abort);
+    }
+  }
+
+  models(resumeId: string) {
+    for (const engine of this.engines) {
+      const models = engine.sessionModels(resumeId);
+      if (models) return models;
+    }
+  }
+
+  async shutdown() { await Promise.all([...this.engines].map(engine => engine.shutdown())); }
+}
+
 type Turn = { cancelled: boolean; timer?: ReturnType<typeof setTimeout>; end: (ev: HarnessEvent) => void };
 
 class AcpSession implements HarnessSession {
@@ -243,7 +275,8 @@ class AcpSession implements HarnessSession {
       this.approvals.set(approvalId, { options: Array.isArray(params?.options) ? params.options : [], resolve });
       this.events.push({
         k: "approval_request", approvalId,
-        tool: str(tc.title) ?? str(known.title) ?? str(tc.kind) ?? str(known.kind) ?? "tool",
+        // Qwen's permission title can be just "{}"; its metadata names the actual MCP tool.
+        tool: str(tc._meta?.toolName) ?? str(tc.title) ?? str(known.title) ?? str(tc.kind) ?? str(known.kind) ?? "tool",
         input: tc.rawInput ?? known.rawInput ?? null, reason: str(params?.title),
         kind: acpKind(tc.kind ?? known.kind, tc.locations ?? known.locations, this.cwd), key: str(tc.kind) ?? str(known.kind) ?? "other",
       });
