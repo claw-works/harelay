@@ -1,5 +1,6 @@
 import type { Bot } from "@harelay/protocol";
 import claudeIcon from "/harness-icons/claude.svg?url&inline";
+import copilotIcon from "/harness-icons/copilot.svg?url&inline";
 import codexIcon from "/harness-icons/codex.svg?url&inline";
 import piIcon from "/harness-icons/pi.svg?url&inline";
 import kiroIcon from "/harness-icons/kiro.svg?url&inline";
@@ -44,6 +45,7 @@ export function BotAvatar(props: { bot: Bot; size?: "lg" }) {
 
 const harnessIcons = new Map([
   ["claude", { name: "Claude Code", src: claudeIcon }],
+  ["copilot", { name: "GitHub Copilot", src: copilotIcon }],
   ["codex", { name: "Codex", src: codexIcon }],
   ["pi", { name: "Pi", src: piIcon }],
   ["kiro", { name: "Kiro", src: kiroIcon }],

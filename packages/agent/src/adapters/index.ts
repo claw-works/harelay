@@ -8,7 +8,10 @@ import { PiAdapter } from "./pi";
 import { KiroAdapter } from "./kiro";
 import type { HarnessAdapter } from "./types";
 
-export const DEFAULT_ACP = { kiro: { command: "kiro-cli", args: ["acp"] } };
+export const DEFAULT_ACP = {
+  kiro: { command: "kiro-cli", args: ["acp"] },
+  copilot: { command: "copilot", args: ["--acp"] },
+};
 
 // The standalone binary bundles the SDK's JS. Its native Claude CLI must be installed on the worker.
 declare const HARELAY_STANDALONE: boolean;

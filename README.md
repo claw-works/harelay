@@ -1,6 +1,6 @@
 # harelay
 
-在手机或电脑浏览器里使用工作机上的 Claude Code、Codex、Kiro 和 Pi。**Relay server** 提供网页并转发加密消息，**工作机 agent** 在本地项目目录中运行编码工具（harness）。两个进程可以部署在同一台服务器，也可以分开部署。工作机只需能连出到 relay。
+在手机或电脑浏览器里使用工作机上的 Claude Code、Codex、Kiro、Pi 和 GitHub Copilot CLI。**Relay server** 提供网页并转发加密消息，**工作机 agent** 在本地项目目录中运行编码工具（harness）。两个进程可以部署在同一台服务器，也可以分开部署。工作机只需能连出到 relay。
 
 ## 1. 启动 relay server
 
@@ -274,6 +274,50 @@ kill "$(cat "${HARELAY_HOME:-$HOME/.harelay}/agent.pid")" && rm "${HARELAY_HOME:
 ```
 
 `projects` 中的目录会出现在「添加项目」的候选列表。源码版 Claude 默认使用 Agent SDK 附带的 CLI，可执行文件版默认从 `PATH` 找 `claude`。`claude.executable` 可以指定其他路径。Codex 使用 `codex app-server`，Kiro 使用 `kiro-cli acp`。自定义 ACP 名称须避开 `claude`、`codex` 和 `fake`。
+
+### 在工作机使用 GitHub Copilot CLI
+
+工作机安装 GitHub 官方 CLI 并确保服务用户的 `PATH` 包含 `copilot`。使用 GitHub 托管的模型时运行 `copilot login`。harelay 通过 `copilot --acp` 接入。在网页「新建会话」选择 `copilot`，或在项目的「⋯ → 续接外部会话」选择同一工作目录下的终端历史。
+
+```sh
+npm install -g @github/copilot
+copilot --version
+```
+
+**改用 Amazon Bedrock**　下面的例子使用 Copilot CLI 1.0.128、`us-east-1` 的 Anthropic Messages 端点和 Claude Sonnet 4.6。推理由 AWS 计费。工作机需要可调用该模型并可使用 Bedrock 短期 API 密钥的 AWS 身份。使用实例角色时，AWS 工具会从默认凭据链取得临时凭据。
+
+```sh
+python3 -m venv "$HOME/.local/share/harelay/copilot-bedrock-venv"
+"$HOME/.local/share/harelay/copilot-bedrock-venv/bin/pip" install aws-bedrock-token-generator
+```
+
+在 Copilot 的 `~/.copilot/providers.json` 中加入下列 provider 和模型。已有其他 provider 时，分别追加到对应数组。Copilot 的 `apiKeyCommand` 在每次请求前生成短期密钥。
+
+```json
+{
+  "providers": [{
+    "name": "bedrock",
+    "type": "anthropic",
+    "baseUrl": "https://bedrock-runtime.us-east-1.amazonaws.com/anthropic",
+    "apiKeyCommand": "\"$HOME/.local/share/harelay/copilot-bedrock-venv/bin/python\" -c 'from aws_bedrock_token_generator import provide_token; print(provide_token(region=\"us-east-1\"))'"
+  }],
+  "models": [{
+    "id": "claude-sonnet-4.6",
+    "provider": "bedrock",
+    "modelId": "claude-sonnet-4.6",
+    "wireModel": "us.anthropic.claude-sonnet-4-6"
+  }]
+}
+```
+
+```sh
+copilot config model bedrock/claude-sonnet-4.6
+COPILOT_OFFLINE=true copilot -p 'Reply with OK.'
+```
+
+仅使用 Bedrock 时，让工作机启动进程继承 `COPILOT_OFFLINE=true`。systemd 用户服务可通过 `systemctl --user edit harelay-agent` 在 `[Service]` 下加入 `Environment=COPILOT_OFFLINE=true`，重启工作机服务后生效。使用 nohup 时在 `nohup harelay start` 前加上该环境变量。这个开关会关闭 Copilot 的 GitHub 登录、内置 GitHub MCP 和云端功能；配置的 Bedrock 端点仍可联网。
+
+[GitHub 自定义模型说明](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-llm-models) · [Amazon Bedrock Messages API](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-messages-api.html)
 
 ### 在工作机使用 Pi 和 Amazon Bedrock
 
