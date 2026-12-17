@@ -4,7 +4,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   PeerCrypto, RelayClient,
-  type TerminalTarget, type AgentToPhone, type Bot, type DeviceId, type Identity, type LibraryFile, type Index, type IndexSession, type PhoneToAgent, type Project, type Transfer, type TransferReceipt,
+  type HarnessStartResult, type TerminalTarget, type AgentToPhone, type Bot, type DeviceId, type Identity, type LibraryFile, type Index, type IndexSession, type PhoneToAgent, type Project, type Transfer, type TransferReceipt,
 } from "@harelay/protocol";
 import type { HarnessAdapter } from "./adapters/types";
 import { HarelayError } from "./errors";
@@ -20,7 +20,8 @@ import { MessageQueue } from "./message-queue";
 import { GroupService } from "./group-service";
 import { syncAdmission } from "./enrollment";
 import { Workspace } from "./workspace";
-import { loadConfig, loadIdentity, loadPeers, peersStamp, recordPeerActivity, type Config, type Peer } from "./store";
+import { agentVersion } from "./version";
+import { writePrivate, loadConfig, loadIdentity, loadPeers, peersStamp, recordPeerActivity, type Config, type Peer } from "./store";
 
 import { Automations, AutomationScheduler } from "./automations";
 declare const HARELAY_STANDALONE: boolean;
@@ -42,6 +43,8 @@ export class Agent {
   private crypto: PeerCrypto;
   private relay: RelayClient;
   private peers: Peer[] = [];
+  private connectedAt = 0;
+  private lastStarts = new Map<string, HarnessStartResult>();
   private stamp: string | null = null;
   private subscribers = new Set<DeviceId>();
   private indexTimer?: ReturnType<typeof setTimeout>;
@@ -53,6 +56,15 @@ export class Agent {
     if (!id) throw new Error(`no identity in ${home}; run \`harelay init\` first`);
     this.identity = id;
     this.config = loadConfig(home);
+    try {
+      const rows = JSON.parse(readFileSync(join(home, "harness-starts.json"), "utf8"));
+      for (const { name } of adapters) {
+        const row = rows?.[name];
+        if (row && Number.isFinite(row.at) && ["started", "unavailable", "timeout", "failed"].includes(row.result)) this.lastStarts.set(name, row);
+      }
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") this.log("无法读取上次的 harness 启动记录");
+    }
     this.crypto = new PeerCrypto(id, "agent");
     this.registry = new Registry({ home, onError: (e) => this.log(`cannot save sessions/projects/bots: ${e instanceof Error ? e.message : String(e)}`) });
     this.push = new BrowserPush(home, this.config.relay, id => this.currentPeers().find(p => p.id === id)?.pairedAt, this.log);
@@ -62,6 +74,12 @@ export class Agent {
     this.tasks = new Automations(home);
     const cli = typeof HARELAY_STANDALONE !== "undefined" && HARELAY_STANDALONE ? [] : [join(import.meta.dir, "cli.ts")];
     this.sessions = new SessionManager({
+      onHarnessStart: (name, result) => {
+        this.lastStarts.set(name, result);
+        try { writePrivate(home, "harness-starts.json", Object.fromEntries(this.lastStarts)); }
+        catch (e) { this.log("无法保存 harness 启动记录：" + String(e)); }
+        this.indexChanged();
+      },
       adapters, broadcast: (m) => this.broadcast(m), registry: this.registry, timeouts, forbiddenRoots: [home],
       isAllowedInside: (p) => { const id = botHomeId(realHome, p); return this.registry.bots().some((b) => b.id === id); },
       automationServer: (sid, cwd, projectId) => {
@@ -105,7 +123,10 @@ export class Agent {
       onStatus: (s) => {
         this.log(`relay ${this.config.relay}: ${s}`);
         // Offer events to every paired phone after (re)connect, even before it says hello.
-        if (s === "online") this.subscribers = new Set(this.currentPeers().map((p) => p.id));
+        if (s === "online") {
+          this.connectedAt = Date.now();
+          this.subscribers = new Set(this.currentPeers().map((p) => p.id));
+        }
       },
     });
   }
@@ -384,7 +405,10 @@ export class Agent {
       case "group_cancel": case "group_list": case "group_read": case "group_member": case "group_post": case "group_bind": case "group_create": case "group_file":
         return reply(await this.groups.request(from,m));
       case "hello": {
-        const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, push: this.push.settings(from), automations: true, workerQueue: true, libraryLimit: this.queue.library.limit, libraryFolders:true, groups: true, handoff: true, transfers: true, transferNewSession: true, historySearch: true, harnesses: await this.sessions.harnesses() };
+        const harnesses = await this.sessions.harnesses();
+        const diagnostics = { version: agentVersion, connectedAt: this.connectedAt,
+          harnesses: this.adapters.map(({ name }) => ({ name, available: harnesses.includes(name), lastStart: this.lastStarts.get(name) })) };
+        const info = { t: "agent_info" as const, reqId: m.reqId, agentName: this.config.name, push: this.push.settings(from), automations: true, workerQueue: true, libraryLimit: this.queue.library.limit, libraryFolders:true, groups: true, handoff: true, transfers: true, transferNewSession: true, historySearch: true, harnesses, diagnostics };
         if (!m.includeIndex) return reply({ ...info, liveSessions: this.sessionIndex() });
         const index = this.index();
         const indexTag = createHash("sha256").update(JSON.stringify(index)).digest("base64url");

@@ -629,3 +629,8 @@ header.bar .mb-title h1 { flex: 0 1 auto; }
 .session-file-card > :first-child { flex:1; }
 .session-file-card > :last-child { flex:none; }
 .md button.md-file-link, .msg.user button.md-file-link { display:inline; min-height:0; padding:0; border:0; border-radius:0; color:var(--accent); background:transparent; font:inherit; text-align:inherit; text-decoration:underline; cursor:pointer; overflow-wrap:anywhere; }
+.worker-details { display:grid; grid-template-columns:auto minmax(0,1fr); gap:6px 12px; margin:0; }
+.worker-details dt, .worker-harnesses li div { color:var(--dim); }
+.worker-details dd { margin:0; overflow-wrap:anywhere; }
+.worker-harnesses { padding:0; margin:0; list-style:none; }
+.worker-harnesses li { padding:6px 0; border-top:1px solid var(--line); }

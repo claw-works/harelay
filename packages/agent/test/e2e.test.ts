@@ -126,6 +126,47 @@ test("hello returns agent_info with available harnesses", async () => {
   });
 });
 
+test("worker diagnostics distinguish availability from the latest start and survive restart", async () => {
+  const p = await phone(), home = makeHome("diagnostics");
+  savePeers(home, [{ id: p.id, name: "browser", pairedAt: 1 }]);
+  const fake = new FakeAdapter(PROJ);
+  const worker = new Agent(home, [fake], () => {});
+  const info = async () => {
+    const reply = await p.request(worker.deviceId, { t: "hello" });
+    if (reply.t !== "agent_info" || !reply.diagnostics) throw Error("missing worker diagnostics");
+    return reply.diagnostics;
+  };
+  await worker.start();
+  let lastStart;
+  let connectedAt: number;
+  try {
+    const initial = await info();
+    connectedAt = initial.connectedAt;
+    expect(connectedAt).toBeGreaterThan(0);
+    expect(initial.version.length).toBeGreaterThan(0);
+    expect(initial.harnesses).toEqual([{ name: "fake", available: true }]);
+    await worker.sessions.start("fake", PROJ);
+    expect((await info()).harnesses[0]).toMatchObject({ lastStart: { result: "started" } });
+    fake.start = async () => { throw Error("private stderr"); };
+    await expect(worker.sessions.start("fake", PROJ)).rejects.toThrow("private stderr");
+    const failure = (await info()).harnesses[0];
+    expect(failure).toMatchObject({ available: true, lastStart: { result: "failed" } });
+    expect(JSON.stringify(failure)).not.toContain("private stderr");
+    fake.available = async () => false;
+    await expect(worker.sessions.start("fake", PROJ)).rejects.toThrow();
+    const unavailable = (await info()).harnesses[0];
+    expect(unavailable).toMatchObject({ available: false, lastStart: { result: "unavailable" } });
+    lastStart = unavailable.lastStart;
+  } finally { await worker.stop(); }
+  const restarted = new Agent(home, [new FakeAdapter(PROJ)], () => {});
+  await restarted.start();
+  try {
+    const after = await info();
+    expect(after.connectedAt).toBeGreaterThanOrEqual(connectedAt);
+    expect(after.harnesses[0]).toEqual({ name: "fake", available: true, lastStart });
+  } finally { await restarted.stop(); }
+});
+
 test("peers CLI shows a legacy device's last activity after its first authenticated request", async () => {
   const p = await phone();
   const home = makeHome("peer-activity");

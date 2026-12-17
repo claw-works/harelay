@@ -31,6 +31,12 @@ export type ApprovalLevel = "normal" | "read" | "trust" | "yolo";
 export const APPROVAL_LEVELS: readonly ApprovalLevel[] = ["normal", "read", "trust", "yolo"];
 /** What an approval request would do; "edit" is only used for files inside the session's directory. */
 export type ApprovalKind = "read" | "edit" | "exec" | "other";
+export interface HarnessStartResult { at: number; result: "started" | "unavailable" | "timeout" | "failed"; code?: ErrorCode }
+export interface WorkerDiagnostics {
+  version: string;
+  connectedAt: number;
+  harnesses: { name: string; available: boolean; lastStart?: HarnessStartResult }[];
+}
 export interface ModelInfo {
   id: string; name: string;
   efforts?: string[];
@@ -197,7 +203,7 @@ export type AgentToPhone = import("./library").LibraryResponse | import("./group
   | { t: "history_opened"; reqId: string; session: IndexSession }
   | { t: "message_text"; reqId: string; text: string; truncated: boolean }
   | { t: "handoff_text"; reqId: string; text: string; commit?: string; dirty?: boolean }
-  | { t: "agent_info"; reqId: string; agentName: string; push?: PushSettings; automations?: boolean; workerQueue?: boolean; libraryLimit?: number; libraryFolders?: boolean; historySearch?: boolean; handoff?: boolean; groups?: boolean; transfers?: boolean; transferNewSession?: boolean; harnesses: string[]; liveSessions: LiveSession[]; indexTag?: string; index?: Index }
+  | { t: "agent_info"; reqId: string; diagnostics?: WorkerDiagnostics; agentName: string; push?: PushSettings; automations?: boolean; workerQueue?: boolean; libraryLimit?: number; libraryFolders?: boolean; historySearch?: boolean; handoff?: boolean; groups?: boolean; transfers?: boolean; transferNewSession?: boolean; harnesses: string[]; liveSessions: LiveSession[]; indexTag?: string; index?: Index }
   | { t: "projects"; reqId: string; items: { path: string; lastUsed?: number }[] }
   | { t: "sessions"; reqId: string; harness: string; items: SessionInfo[] }
   | { t: "session_started"; reqId: string; sid: string; harness: string; cwd: string; resumeId?: string }

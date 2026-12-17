@@ -21,8 +21,8 @@ export function buildAdapters(config: Config, env: Record<string, string | undef
   }
   const list: HarnessAdapter[] = [];
   if (standalone) {
-    const executable = config.claude?.executable ?? Bun.which("claude");
-    if (executable) list.push(new ClaudeAdapter({ executable }));
+    const executable = config.claude?.executable ?? Bun.which("claude") ?? "claude";
+    list.push(new ClaudeAdapter({ executable }));
   } else {
     list.push(new ClaudeAdapter(config.claude));
   }

@@ -1,3 +1,4 @@
+import { WorkerDetails } from "./WorkerDetails";
 import { LibraryDialog } from "../../FileLibrary";
 import type { AgentView } from "../../../lib/store";
 import { store } from "../../../app";
@@ -32,6 +33,7 @@ export function Dialogs(props: { a: AgentView }) {
   }
   const a = d.agentId ? store.agents.value[d.agentId] : props.a;
   if (!a) return null;
+  if (d.kind === "worker-details") return <WorkerDetails key={a.id} agent={a} onClose={close} />;
   if (d.kind === "library") return <LibraryDialog key={a.id+d.project} agent={a} project={d.project} onClose={close} />;
   if (d.kind === "task") {
     const task = a.tasks?.find(t => t.id === d.id);

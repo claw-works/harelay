@@ -11,6 +11,7 @@ export const wide = signal(mq.matches);
 mq.addEventListener("change", (e) => { wide.value = e.matches; });
 
 export type DialogReq =
+  | { kind: "worker-details"; agentId: string }
   | { kind: "library"; agentId?: string; project?: string }
   | { kind: "new"; agentId?: string; target?: string } // target: "p:<projectId>" or "b:<botId>" to preselect
   | { kind: "resume"; agentId: string; project: Project }

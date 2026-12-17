@@ -9,6 +9,7 @@ export interface AgentView extends SavedAgent {
   relayStatus: RelayStatus;
   /** The agent answered recently (relay online is not enough: the computer may be off). */
   reachable: boolean;
+  diagnostics?: Extract<AgentToPhone, {t:"agent_info"}>["diagnostics"];
   push?: Extract<AgentToPhone, {t:"agent_info"}>["push"];
   workerQueue?: boolean;
   libraryLimit?: number;
@@ -328,7 +329,7 @@ export function createStore() {
       if (current) patchAgent(id, {push:{publicKey:current.publicKey, enabled}});
     },
     applyAgentInfo(id: DeviceId, info: AgentInfo, withSessions = true): string[] {
-      patchAgent(id, { name: info.agentName, push: info.push, harnesses: info.harnesses, automations: info.automations === true, workerQueue: info.workerQueue === true, libraryLimit: info.libraryLimit, libraryFolders: info.libraryFolders === true, historySearch: info.historySearch === true, handoff: info.handoff === true, groupsEnabled: info.groups === true, transfers: info.transfers === true, transferNewSession: info.transferNewSession === true, reachable: true, ...(withSessions ? { live: info.liveSessions } : {}) });
+      patchAgent(id, { name: info.agentName, diagnostics: info.diagnostics, push: info.push, harnesses: info.harnesses, automations: info.automations === true, workerQueue: info.workerQueue === true, libraryLimit: info.libraryLimit, libraryFolders: info.libraryFolders === true, historySearch: info.historySearch === true, handoff: info.handoff === true, groupsEnabled: info.groups === true, transfers: info.transfers === true, transferNewSession: info.transferNewSession === true, reachable: true, ...(withSessions ? { live: info.liveSessions } : {}) });
       return withSessions ? applySessions(id, info.liveSessions) : [];
     },
 

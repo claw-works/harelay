@@ -5,6 +5,7 @@ import { createInterface } from "node:readline/promises";
 import * as qrcode from "qrcode-terminal";
 import { deviceIdOf, ready } from "@harelay/protocol";
 import { buildAdapters } from "./adapters";
+import { agentVersion } from "./version";
 import { Agent } from "./agent";
 import { syncAdmission } from "./enrollment";
 import { runPairing } from "./pair";
@@ -13,6 +14,7 @@ import {
 } from "./store";
 
 const USAGE = `usage: harelay <command>
+  --version                                 print the running build revision
   init [--relay <ws-url>] [--code <code>] [--name <name>]   initialize or enroll a work machine
   pair [--web <https-url>]                  show a one-time pairing QR code (5 min)
   start                                     connect to the relay and serve sessions
@@ -44,6 +46,7 @@ if (relayFlag) {
 const home = homeDir();
 
 switch (cmd) {
+  case "--version": console.log(agentVersion); break;
   case "automation-mcp": {
     if ((rest.length < 2 || rest.length > 4 || (rest[3] && !/^[a-f0-9-]{36}$/.test(rest[3]))) || !rest[0] || !/^[\w-]{1,128}$/.test(rest[1])) die("expected automation-mcp <worker-home> <session-id> [session-cwd [project-id]]");
     const { serveAutomationTools } = await import("./automation-mcp");

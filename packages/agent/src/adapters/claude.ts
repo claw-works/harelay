@@ -78,7 +78,10 @@ export class ClaudeAdapter implements HarnessAdapter {
     return { ...(await import("@anthropic-ai/claude-agent-sdk")), ...d } as Sdk;
   }
 
-  async available() { return this.sdk().then(() => true, () => false); } // credential problems surface at start or on the first turn
+  async available() {
+    if (this.opts.executable && !Bun.which(this.opts.executable)) return false;
+    return this.sdk().then(() => true, () => false); // authentication is checked by the harness
+  }
 
   async listSessions(cwd?: string): Promise<SessionInfo[]> {
     const list = await (await this.sdk()).listSessions({ dir: cwd, limit: 50 });

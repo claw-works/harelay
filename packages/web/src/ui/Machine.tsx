@@ -63,6 +63,7 @@ export function Machine(props: { agentId?: string }) {
     sheet.value = {
       title: a.name,
       items: [
+        { label: "工作机详情", onSelect: () => { dialog.value = { kind: "worker-details", agentId: a.id }; } },
         ...(shortcut.available ? [{ label: "添加到主屏幕", onSelect: shortcut.add }] : []),
         {
           label: "移除这台工作机", danger: true, onSelect: () => {

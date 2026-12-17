@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import type {
-  AgentToPhone, ApprovalKind, ControlOwner, ImagePreview, TerminalTarget, ApprovalLevel, ChatImage, Decision, HarnessEvent, IndexSession, ModelInfo, PendingApproval, SeqEvent, SessionRecord, SessionState,
+  AgentToPhone, HarnessStartResult, ApprovalKind, ControlOwner, ImagePreview, TerminalTarget, ApprovalLevel, ChatImage, Decision, HarnessEvent, IndexSession, ModelInfo, PendingApproval, SeqEvent, SessionRecord, SessionState,
 } from "@harelay/protocol";
 import type { AutomationServer, HarnessAdapter, HarnessSession, ModelContext } from "./adapters/types";
 import type { ChatPictures } from "./chat-pictures";
@@ -50,6 +50,7 @@ interface Live {
 interface Follow { epoch: string; ring: RingBuffer<HarnessEvent>; ready: Promise<void>; close: () => void }
 
 export interface SessionManagerOptions {
+  onHarnessStart?: (name: string, result: HarnessStartResult) => void;
   pictures?: () => ChatPictures;
   adapters: HarnessAdapter[];
   broadcast: (m: AgentToPhone) => void;
@@ -88,6 +89,7 @@ export type SyncResult = { events: SeqEvent[]; truncated: boolean; pendingApprov
 export class SessionManager {
   private sessions = new Map<string, Live>();
   private pictures?: SessionManagerOptions["pictures"];
+  private onHarnessStart?: SessionManagerOptions["onHarnessStart"];
   private adapters: Map<string, HarnessAdapter>;
   private reg: Registry;
   private broadcast: (m: AgentToPhone) => void;
@@ -113,6 +115,7 @@ export class SessionManager {
   private stopping = false;
 
   constructor(o: SessionManagerOptions) {
+    this.onHarnessStart = o.onHarnessStart;
     this.adapters = new Map(o.adapters.map((a) => [a.name, a]));
     this.reg = o.registry ?? new Registry({ home: mkdtempSync(join(tmpdir(), "harelay-sm-")) });
     this.pictures = o.pictures;
@@ -294,6 +297,7 @@ export class SessionManager {
       }
     }
     if (!(await this.isAvailable(a))) {
+      this.onHarnessStart?.(harness, { at: Date.now(), result: "unavailable" });
       throw new HarelayError("harness_unavailable", `${harness} is not installed or not usable`);
     }
     const realCwd = this.checkCwd(cwd);
@@ -333,13 +337,18 @@ export class SessionManager {
 
   private async launch(a: HarnessAdapter, rec: SessionRecord, cwd: string, instructions = this.resolveInstructions?.(rec)): Promise<HarnessSession> {
     const start = new AbortController();
+    const timeout = `${a.name} did not start in time`;
     try {
-      return await withTimeout(
-        a.start({ cwd, nativeDefaultModel: rec.nativeDefaultModel, ...(this.automationServer && { automation: this.automationServer(rec.id, cwd, rec.projectId) }), resumeId: rec.resumeId, instructions, model: rec.model, effort: rec.effort, approval: rec.approval }, start.signal), this.timeouts.startMs, "harness_unavailable", `${a.name} did not start in time`,
+      const session = await withTimeout(
+        a.start({ cwd, nativeDefaultModel: rec.nativeDefaultModel, ...(this.automationServer && { automation: this.automationServer(rec.id, cwd, rec.projectId) }), resumeId: rec.resumeId, instructions, model: rec.model, effort: rec.effort, approval: rec.approval }, start.signal), this.timeouts.startMs, "harness_unavailable", timeout,
         (late) => void late.close().catch(this.onError),
       );
+      this.onHarnessStart?.(a.name, { at: Date.now(), result: "started" });
+      return session;
     } catch (error) {
       start.abort();
+      this.onHarnessStart?.(a.name, { at: Date.now(), result: msg(error) === timeout ? "timeout" : "failed",
+        ...(error instanceof HarelayError && { code: error.code }) });
       throw error;
     }
   }

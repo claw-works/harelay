@@ -7,7 +7,7 @@
   "scripts": {
     "build": "bun run build:relay && bun run build:agent",
     "build:relay": "bun run --cwd packages/web build && bun build --compile --asset ./packages/web/dist packages/relay/src/main.ts --outfile dist/harelay-relay",
-    "build:agent": "bun build --compile --define HARELAY_STANDALONE=true packages/agent/src/cli.ts --outfile dist/harelay",
+    "build:agent": "bun scripts/build-agent.ts",
     "test": "NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost bun test",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p packages/web",
     "relay": "bun packages/relay/src/main.ts",
