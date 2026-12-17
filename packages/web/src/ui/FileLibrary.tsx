@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { signal } from "@preact/signals";
 import type { LibraryFile, LibraryKind } from "@harelay/protocol";
 import { getNet, run, store } from "../app";
-import { DownloadCard, useFileUploads } from "./LibraryTransfer";
+import { DownloadCard, SessionFileCard, useFileUploads } from "./LibraryTransfer";
 import { LibraryDirectory } from "./LibraryDirectory";
 import { CopyButton } from "./CopyButton";
 import { agentReady, type AgentView } from "../lib/store";
@@ -348,7 +348,7 @@ export function SessionOutputsDialog({ agentId, sid, onClose }: { agentId: strin
     <Dialog title="会话产出" wide onClose={onClose}
       footer={<button type="button" class="dk-btn ghost" onClick={onClose}>关闭</button>}>
       {!online ? <p role="status">等待工作机连接…</p> : files.map((f) => (
-        <DownloadCard key={f.id} agentId={agentId} file={f} sid={sid} />
+        <SessionFileCard key={f.id} agentId={agentId} file={f} sid={sid} />
       ))}
       {online && busy && <p role="status">正在加载会话产出…</p>}
       {online && !busy && !error && !files.length && <p>这个会话还没有发布文件。</p>}

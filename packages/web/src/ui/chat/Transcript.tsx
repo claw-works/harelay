@@ -1,5 +1,6 @@
 import { splitAttachments } from "@harelay/protocol";
-import { DownloadCard, sessionOutputs } from "../FileLibrary";
+import { SessionFileCard } from "../LibraryTransfer";
+import { sessionOutputs } from "../FileLibrary";
 import { TransferCards } from "./TransferCards";
 import { approvalFocus } from "../Inbox";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -48,13 +49,13 @@ function ItemView(props: { agentId:string; sid:string; item: Item; pendingIds: S
       return <div class="msg user">
         {it.images?.map((image, i) => <ChatPicture key={i} agentId={props.agentId} sid={props.sid}
           image={image} alt={`已发送的图片 ${i + 1}`} />)}
-        {text}{files.map(f=><DownloadCard key={f.id} file={f} agentId={props.agentId} sid={props.sid}/>)}{text && <CopyButton text={text} label="复制整条" />}
+        {text}{files.map(f=><SessionFileCard key={f.id} file={f} agentId={props.agentId} sid={props.sid}/>)}{text && <CopyButton text={text} label="复制整条" />}
       </div>;
     }
     case "assistant":
       return <div class="msg assistant"><Markdown text={it.text} /><CopyButton text={it.text} label="复制整条" /></div>;
     case "output":
-      return it.file ? <DownloadCard agentId={props.agentId} sid={props.sid} file={it.file} />
+      return it.file ? <SessionFileCard agentId={props.agentId} sid={props.sid} file={it.file} />
         : <button type="button" class="ghost" onClick={() => { sessionOutputs.value = sessionKey(props.agentId, props.sid); }}>查看会话产出</button>;
     case "notice":
       return <div class={`notice ${it.tone}`}>{it.text}</div>;

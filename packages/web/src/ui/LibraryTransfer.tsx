@@ -1,5 +1,6 @@
 import { useRef, useState } from "preact/hooks";
 import type { LibraryFile } from "@harelay/protocol";
+import { openFileView, type SessionFileView } from "../router";
 import { getNet, run } from "../app";
 import { downloadFile, fileSize, uploadFile, type FileRef } from "../lib/file-library";
 import { ensureUploadFolder, type LocalUpload } from "../lib/library-upload";
@@ -65,14 +66,25 @@ export function useFileUploads(
       : undefined;
   return { upload, uploadItems, busy, note: busy ? progress : (failed.at(-1)?.message ?? ""), retry };
 }
+export function SessionFileCard({ agentId, sid, file }: Omit<SessionFileView, "attachment"> & { file: SessionFileView["attachment"] }) {
+  return <div class="session-file-card">
+    <button type="button" class="ghost library-download" aria-label={"预览 " + file.name}
+      onClick={() => openFileView({ agentId, sid, attachment: file })}>
+      <Icon name="file" /><span>{file.name}</span><small>{fileSize(file.size)}</small>
+    </button>
+    <DownloadCard agentId={agentId} sid={sid} file={file} compact />
+  </div>;
+}
+
 export function DownloadCard({
   agentId,
   file,
-  sid,
+  sid, compact,
 }: {
   agentId: string;
   file: FileRef & { hash?: string };
   sid?: string;
+  compact?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   return (
@@ -90,9 +102,9 @@ export function DownloadCard({
         }
       }}
     >
-      <Icon name="file" />
+      {compact ? (busy ? "下载中…" : "下载") : <><Icon name="file" />
       <span>{file.name}</span>
-      <small>{busy ? "下载中…" : fileSize(file.size)}</small>
+      <small>{busy ? "下载中…" : fileSize(file.size)}</small></>}
     </button>
   );
 }

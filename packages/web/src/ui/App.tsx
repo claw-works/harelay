@@ -4,6 +4,7 @@ import { GroupPage } from "./Groups";
 import { CreateGroup } from "./GroupMembers";
 import { HistorySearchPage } from "./HistorySearch";
 import { match, path, projectFiles } from "../router";
+import { SessionFilePreview } from "./SessionFilePreview";
 import { WorkspaceFiles } from "./WorkspaceFiles";
 import { rootKey } from "../lib/desktop";
 import { DesktopApp } from "./desktop/DesktopApp";
@@ -16,7 +17,7 @@ import { Session } from "./Session";
 
 export function App() {
   const files = projectFiles.value;
-  return <><Page />{files && <WorkspaceFiles key={files.agentId + "/" + rootKey(files.root)} {...files} />}</>;
+  return <><Page />{files && ("attachment" in files ? <SessionFilePreview key={files.agentId + "/" + files.sid} {...files} /> : <WorkspaceFiles key={files.agentId + "/" + rootKey(files.root)} {...files} />)}</>;
 }
 
 function Page() {

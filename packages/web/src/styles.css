@@ -624,3 +624,7 @@ header.bar .mb-title h1 { flex: 0 1 auto; }
 .lb-upload-guide summary { width:fit-content; cursor:pointer }
 .lb-upload-guide p { margin:6px 0 0; line-height:1.5 }
 .lb-drop-overlay { position:absolute; z-index:4; inset:5px; pointer-events:none; display:grid; place-items:center; text-align:center; padding:16px; overflow-wrap:anywhere; border:2px dashed var(--accent); border-radius:10px; color:var(--accent); background:color-mix(in srgb,var(--bg) 94%,transparent); font-size:16px; font-weight:600 }
+
+.session-file-card { display:flex; align-items:stretch; gap:6px; min-width:0; }
+.session-file-card > :first-child { flex:1; }
+.session-file-card > :last-child { flex:none; }

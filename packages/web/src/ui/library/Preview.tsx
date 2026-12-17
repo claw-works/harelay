@@ -1,4 +1,4 @@
-import { MAX_FILE_EDIT_BYTES, MAX_FILE_PREVIEW_BYTES, type LibraryFile } from "@harelay/protocol";
+import { MAX_FILE_EDIT_BYTES, MAX_FILE_PREVIEW_BYTES, type FileRef } from "@harelay/protocol";
 import { useEffect, useState } from "preact/hooks";
 import { getNet } from "../../app";
 import { fileSize, readLibraryFile } from "../../lib/file-library";
@@ -7,7 +7,7 @@ import { DownloadCard } from "../LibraryTransfer";
 import { TextFilePreview } from "../TextFilePreview";
 import { Code, AudioPreview } from "../desktop/workspace/FilePane";
 
-export function LibraryPreview({ agentId, file }: { agentId: string; file: LibraryFile }) {
+export function LibraryPreview({ agentId, file, sid }: { agentId: string; file: FileRef; sid?: string }) {
   const [data, setData] = useState<FilePreview>(),
     [error, setError] = useState(""),
     [retry, setRetry] = useState(0);
@@ -19,7 +19,7 @@ export function LibraryPreview({ agentId, file }: { agentId: string; file: Libra
     setError("");
     void (async () => {
       try {
-        const blob = await readLibraryFile(getNet(), agentId, file, undefined, file.hash, controller.signal);
+        const blob = await readLibraryFile(getNet(), agentId, file, sid, file.hash, controller.signal);
         const bytes = new Uint8Array(await blob.arrayBuffer());
         controller.signal.throwIfAborted();
         const preview = decodeFilePreview(bytes, file.name);
@@ -32,7 +32,7 @@ export function LibraryPreview({ agentId, file }: { agentId: string; file: Libra
       }
     })();
     return () => controller.abort();
-  }, [agentId, file.id, tooLarge, retry]);
+  }, [agentId, sid, file.id, file.hash, tooLarge, retry]);
   if (error)
     return (
       <div class="empty" role="alert">
@@ -48,7 +48,7 @@ export function LibraryPreview({ agentId, file }: { agentId: string; file: Libra
         <p>
           {tooLarge ? "预览上限为 2 MiB" : "此格式可下载后打开"} · {fileSize(file.size)}
         </p>
-        <DownloadCard agentId={agentId} file={file} />
+        <DownloadCard agentId={agentId} file={file} sid={sid} />
       </div>
     );
   if (!data) return <div class="empty">正在加载预览…</div>;

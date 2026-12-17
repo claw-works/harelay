@@ -1,14 +1,19 @@
 import { signal } from "@preact/signals";
-import type { WsRoot } from "@harelay/protocol";
+import type { FileRef, WsRoot } from "@harelay/protocol";
 import { banner } from "./app";
 
 export const path = signal(location.pathname);
 export interface ProjectFilesView { agentId: string; root: WsRoot; file?: string }
-export const projectFiles = signal<ProjectFilesView | null>(history.state?.projectFiles ?? null);
+export interface SessionFileView { agentId: string; sid: string; attachment: FileRef }
+export const projectFiles = signal<ProjectFilesView | SessionFileView | null>(history.state?.projectFiles ?? null);
 
 /** Keep private filenames in this browser's history state. Back goes from a file to its tree, then to the original page. */
 export function openProjectFiles(agentId: string, root: WsRoot, file?: string) {
-  const state = { ...history.state, modal: false, projectFiles: { agentId, root, file } };
+  openFileView({ agentId, root, file });
+}
+
+export function openFileView(view: ProjectFilesView | SessionFileView) {
+  const state = { ...history.state, modal: false, projectFiles: view };
   if (history.state?.modal) history.replaceState(state, "");
   else history.pushState(state, "");
   projectFiles.value = state.projectFiles;
