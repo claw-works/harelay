@@ -110,6 +110,7 @@ export function SessionControls(props: { agentId: string; sid: string; mobile?: 
   const a = store.agents.value[agentId];
   const project = s.projectId ?? a?.projects.find(p => p.path === s.cwd)?.id;
   const root = project ? { project } : s.botId ? { bot: s.botId } : undefined;
+  const modelSession = s.harness === "kiro" || s.harness === "copilot" ? sid : undefined;
   const off = !!sending || !agentReady(store.agents.value[agentId]);
   const update = async (p: { model?: string; effort?: string; approval?: ApprovalLevel }) => {
     setSending(p);
@@ -121,9 +122,9 @@ export function SessionControls(props: { agentId: string; sid: string; mobile?: 
       {open && <div class="session-actions-panel" role="group" aria-label="会话操作">
         {s.readOnly ? <span class="sub">模型、思考强度和审批模式由原终端管理。</span> : <>
         <label>模型
-          <ModelSelect agentId={agentId} harness={s.harness} sid={s.harness === "kiro" ? sid : undefined} value={sending?.model ?? s.model ?? ""} disabled={off} onChange={(model) => void update({ model })} />
+          <ModelSelect agentId={agentId} harness={s.harness} sid={modelSession} value={sending?.model ?? s.model ?? ""} disabled={off} onChange={(model) => void update({ model })} />
         </label>
-        <EffortSelect agentId={agentId} harness={s.harness} sid={s.harness === "kiro" ? sid : undefined} model={sending?.model ?? s.model ?? ""}
+        <EffortSelect agentId={agentId} harness={s.harness} sid={modelSession} model={sending?.model ?? s.model ?? ""}
           value={sending?.effort ?? s.effort ?? ""} disabled={off} onChange={(effort) => void update({ effort })} />
         <label>审批模式
           <LevelSelect value={sending?.approval ?? s.approval ?? "normal"} disabled={off} onChange={(approval) => void update({ approval })} />

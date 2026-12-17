@@ -184,7 +184,7 @@ class AcpSession implements HarnessSession {
   models?: AcpModels;
   /** The agent's own pick when the session opened; what clearing the model goes back to. */
   defaultModel?: string;
-  get nativeDefaultModel() { return this.kiroEffort ? this.defaultModel : undefined; }
+  get nativeDefaultModel() { return this.defaultModel; }
   initModels(models?: AcpModels, initialModel?: string) {
     this.models = models;
     this.model = models?.current;

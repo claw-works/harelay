@@ -306,6 +306,11 @@ python3 -m venv "$HOME/.local/share/harelay/copilot-bedrock-venv"
     "provider": "bedrock",
     "modelId": "claude-sonnet-4.6",
     "wireModel": "us.anthropic.claude-sonnet-4-6"
+  }, {
+    "id": "claude-opus-5.5",
+    "provider": "bedrock",
+    "modelId": "claude-opus-5.5",
+    "wireModel": "global.anthropic.claude-opus-5-5"
   }]
 }
 ```
@@ -314,6 +319,8 @@ python3 -m venv "$HOME/.local/share/harelay/copilot-bedrock-venv"
 copilot config model bedrock/claude-sonnet-4.6
 COPILOT_OFFLINE=true copilot -p 'Reply with OK.'
 ```
+
+可在 `models` 中为工作机有权调用的其他 Bedrock 模型追加条目。更新后重启工作机，在「新建会话 → copilot → 模型」选择。已有会话可以在标题栏的「会话操作 → 模型」切换，下一条消息会使用所选模型。
 
 仅使用 Bedrock 时，让工作机启动进程继承 `COPILOT_OFFLINE=true`。systemd 用户服务可通过 `systemctl --user edit harelay-agent` 在 `[Service]` 下加入 `Environment=COPILOT_OFFLINE=true`，重启工作机服务后生效。使用 nohup 时在 `nohup harelay start` 前加上该环境变量。这个开关会关闭 Copilot 的 GitHub 登录、内置 GitHub MCP 和云端功能；配置的 Bedrock 端点仍可联网。
 

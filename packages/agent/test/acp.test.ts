@@ -302,6 +302,7 @@ test("models: cached from session/new; start with a model and configure switch i
   });
   expect(await a.models()).toEqual([]); // no session yet
   const s = await a.start({ cwd: "/w", model: "haiku" });
+  expect(s.nativeDefaultModel).toBe("auto"); // saved for clearing the selection even after the worker restarts
   const { evs } = collect(s);
   expect(await a.models()).toEqual([{ id: "auto", name: "auto" }, { id: "haiku", name: "Haiku" }]);
   await s.configure!({ model: "haiku", approval: "yolo" }); // unchanged model: nothing sent
