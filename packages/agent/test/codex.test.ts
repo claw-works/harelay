@@ -8,8 +8,8 @@ const FAKE = join(import.meta.dir, "fixtures/fake-rpc.ts");
 const adapters: CodexAdapter[] = [];
 afterEach(() => { for (const a of adapters.splice(0)) a.shutdown(); });
 
-const fake = (on: Record<string, object[]>) => {
-  const a = new CodexAdapter({ command: "bun", args: [FAKE, JSON.stringify({ on: { initialize: [{ reply: {} }], ...on } })] });
+const fake = (on: Record<string, object[]>, o: Partial<ConstructorParameters<typeof CodexAdapter>[0]> = {}) => {
+  const a = new CodexAdapter({ command: "bun", args: [FAKE, JSON.stringify({ on: { initialize: [{ reply: {} }], ...on } })], ...o });
   adapters.push(a);
   return a;
 };
@@ -493,4 +493,22 @@ test("model capabilities, explicit turn effort and reset to the configured defau
   await s.configure!({ effort: "" });
   expect(await turnEffort()).toBe("low");
   await s.close();
+});
+
+test("an updated codex replaces the app-server once no session uses it", async () => {
+  let version = "0.1 (stable)";
+  const a = fake({ ...newThread, "thread/list": [{ reply: { data: [{ id: "$pid", name: null, preview: "", updatedAt: 1 }] } }] },
+    { version: async () => version, versionTtlMs: 0 });
+  const pid = async () => (await a.listSessions())[0]!.id;
+  expect(await a.outdated()).toBe(false); // nothing running yet
+  const first = await pid();
+  const s = await a.start({ cwd: "/tmp/upd" });
+  version = "0.2 (stable)";
+  expect(await a.outdated()).toBe(true);
+  expect(await pid()).toBe(first); // its thread stays locked to this process, so it keeps running
+  await s.close();
+  const second = await pid();
+  expect(second).not.toBe(first);
+  expect(() => process.kill(Number(first), 0)).toThrow(); // stopped before the new one started
+  expect(await a.outdated()).toBe(false);
 });

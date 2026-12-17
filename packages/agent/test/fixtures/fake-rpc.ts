@@ -13,7 +13,7 @@
 //   { sleep: ms }                                  pause before the next step
 // Any string "$params.x" (anywhere inside a step) is replaced by the request's params.x (one level),
 // "$answer" / "$answer.x" by the client's latest answer message to a { request } step in this run (or its field x),
-// and "$line" by the raw line received.
+// "$line" by the raw line received, and "$pid" by this process's pid.
 type Step = Record<string, any>;
 const script: { jsonrpc2?: boolean; on: Record<string, Step[]> } = JSON.parse(process.argv[2] ?? '{"on":{}}');
 const send = (m: object) => process.stdout.write(JSON.stringify(script.jsonrpc2 ? { jsonrpc: "2.0", ...m } : m) + "\n");
@@ -27,6 +27,7 @@ const subst = (v: any, c: Ctx): any =>
   : typeof v === "string" && v.startsWith("$answer.") ? c.answer?.[v.slice(8)]
   : v === "$answer" ? c.answer
   : v === "$line" ? c.line
+  : v === "$pid" ? String(process.pid)
   : Array.isArray(v) ? v.map((x) => subst(x, c))
   : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, subst(x, c)]))
   : v;

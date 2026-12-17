@@ -150,6 +150,22 @@ export class SessionManager {
       if (l.state !== "idle" || l.pending.size || l.idleSince >= cutoff || this.controls.has(l.sid) || this.waking.has(l.sid)) continue;
       if (l.session && !l.session.keepAliveWhileIdle) void this.toDormant(l).catch(this.onError);
     }
+    const idle = new Set([...this.sessions.values()].filter((l) => l.session && l.state === "idle").map((l) => this.reg.session(l.sid)?.harness));
+    for (const name of idle) if (name) void this.drainOutdated(name).catch(this.onError);
+  }
+
+  /**
+   * When the harness was updated under its shared process, closes that harness's idle sessions (back to dormant,
+   * woken by their next message) so the adapter can replace the process. `current` is the session about to send:
+   * it goes dormant too even though its dispatch holds the order lock. True when the harness is outdated.
+   */
+  private async drainOutdated(harness: string, current?: string): Promise<boolean> {
+    const a = this.adapters.get(harness);
+    if (!a?.outdated || !(await a.outdated().catch(() => false))) return false;
+    const idle = [...this.sessions.values()].filter((l) => l.session && l.state === "idle" && !l.pending.size && this.reg.session(l.sid)?.harness === harness
+      && (l.sid === current || (!this.controls.has(l.sid) && !this.waking.has(l.sid) && !l.session.keepAliveWhileIdle)));
+    await Promise.all(idle.map((l) => this.toDormant(l).catch(this.onError)));
+    return true;
   }
 
   async harnesses(): Promise<string[]> {
@@ -502,7 +518,12 @@ export class SessionManager {
     const waking = this.waking.get(sid);
     if (waking) await waking;
     else if (this.get(sid).state === "dormant") await this.wake(sid);
-    const l = this.alive(sid);
+    let l = this.alive(sid);
+    const harness = this.reg.session(sid)?.harness;
+    if (l.state === "idle" && harness && await this.drainOutdated(harness, sid)) {
+      await this.wake(sid); // on the replaced process once no other session holds the old one
+      l = this.alive(sid);
+    }
     if (l.state !== "idle") throw new HarelayError("busy", "a turn is already running; wait or interrupt");
     if (images.length && !l.session!.supportsImages) throw new HarelayError("bad_request", "当前 harness 不支持图片输入");
     const rec = this.reg.session(sid);

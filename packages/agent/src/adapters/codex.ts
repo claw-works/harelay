@@ -19,6 +19,11 @@ const HARELAY_TOOLS = new Set([...HARELAY_TOOL_READ, "define_task", "run_task", 
 const HISTORY_PAGE = 8;
 const unknownMethod = (e: unknown) => e instanceof RpcError && (e.code === -32601 || (e.code === -32600 && /unknown variant/.test(e.message)));
 
+/** How long after replacing the app-server a resume waits for the old process to release the thread. */
+const WRITER_WAIT_MS = 15_000;
+/** How long one `codex --version` answer is reused when checking for an update. */
+const VERSION_TTL_MS = 60_000;
+
 const APPROVALS = new Set(["item/commandExecution/requestApproval", "item/fileChange/requestApproval"]);
 
 /** Drives Codex through one shared `codex app-server` process; each harelay session is one Codex thread. */
@@ -28,10 +33,36 @@ export class CodexAdapter implements HarnessAdapter {
   private args: string[];
   private rpc: Promise<StdioRpc> | null = null;
   private sessions = new Map<string, CodexSession>();
+  /** `codex --version` when the running app-server was spawned, and the latest answer (reused for VERSION_TTL_MS). */
+  private rpcVersion?: Promise<string | undefined>;
+  private latest?: { at: number; version: Promise<string | undefined> };
+  /** start() calls between taking the app-server and registering their session. */
+  private opening = 0;
+  private replacing?: Promise<void>;
+  private replacedAt = -Infinity;
+  private probeVersion: () => Promise<string | undefined>;
+  private versionTtlMs: number;
 
-  constructor(opts: { command?: string; args?: string[] } = {}) {
+  constructor(opts: { command?: string; args?: string[]; version?: () => Promise<string | undefined>; versionTtlMs?: number } = {}) {
     this.command = opts.command ?? "codex";
     this.args = opts.args ?? ["app-server"];
+    this.probeVersion = opts.version ?? (() => commandVersion(this.command));
+    this.versionTtlMs = opts.versionTtlMs ?? VERSION_TTL_MS;
+  }
+
+  private currentVersion() {
+    if (!this.latest || Date.now() - this.latest.at >= this.versionTtlMs) this.latest = { at: Date.now(), version: this.probeVersion().catch(() => undefined) };
+    return this.latest.version;
+  }
+
+  /**
+   * Codex was updated since the app-server started. Toolbox keeps only the two latest versions, so a long-lived
+   * app-server ends up running from a deleted install and fails to launch its helpers (codex-code-mode-host).
+   */
+  async outdated() {
+    if (!this.rpc || !this.rpcVersion) return false;
+    const [started, now] = await Promise.all([this.rpcVersion, this.currentVersion()]);
+    return !!started && !!now && started !== now;
   }
 
   async available() { return Bun.which(this.command) !== null; }
@@ -116,17 +147,21 @@ export class CodexAdapter implements HarnessAdapter {
   }
 
   async start(opts: HarnessStart): Promise<HarnessSession> {
+    try { return await this.open(await this.ensure(true), opts); } finally { this.opening--; }
+  }
+
+  private async open(rpc: StdioRpc, opts: HarnessStart): Promise<HarnessSession> {
     const config = { model: opts.model, approval: opts.approval, effort: opts.effort };
-    const rpc = await this.ensure();
     // Also on resume: a thread created elsewhere may carry a looser policy or an automatic reviewer.
     const safety = { approvalPolicy: "on-request", sandbox: "workspace-write", approvalsReviewer: "user" };
     // developerInstructions is added to the developer message (baseInstructions would replace Codex's base prompt).
     const tools = opts.automation ? { config: { "mcp_servers.harelay_automation": {...opts.automation} } } : {};
     const dev = opts.instructions ? { developerInstructions: opts.instructions } : {};
-    const r = await rpc.request(opts.resumeId ? "thread/resume" : "thread/start", {
+    const params = {
       // excludeTurns: the full history can exceed what the app-server answers (see readHistory), which reads it in pages.
       ...(opts.resumeId && { threadId: opts.resumeId, excludeTurns: true }), cwd: opts.cwd, ...safety, ...tools, ...dev,
-    });
+    };
+    const r = opts.resumeId ? await this.resume(rpc, params) : await rpc.request("thread/start", params);
     const s = new CodexSession(rpc, r.thread?.id ?? opts.resumeId, this.sessions, opts.cwd, config, !!opts.automation,
       r.model, (model) => this.defaultEffort(opts.cwd, model));
     if (opts.effort === "") await s.configure(config);
@@ -137,6 +172,19 @@ export class CodexAdapter implements HarnessAdapter {
       s.events.push({ k: "error", message: `could not load Codex history: ${e instanceof Error ? e.message : String(e)}` });
     }
     return this.register(s); // after the history, so live events can't interleave with it
+  }
+
+  /**
+   * Right after a replacement the old app-server's own codex process can outlive its launcher by a few seconds and
+   * still hold the thread's writer lock; wait for it. Otherwise "already has an active writer" is a real other writer.
+   */
+  private async resume(rpc: StdioRpc, params: Record<string, unknown>) {
+    for (;;) {
+      try { return await rpc.request("thread/resume", params); } catch (e) {
+        if (!(e instanceof RpcError && /already has an active writer/.test(e.message)) || Date.now() - this.replacedAt > WRITER_WAIT_MS) throw e;
+      }
+      await Bun.sleep(250);
+    }
   }
 
   /** Stops the shared app-server (Agent.stop). */
@@ -153,8 +201,33 @@ export class CodexAdapter implements HarnessAdapter {
     return s;
   }
 
-  private ensure(): Promise<StdioRpc> {
+  /** The app-server to use, replaced first when outdated; `opening` counts the caller as a start until it decrements. */
+  private async ensure(opening = false): Promise<StdioRpc> {
+    await (this.replacing ??= this.replaceOutdated().catch(() => {}).finally(() => { this.replacing = undefined; }));
+    if (opening) this.opening++; // synchronously after the replacement, so none can close the process under this start
+    return this.spawn();
+  }
+
+  /**
+   * Stops an outdated app-server once no session uses it; the next spawn runs the current install. Not earlier:
+   * a thread stays locked to the process that opened it (even after thread/unsubscribe) until that process exits.
+   */
+  private async replaceOutdated() {
+    const p = this.rpc;
+    if (!p || this.sessions.size || this.opening || !(await this.outdated())) return;
+    if (this.rpc !== p || this.sessions.size || this.opening) return;
+    this.rpc = null;
+    const rpc = await p.catch(() => undefined);
+    if (!rpc) return;
+    rpc.close();
+    await rpc.exited;
+    this.replacedAt = Date.now();
+  }
+
+  private spawn(): Promise<StdioRpc> {
     if (this.rpc) return this.rpc;
+    this.rpcVersion = this.probeVersion().catch(() => undefined);
+    this.latest = { at: Date.now(), version: this.rpcVersion };
     const rpc = new StdioRpc({
       command: this.command, args: this.args, env: childEnv(), jsonrpc2: false,
       onNotification: (method, params) => {
@@ -347,4 +420,14 @@ class CodexSession implements HarnessSession {
     for (const r of this.pending.values()) r(answer);
     this.pending.clear();
   }
+}
+
+/** The first line `command --version` prints, or undefined when it fails. */
+async function commandVersion(command: string): Promise<string | undefined> {
+  const proc = Bun.spawn([command, "--version"], { env: childEnv(), stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  const timer = setTimeout(() => { try { proc.kill(9); } catch {} }, 10_000);
+  try {
+    const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+    return code === 0 ? out.split("\n")[0]!.trim() || undefined : undefined;
+  } finally { clearTimeout(timer); }
 }

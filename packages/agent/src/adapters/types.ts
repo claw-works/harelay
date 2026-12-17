@@ -15,6 +15,11 @@ export interface HarnessAdapter {
   start(opts: HarnessStart, startSignal?: AbortSignal): Promise<HarnessSession>;
   /** Models the user can pick; [] when unknown. */
   models?(context?: ModelContext): Promise<ModelInfo[]>;
+  /**
+   * The harness was updated after its shared process started, so that process may be broken (an updater can delete
+   * the files it still loads). SessionManager then closes the idle sessions so the adapter can replace the process.
+   */
+  outdated?(): Promise<boolean>;
   /** Releases child processes; called by Agent.stop() after sessions are closed. */
   shutdown?(): Promise<void> | void;
   /** A foreign writer, with a pinned peer address when browser input is supported. */

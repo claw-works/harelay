@@ -459,3 +459,28 @@ test("per-model effort is validated and simultaneous client updates reach the sa
     expect(fake.configured.at(-1)).toMatchObject({ model: "b", effort: "" });
   } finally { await sm.closeAll(); }
 });
+
+test("an outdated harness: idle sessions go dormant and the sender restarts before its turn", async () => {
+  class Updated extends FakeAdapter {
+    stale = false;
+    async outdated() { return this.stale; }
+    override async start(opts: Parameters<FakeAdapter["start"]>[0]) { this.stale = false; return super.start(opts); }
+  }
+  const adapter = new Updated();
+  const sm = new SessionManager({ adapters: [adapter], broadcast: () => {} });
+  const idle = async () => { for (let i = 0; i < 200 && sm.live().some((l) => l.state === "running"); i++) await Bun.sleep(5); };
+  const a = await sm.start("fake", tmpdir()), b = await sm.start("fake", tmpdir());
+  await sm.send(a.sid, "one");
+  await idle();
+  adapter.stale = true;
+  await sm.send(a.sid, "two");
+  await idle();
+  expect(adapter.started.map((o) => o.resumeId).slice(2)).toEqual([expect.stringMatching(/^fake-/)]); // a woke once more
+  expect(sm.live().find((l) => l.sid === b.sid)?.state).toBe("dormant");
+  const evs = (await sm.sync(a.sid, 0)).events.map((e) => e.ev);
+  expect(evs.filter((e) => e.k === "turn_end")).toHaveLength(2);
+  expect(evs).not.toContainEqual({ k: "user_text", text: "[history]" }); // the replay is already in the ring
+  await sm.send(a.sid, "three"); // no longer outdated: no further restart
+  await idle();
+  expect(adapter.started).toHaveLength(3);
+});
