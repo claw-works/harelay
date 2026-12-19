@@ -409,18 +409,42 @@ dsh acp --help
   config:
     providers:
       amazon-bedrock:
+        baseURL: https://bedrock-runtime.us-east-1.amazonaws.com
         models:
           - id: deepseek.v3.2
             name: DeepSeek V3.2 (Bedrock)
             contextWindow: 131072
             maxTokens: 4096
+          - id: qwen.qwen3-coder-next
+            name: Qwen3 Coder Next (Bedrock)
+            contextWindow: 131072
+            maxTokens: 4096
+          - id: global.openai.gpt-6.3-astra
+            name: GPT-6.3 Astra (Global)
+            contextWindow: 1050000
+            input: [text, image]
+            reasoningEfforts: {low: low, medium: medium, high: high, xhigh: xhigh, max: max}
+          - id: global.openai.gpt-6.2-astra
+          - id: global.openai.gpt-6.2-sol
+          - id: global.anthropic.claude-fable-5-2
+          - id: global.anthropic.claude-opus-5-5
+          - id: global.anthropic.claude-sonnet-5-5
 - id: acp
   config:
     provider: amazon-bedrock
     model: deepseek.v3.2
 ```
 
-重启工作机后，从「新建会话」选择 `dsh`。会话操作菜单提供模型选择，以及当前模型声明的思考强度。DSH 需要授权时会把请求送到浏览器。
+第一次安装 DSH 后，重启工作机，在「新建会话」选择 `dsh` 和模型。只更新上述模型列表时，刷新网页并新建 DSH 会话即可读取新配置。会话内可在「会话操作 → 模型」切换，并调整当前模型支持的思考强度。DSH 需要授权时会把请求送到浏览器。
+
+要让终端命令 `dsh headless` 使用相同的模型列表，把同一段 `llm-pi-ai` 配置合并到 `~/.dsh/profiles/headless/cordis.patch.yml`。下面用 `agent-default-model` 将终端的默认模型设为 Opus 5.5。
+
+```yaml
+- id: agent-default-model
+  config:
+    provider: amazon-bedrock
+    model: global.anthropic.claude-opus-5-5
+```
 
 终端的 DSH 会话可从项目的「⋯ → 续接外部会话 → dsh」打开。请先退出持有该会话的终端，并确保两端使用同一个 `DSH_HOME` 和项目目录。DSH 负责恢复模型上下文。使用默认 v4 JSONL 存储时，网页还会显示最近 100 条用户和助手文本，支持原生 Zstandard 压缩记录。自定义存储后端的旧消息预览取决于其是否保留默认格式。
 
