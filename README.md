@@ -513,6 +513,43 @@ AWS_PROFILE=default AWS_REGION=us-east-1 pi --no-session --no-tools \
 }
 ```
 
+**通过 Bedrock Mantle 使用 GPT‑6.3 Astra**　Pi 可以直连 `us-east-1` 的 Mantle Responses API。下面的配置复用本文 Copilot 一节安装的 `aws-bedrock-token-generator`。若装在其他 Python 环境，请替换 `apiKey` 命令中的解释器路径。Pi 在每次请求时执行这条命令，用工作机的 AWS 身份生成短期密钥。
+
+把 `bedrock-mantle` 合并到工作机用户的 `~/.pi/agent/models.json` 的 `providers` 中。
+
+```json
+{
+  "providers": {
+    "bedrock-mantle": {
+      "baseUrl": "https://bedrock-mantle.us-east-1.api.aws/openai/v1",
+      "api": "openai-responses",
+      "apiKey": "!\"$HOME/.local/share/harelay/copilot-bedrock-venv/bin/python\" -I -c 'from aws_bedrock_token_generator import provide_token; print(provide_token(region=\"us-east-1\"))'",
+      "models": [{
+        "id": "openai.gpt-6.3-astra",
+        "name": "GPT-6.3 Astra (Mantle)",
+        "input": ["text", "image"],
+        "reasoning": true,
+        "thinkingLevelMap": {"off": null, "minimal": null, "xhigh": "xhigh", "max": "max"},
+        "contextWindow": 1050000,
+        "maxTokens": 130000,
+        "cost": {
+          "input": 8.8, "output": 44, "cacheRead": 0.44, "cacheWrite": 11,
+          "tiers": [{"inputTokensAbove": 272000, "input": 17.6, "output": 66, "cacheRead": 0.88, "cacheWrite": 22}]
+        }
+      }]
+    }
+  }
+}
+```
+
+如果 `settings.json` 已设置 `enabledModels`，在数组中追加 `bedrock-mantle/openai.gpt-6.3-astra`。刷新网页，在「新建会话 → pi → 模型」选择 **GPT-6.3 Astra (Mantle)**。终端可用同一个模型 ID 实测。
+
+```sh
+pi --no-session --no-tools --model bedrock-mantle/openai.gpt-6.3-astra -p '只回复 OK'
+```
+
+[AWS 的 GPT‑6.3 Astra 端点、模型限制与区域定价](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-3-astra.html)
+
 选「项目 ⋯ → 续接外部会话 → pi」可继续相同目录中的 Pi 终端会话。网页使用 Pi 的内置工具、harelay 的会话 MCP 工具和 harelay 的审批设置。适配器从工作机安装的 npm 包加载 Pi SDK。需要指定安装位置时可设置 `config.json` 的 `pi.executable` 为该包的 `pi` 命令路径。
 
 ## 开发和测试
