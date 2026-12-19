@@ -446,6 +446,38 @@ dsh acp --help
     model: global.anthropic.claude-opus-5-5
 ```
 
+**通过 Bedrock Mantle 使用 GPT‑6.3 Astra**　网页中的 `GPT-6.3 Astra (Global)` 使用 Runtime 的跨区域推理配置。要使用 Mantle 在 `us-east-1` 的区域额度，可复用工作机上的 LiteLLM 网关。在网关的 `model_list` 中追加以下条目，然后重载网关。网关使用自己的 AWS 凭据链签名。
+
+```yaml
+- model_name: openai.gpt-6.3-astra
+  litellm_params:
+    model: bedrock_mantle/openai.gpt-6.3-astra
+    aws_region_name: us-east-1
+  model_info:
+    mode: responses
+    supported_endpoints: [/v1/responses]
+    use_openai_responses_path: true
+    supports_reasoning: true
+```
+
+在 DSH 的 `llm-pi-ai.config.providers` 下加入以下条目，与 `amazon-bedrock` 同级。将 `baseURL` 中的端口改为本机网关端口，通过 DSH 凭据存储或启动环境提供 `MANTLE_GATEWAY_KEY`（本机网关密钥）。刷新网页后，在「新建会话 → dsh → 模型」选择 **GPT-6.3 Astra (Mantle)**。该条目将请求发往 `https://bedrock-mantle.us-east-1.api.aws/openai/v1/responses`。
+
+```yaml
+bedrock-mantle:
+  displayName: Bedrock Mantle
+  api: openai-responses
+  apiKeyEnv: MANTLE_GATEWAY_KEY
+  baseURL: http://127.0.0.1:18475/v1
+  models:
+    - id: openai.gpt-6.3-astra
+      name: GPT-6.3 Astra (Mantle)
+      contextWindow: 1050000
+      input: [text, image]
+      reasoningEfforts: {low: low, medium: medium, high: high, xhigh: xhigh, max: max}
+```
+
+[AWS 的 GPT‑6.3 Astra 模型与端点说明](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-3-astra.html)
+
 终端的 DSH 会话可从项目的「⋯ → 续接外部会话 → dsh」打开。请先退出持有该会话的终端，并确保两端使用同一个 `DSH_HOME` 和项目目录。DSH 负责恢复模型上下文。使用默认 v4 JSONL 存储时，网页还会显示最近 100 条用户和助手文本，支持原生 Zstandard 压缩记录。自定义存储后端的旧消息预览取决于其是否保留默认格式。
 
 [DSH ACP 协议](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/acp/acp/README.md) · [DSH 提供商配置](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/llm/llm-pi-ai/README.md)
