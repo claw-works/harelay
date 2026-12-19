@@ -460,7 +460,7 @@ dsh acp --help
     supports_reasoning: true
 ```
 
-在 DSH 的 `llm-pi-ai.config.providers` 下加入以下条目，与 `amazon-bedrock` 同级。将 `baseURL` 中的端口改为本机网关端口，通过 DSH 凭据存储或启动环境提供 `MANTLE_GATEWAY_KEY`（本机网关密钥）。刷新网页后，在「新建会话 → dsh → 模型」选择 **GPT-6.3 Astra (Mantle)**。该条目将请求发往 `https://bedrock-mantle.us-east-1.api.aws/openai/v1/responses`。
+在 DSH 的 `llm-pi-ai.config.providers` 下加入以下条目，与 `amazon-bedrock` 同级。将 `baseURL` 中的端口改为本机网关端口，在工作机用户的 `~/.dsh/.env` 设置 `MANTLE_GATEWAY_KEY` 为本机网关密钥，并将文件权限设为 `0600`。刷新网页后，在「新建会话 → dsh → 模型」选择 **GPT-6.3 Astra (Mantle)**。该条目将请求发往 `https://bedrock-mantle.us-east-1.api.aws/openai/v1/responses`。
 
 ```yaml
 bedrock-mantle:
