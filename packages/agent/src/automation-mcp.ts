@@ -73,6 +73,15 @@ const tools: Tool[] = [
       "Queue one run of a defined task. The worker runs it in the dedicated task session.",
     inputSchema: named,
   },
+  ...[
+    ["pause_task", "Pause future runs and cancel any queued run. A run in progress can finish."],
+    ["resume_task", "Resume scheduling a paused task."],
+  ].map(([name, description]): Tool => ({
+    name, description,
+    inputSchema: { type: "object", properties: { name: { type: "string",
+      description: "Task name in this conversation. Omit when operating on this task's own dedicated session." } },
+      additionalProperties: false },
+  })),
   {
     name: "list_tasks",
     description: "List the automations for this conversation, with next run time and last run status.",
@@ -164,6 +173,13 @@ export async function serveAutomationTools(home: string, sid: string, cwd?: stri
         case "run_task":
           db.action(sid, args.name as string, "run");
           break;
+        case "pause_task":
+        case "resume_task": {
+          if (Object.keys(args).some(key => key !== "name")) throw Error("此工具只接受可选参数 name");
+          const target = args.name === undefined ? sid : { name: args.name as string, sessionId: sid };
+          const receipt = db.setPaused(target, params.name === "pause_task");
+          return { content: [{ type: "text", text: JSON.stringify(receipt) }] };
+        }
         case "delete_task":
           db.action(sid, args.name as string, "delete");
           break;

@@ -196,16 +196,30 @@ export class Automations {
         : this.db.run("UPDATE tasks SET queued=1 WHERE sid=? AND name=? AND runSid=coalesce(?,runSid) AND paused=0 AND status!='running'", [sid, name, runSid]);
     if (!result.changes) throw new HarelayError("conflict", action === "run" ? "任务已暂停、正在执行或已删除" : "任务正在执行或已删除");
   }
-  setPaused(id: string, paused: boolean, now = Date.now()) {
-    this.db.transaction(() => {
+  private taskIdByName(name: string, sid: string | null = null) {
+    // Session tools can manage the task they are running in and the tasks they created.
+    const matches = this.db.query<{ runSid: string }, [string, string | null]>(
+      "SELECT runSid FROM tasks WHERE name=?1 AND (?2 IS NULL OR sid=?2 OR runSid=?2) LIMIT 2",
+    ).all(taskName(name), sid);
+    if (!matches.length) throw new HarelayError("not_found", "找不到指定名称的任务");
+    if (matches.length > 1) throw new HarelayError("conflict", sid
+      ? "当前任务与它创建的任务同名。操作当前任务时请省略名称，要操作其他任务请使用工作机命令和任务 ID。"
+      : "有多个同名任务。用 harelay tasks list 查看 ID，再用 --id 指定任务。");
+    return matches[0].runSid;
+  }
+  setPaused(target: string | { name: string; sessionId?: string }, paused: boolean, now = Date.now()) {
+    return this.db.transaction(() => {
+      const id = typeof target === "string" ? target : this.taskIdByName(target.name, target.sessionId);
       const task = this.get(id);
-      if (!!task.paused === paused) return;
-      let nextAt = task.nextAt;
-      if (!paused && nextAt !== null && task.everyMinutes && nextAt < now) {
-        const interval = task.everyMinutes * 60_000;
-        nextAt += Math.ceil((now - nextAt) / interval) * interval;
+      if (!!task.paused !== paused) {
+        let nextAt = task.nextAt;
+        if (!paused && nextAt !== null && task.everyMinutes && nextAt < now) {
+          const interval = task.everyMinutes * 60_000;
+          nextAt += Math.ceil((now - nextAt) / interval) * interval;
+        }
+        this.db.run("UPDATE tasks SET paused=?,queued=0,nextAt=? WHERE runSid=?", [Number(paused), nextAt, id]);
       }
-      this.db.run("UPDATE tasks SET paused=?,queued=0,nextAt=? WHERE runSid=?", [Number(paused), nextAt, id]);
+      return { id, name: task.name, paused };
     }).immediate();
   }
   removeSession(runSid: string) {

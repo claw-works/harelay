@@ -19,6 +19,9 @@ const USAGE = `usage: harelay <command>
   pair [--web <https-url>]                  show a one-time pairing QR code (5 min)
   start                                     connect to the relay and serve sessions
   peers                                     list paired devices and their last activity (UTC)
+  tasks list                                list local tasks and IDs as JSON
+  tasks <pause|resume> <name>               pause or resume a uniquely named local task
+  tasks <pause|resume> --id <task-id>       pause or resume by exact task ID
   unpair <id-prefix|name>                   revoke a paired device
   lease show <claude-session-id>            list live Claude processes and any legacy lease
   lease release <claude-session-id>         clear a legacy lease file
@@ -37,12 +40,6 @@ const flag = (name: string) => {
   if (v === undefined || v.startsWith("--")) return die(`--${name} needs a value`);
   return v;
 };
-const relayFlag = flag("relay");
-if (relayFlag) {
-  let proto = "";
-  try { proto = new URL(relayFlag).protocol; } catch {}
-  if (proto !== "ws:" && proto !== "wss:") die(`--relay must be a ws:// or wss:// URL, got ${relayFlag}`);
-}
 const home = homeDir();
 
 switch (cmd) {
@@ -54,6 +51,12 @@ switch (cmd) {
     break;
   }
   case "init": {
+    const relayFlag = flag("relay");
+    if (relayFlag) {
+      let proto = "";
+      try { proto = new URL(relayFlag).protocol; } catch {}
+      if (proto !== "ws:" && proto !== "wss:") die(`--relay must be a ws:// or wss:// URL, got ${relayFlag}`);
+    }
     const identity = ensureIdentity(home);
     const prev = existsSync(join(home, "config.json")) ? loadConfig(home) : defaultConfig();
     const cfg = { ...prev, relay: relayFlag ?? prev.relay, name: flag("name") ?? prev.name };
@@ -115,6 +118,27 @@ switch (cmd) {
       const active = p.lastActiveAt === undefined ? "unknown" : new Date(p.lastActiveAt).toISOString().replace(/\.\d{3}Z$/, "Z");
       console.log(`${p.id.slice(0, 12)} ${p.name}：\ncreated：${new Date(p.pairedAt).toISOString()}\nlast active：${active}\n---`);
     }
+    break;
+  }
+  case "tasks": {
+    const [action, key, id] = rest;
+    const byName = rest.length === 2;
+    const byId = rest.length === 3 && key === "--id" && !!id;
+    const valid = action === "list" ? rest.length === 1 : (action === "pause" || action === "resume") && (byName || byId);
+    if (!valid) {
+      die("usage: harelay tasks list | harelay tasks <pause|resume> <name> | harelay tasks <pause|resume> --id <task-id>");
+    }
+    const { Automations } = await import("./automations");
+    const tasks = new Automations(home);
+    try {
+      const result = action === "list"
+        ? tasks.catalog().map(t => ({ ...t, paused: !!t.paused, queued: !!t.queued }))
+        : tasks.setPaused(id ?? { name: key }, action === "pause");
+      console.log(JSON.stringify(result, null, 2));
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : String(e));
+      process.exitCode = 1;
+    } finally { tasks.close(); }
     break;
   }
   case "lease": {

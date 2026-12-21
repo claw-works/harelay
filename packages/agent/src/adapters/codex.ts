@@ -12,7 +12,7 @@ const YOLO = { approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess
 const SAFE = { approvalPolicy: "on-request", sandboxPolicy: { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false } };
 
 const HARELAY_TOOL_READ = new Set(["list_tasks", "group_search", "project_search"]);
-const HARELAY_TOOLS = new Set([...HARELAY_TOOL_READ, "define_task", "run_task", "delete_task", "send_images", "publish_file", "fetch_attachment", "prepare_transfer",
+const HARELAY_TOOLS = new Set([...HARELAY_TOOL_READ, "define_task", "run_task", "pause_task", "resume_task", "delete_task", "send_images", "publish_file", "fetch_attachment", "prepare_transfer",
   "group_delegate", "group_note", "group_question", "group_share_file", "group_fetch_file", "project_note"]);
 
 /** Turns per thread/turns/list page: one reply stays far below the app-server's 16 MiB message limit. */

@@ -108,9 +108,11 @@ test("command and file approvals answer accept / decline back to the server", as
 });
 
 test.each([
-  ["define_task", "other"], ["group_note", "other"], ["group_search", "read"], ["project_note", "other"],
+  ["define_task", "other"], ["pause_task", "other"], ["resume_task", "other"],
+  ["group_note", "other"], ["group_search", "read"], ["project_note", "other"],
 ])("Codex %s calls present their arguments and honor a denied approval", async (tool, kind) => {
-  const input = tool==="define_task" ? {name:"weekly",prompt:"check tests"} : {text:"group verification"};
+  const input = tool==="define_task" ? {name:"weekly",prompt:"check tests"}
+    : tool.endsWith("_task") ? {name:"weekly"} : {text:"group verification"};
   const a = fake({ ...newThread, "turn/start": [
     { reply: { turn: { id: "u1" } } },
     { request: { method: "mcpServer/elicitation/request", params: {

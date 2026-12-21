@@ -3,6 +3,8 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { SessionState } from "@harelay/protocol";
 import { readInboxImages } from "../src/inbox-images";
 import { Automations, AutomationScheduler } from "../src/automations";
@@ -105,6 +107,54 @@ test("a paused one-shot runs once when enabled after the scheduled time", () => 
     expect(db.claim(key, now)?.prompt).toBe("go");
     db.finish(key, "completed", "done");
     expect(db.pending(now + 1)).toEqual([]);
+  } finally { db.close(); }
+});
+
+test("MCP can pause its own run or a task defined here, keeping unrelated sessions separate", async () => {
+  const db = fixture();
+  const mcp = new Client({ name: "automation-test", version: "1" });
+  try {
+    db.define("source", { name: "daily", prompt: "test" });
+    const current = db.catalog()[0].id;
+    db.define(current, { name: "child", prompt: "test" });
+    db.define("other", { name: "private", prompt: "test" });
+    db.action("source", "daily", "run");
+    expect(db.claim({ sid: "source", name: "daily" }, Date.now())).toBeTruthy();
+    await mcp.connect(new StdioClientTransport({ command: process.execPath,
+      args: [join(import.meta.dir, "../src/cli.ts"), "automation-mcp", homes.at(-1)!, current] }));
+    const names = (await mcp.listTools()).tools.map(t => t.name);
+    expect(names).toContain("pause_task");
+    expect(names).toContain("resume_task");
+    expect((await mcp.callTool({ name: "pause_task", arguments: { id: "other" } })).isError).toBe(true);
+    expect(db.get(current).paused).toBe(0);
+    expect((await mcp.callTool({ name: "pause_task", arguments: {} })).isError).not.toBe(true);
+    expect(db.get(current)).toMatchObject({ paused: 1, status: "running" });
+    expect(db.finish({ runSid: current }, "completed", "done")).toBe(true);
+    expect((await mcp.callTool({ name: "pause_task", arguments: { name: "child" } })).isError).not.toBe(true);
+    expect(db.list(current)[0].paused).toBe(1);
+    expect((await mcp.callTool({ name: "pause_task", arguments: { name: "private" } })).isError).toBe(true);
+    expect(db.list("other")[0].paused).toBe(0);
+    expect((await mcp.callTool({ name: "resume_task", arguments: {} })).isError).not.toBe(true);
+    expect(db.get(current).paused).toBe(0);
+  } finally { await mcp.close(); db.close(); }
+});
+
+test("local CLI resolves unique names and requires an ID to disambiguate worker tasks", () => {
+  const db = fixture();
+  const home = homes.at(-1)!;
+  const cli = (...args: string[]) => Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli.ts"), "tasks", ...args],
+    { env: { ...process.env, HARELAY_HOME: home } });
+  try {
+    db.define("alpha", { name: "daily", prompt: "test" });
+    const id = db.catalog()[0].id;
+    expect(cli("pause", "daily").exitCode).toBe(0);
+    db.define("beta", { name: "daily", prompt: "other" });
+    expect(cli("resume", "daily").exitCode).toBe(1);
+    expect(JSON.parse(cli("list").stdout.toString())).toContainEqual(expect.objectContaining({ id, paused: true }));
+    expect(cli("resume", "--id", id).exitCode).toBe(0);
+    expect(db.get(id).paused).toBe(0);
+    expect(cli("pause", "missing").exitCode).toBe(1);
+    expect(db.list("beta")[0].paused).toBe(0);
   } finally { db.close(); }
 });
 
