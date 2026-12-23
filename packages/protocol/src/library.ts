@@ -1,6 +1,6 @@
 // Raw chunks fit in one encrypted relay frame after both layers of base64 encoding.
 export const LIBRARY_CHUNK = 192 * 1024;
-export const DEFAULT_LIBRARY_LIMIT = 50 * 1024 * 1024;
+export const DEFAULT_LIBRARY_LIMIT = 1024 ** 3;
 export type LibraryKind = "upload" | "output";
 export interface LibraryFile {
   id: string;

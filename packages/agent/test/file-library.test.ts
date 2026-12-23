@@ -7,6 +7,20 @@ import { LIBRARY_CHUNK, splitAttachments } from "@harelay/protocol";
 import { openPrivateDatabase } from "../src/store";
 import { FileLibrary } from "../src/file-library";
 
+test("the default file limit accepts exactly 1 GiB", () => {
+  const home = mkdtempSync(join(tmpdir(), "library-limit-"));
+  const db = openPrivateDatabase(home, "queue.sqlite");
+  try {
+    const library = new FileLibrary(db, home);
+    const begin = (size: number) => library.begin("peer", randomUUID(), "large.bin", size, "0".repeat(64));
+    expect(begin(1024 ** 3)).toBe(0);
+    expect(() => begin(1024 ** 3 + 1)).toThrow("单个文件最多");
+  } finally {
+    db.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("interrupted transfers resume, old chat references survive removal, and project deliverables are snapshots", () => {
   const home = mkdtempSync(join(tmpdir(), "library-test-")),
     cwd = realpathSync(mkdtempSync(join(tmpdir(), "library-project-")));
