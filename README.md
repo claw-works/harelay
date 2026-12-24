@@ -186,4 +186,4 @@ bun run test
 
 ## 许可
 
-harelay 的项目许可证待确定。随项目提供的第三方图标有单独的来源和许可说明。工作机二进制包含 Claude Agent SDK 的 JavaScript，分发时还需核对该 SDK 的适用条款。[图标来源与许可](packages/web/public/harness-icons/LICENSE.txt) · [Claude Agent SDK 适用条款](https://code.claude.com/docs/en/legal-and-compliance)
+harelay 自有代码采用 MIT 许可证。第三方依赖和图标遵循各自的许可条款。工作机二进制包含 Claude Agent SDK 的 JavaScript。[MIT 许可证](LICENSE) · [图标来源与许可](packages/web/public/harness-icons/LICENSE.txt) · [Claude Agent SDK 适用条款](https://code.claude.com/docs/en/agent-sdk/overview#license-and-terms)
