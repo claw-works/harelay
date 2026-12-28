@@ -1,5 +1,6 @@
 import type { Decision, HarnessEvent, ChatImage, ModelInfo, SessionInfo } from "@harelay/protocol";
 import { KiroEffort } from "./kiro-effort";
+import { KiroUsage } from "./kiro-usage";
 import { HarelayError } from "../errors";
 import { AsyncQueue } from "../util/async-queue";
 import { childEnv } from "../util/env";
@@ -139,6 +140,7 @@ export class AcpAdapter implements HarnessAdapter {
 
   private add(id: string, rpc: StdioRpc, caps: Json, cwd: string, instructions?: string): AcpSession {
     const s = new AcpSession(id, rpc, caps, this.o.cancelGraceMs ?? 10_000, () => this.sessions.get(id) === s && this.sessions.delete(id), cwd, instructions, this.o.dedicated, this.o.resetEffortByModel);
+    if (this.o.kiro) s.kiroUsage = new KiroUsage(rpc, id, !!caps._meta?.kiro);
     this.sessions.set(id, s);
     return s;
   }
@@ -156,6 +158,7 @@ export class AcpAdapter implements HarnessAdapter {
         command: this.o.command, args: this.o.args, cwd: this.o.cwd, env: this.o.env ?? childEnv(), jsonrpc2: true,
         onNotification: (method, params) => {
           if (method === "session/update") this.sessions.get(params?.sessionId)?.update(params.update);
+          else if (method === "_kiro.dev/metadata") this.sessions.get(params?.sessionId)?.kiroUsage?.updateTurn(params.meteringUsage);
         },
         onRequest: async (method, params, id) => {
           if (method !== "session/request_permission") throw new RpcError(-32601, "not supported by harelay");
@@ -222,7 +225,7 @@ export class DedicatedAcpSessions {
   async shutdown() { await Promise.all([...this.engines].map(engine => engine.shutdown())); }
 }
 
-type Turn = { cancelled: boolean; timer?: ReturnType<typeof setTimeout>; end: (ev: HarnessEvent) => void };
+type Turn = { command: boolean; cancelled: boolean; timer?: ReturnType<typeof setTimeout>; end: (ev: HarnessEvent) => void };
 
 class AcpSession implements HarnessSession {
   readonly events = new AsyncQueue<HarnessEvent>();
@@ -231,6 +234,7 @@ class AcpSession implements HarnessSession {
   /** Last known title/kind/rawInput of in-flight tool calls; permission requests may carry only the id. */
   private tools = new Map<string, Json>();
   private turn: Turn | null = null;
+  kiroUsage?: KiroUsage;
   private closed = false;
   models?: AcpModels;
   /** The agent's own pick when the session opened; what clearing the model goes back to. */
@@ -270,6 +274,7 @@ class AcpSession implements HarnessSession {
   }
 
   update(u: Json) {
+    this.kiroUsage?.update(u);
     if (u?.sessionUpdate === "config_option_update") {
       this.kiroEffort?.update(u);
       this.readThoughtLevel(u);
@@ -307,9 +312,9 @@ class AcpSession implements HarnessSession {
   get supportsImages() { return this.caps.promptCapabilities?.image === true; }
 
   send(text: string, images: ChatImage[] = []): void {
-    // ACP has no system-prompt field: the persona rides on the session's first successful prompt.
-    if (this.instructions) text = `[角色设定]\n${this.instructions}\n[/角色设定]\n\n${text}`;
+    const usage = !images.length && text.trim() === "/usage" ? this.kiroUsage : undefined;
     const turn: Turn = {
+      command: !!usage,
       cancelled: false,
       end: (ev) => { // first settlement wins; a reply after the cancel grace period is ignored
         if (this.turn !== turn) return;
@@ -319,17 +324,29 @@ class AcpSession implements HarnessSession {
       },
     };
     this.turn = turn;
+    const failed = (e: unknown) => turn.end({ k: "turn_end", status: "failed", error: e instanceof Error ? e.message : String(e) });
+    if (usage) {
+      usage.read().then(report => {
+        if (this.closed || this.turn !== turn) return;
+        this.events.push({ k: "text", text: report });
+        turn.end({ k: "turn_end", status: "completed" });
+      }, failed);
+      return;
+    }
+    // ACP has no system-prompt field: the persona rides on the session's first successful prompt.
+    if (this.instructions) text = `[角色设定]\n${this.instructions}\n[/角色设定]\n\n${text}`;
     const prompt = [
       ...(text || !images.length ? [{ type: "text", text }] : []),
       ...images.map(({ mimeType, data }) => ({ type: "image", mimeType, data })),
     ];
     this.rpc.request("session/prompt", { sessionId: this.id, prompt }, 0).then(
       (r) => { this.instructions = undefined; turn.end(stopReasonToTurnEnd(r?.stopReason)); },
-      (e) => turn.end({ k: "turn_end", status: "failed", error: e instanceof Error ? e.message : String(e) }),
+      failed,
     );
   }
 
   async interrupt(): Promise<void> {
+    if (this.turn?.command) return this.turn.end(INTERRUPTED);
     this.rpc.notify("session/cancel", { sessionId: this.id }); // harmless when idle
     this.cancelApprovals(); // ACP: the client must answer pending permission requests with cancelled
     const t = this.turn;
@@ -400,7 +417,7 @@ class AcpSession implements HarnessSession {
     if (this.closed) return;
     this.closed = true;
     const registered = this.onClose(); // false: a late start whose id now belongs to another session; don't touch it
-    if (this.turn && registered) this.rpc.notify("session/cancel", { sessionId: this.id });
+    if (this.turn && !this.turn.command && registered) this.rpc.notify("session/cancel", { sessionId: this.id });
     this.cancelApprovals();
     clearTimeout(this.turn?.timer);
     this.turn = null;

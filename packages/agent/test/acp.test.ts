@@ -42,6 +42,78 @@ const outcomes = (evs: HarnessEvent[]) => answers(evs).map((a) => a.result?.outc
 const turnEnds = (evs: HarnessEvent[]) => evs.filter((e) => e.k === "turn_end");
 const texts = (evs: HarnessEvent[]) => evs.flatMap((e) => (e.k === "text_delta" ? [e.text] : []));
 
+test("Kiro V2 handles a standalone /usage before the bot persona and leaves ordinary prompts alone", async () => {
+  const a = adapter({
+    "_kiro.dev/commands/execute": [chunk("$line"), { reply: { success: true, message: "Credits: 12 of 100" } }],
+    "session/prompt": [chunk("$line"), { notify: { method: "_kiro.dev/metadata", params: {
+      sessionId: "$params.sessionId", meteringUsage: [{ value: 1, unit: "credit", unitPlural: "credits" }],
+    } } }, { reply: { stopReason: "end_turn" } }],
+  }, { kiro: true });
+  const s = await a.start({ cwd: "/w", instructions: "Be brief" });
+  const { evs } = collect(s);
+  s.send(" /usage\n");
+  await until(() => turnEnds(evs).length === 1);
+  expect(JSON.parse(texts(evs)[0])).toMatchObject({ method: "_kiro.dev/commands/execute", params: {
+    sessionId: "/w", command: { command: "usage", args: {} },
+  } });
+  expect(evs).toContainEqual({ k: "text", text: expect.stringContaining("Credits: 12 of 100") });
+  s.send("解释 /usage");
+  await until(() => turnEnds(evs).length === 2);
+  expect(JSON.parse(texts(evs)[1]).params.prompt[0].text).toBe("[角色设定]\nBe brief\n[/角色设定]\n\n解释 /usage");
+  s.send("/usage");
+  await until(() => turnEnds(evs).length === 3);
+  expect(evs).toContainEqual({ k: "text", text: expect.stringContaining("**最近收到的单轮用量**　1 credit") });
+});
+
+test("Kiro V3 /usage renders account quota and the latest session total from replay", async () => {
+  const usage = (n: number) => ({ notify: { method: "session/update", params: { sessionId: "$params.sessionId", update: {
+    sessionUpdate: "session_info_update", _meta: { kiro: { kind: "session_usage", credits: [{ usage: n, unit: "credit", unitPlural: "credits" }] } },
+  } } } });
+  const a = adapter({
+    initialize: [{ reply: { agentCapabilities: { loadSession: true, _meta: { kiro: { extensionMethods: [] } } } } }],
+    "session/load": [usage(1), usage(2.5), { reply: {} }],
+    "_kiro/account/getUsage": [chunk("$line"), { reply: { success: true, message: "1 usage breakdowns", data: {
+      planName: "Test plan", billingCycleReset: "2027-01-01",
+      usageBreakdowns: [{ displayName: "Credits", used: 12, limit: 100, hasLimit: true }],
+    } } }],
+  }, { kiro: true });
+  const s = await a.start({ cwd: "/w", resumeId: "existing" });
+  const { evs } = collect(s);
+  s.send("/usage");
+  await until(() => turnEnds(evs).length === 1);
+  expect(JSON.parse(texts(evs)[0]).params).toEqual({ sessionId: "existing" });
+  const report = evs.find(e => e.k === "text");
+  expect(report?.text).toContain("Credits：12 / 100");
+  expect(report?.text).toContain("2.5 credits");
+  expect(report?.text).toContain("2027-01-01");
+});
+
+test("an unavailable Kiro usage command fails without sending a model prompt", async () => {
+  const a = adapter({ "_kiro.dev/commands/execute": [{ error: { code: -32601, message: "method not found" } }] }, { kiro: true });
+  const s = await a.start({ cwd: "/w" });
+  const { evs } = collect(s);
+  s.send("/usage");
+  await until(() => turnEnds(evs).length === 1);
+  expect(turnEnds(evs)).toEqual([{ k: "turn_end", status: "failed", error: expect.stringContaining("用量查询接口") }]);
+});
+
+test("interrupted /usage cannot put a late result into the next Kiro turn", async () => {
+  const a = adapter({
+    "_kiro.dev/commands/execute": [{ sleep: 40 }, { reply: { success: true, message: "late report" } }],
+    "session/prompt": [chunk("$line"), { reply: { stopReason: "end_turn" } }],
+  }, { kiro: true });
+  const s = await a.start({ cwd: "/w" });
+  const { evs } = collect(s);
+  s.send("/usage");
+  await s.interrupt();
+  s.send("/usage", [{ mimeType: "image/png", data: "iVBORw0KGgo=", preview: "/9j/" }]);
+  await until(() => turnEnds(evs).length === 2);
+  await Bun.sleep(55);
+  expect(turnEnds(evs)).toEqual([{ k: "turn_end", status: "interrupted" }, { k: "turn_end", status: "completed" }]);
+  expect(JSON.parse(texts(evs)[0]).params.prompt[1].type).toBe("image");
+  expect(evs.some(e => e.k === "text")).toBe(false);
+});
+
 test("ACP image prompts follow the negotiated image capability", async () => {
   const a = adapter({ initialize: [{ reply: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } } } }],
     "session/prompt": [chunk("$line"), { reply: { stopReason: "end_turn" } }] });
