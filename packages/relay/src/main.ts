@@ -20,13 +20,13 @@ if (group) {
       const arg = /^[a-zA-Z0-9./:[\]_-]+$/.test(url) ? url : "'" + url.replaceAll("'", "'\\''") + "'";
       console.log("# 请把末尾的 worker01 改成这台工作机的名称，例如 office-linux。这个名称会显示在工作机列表里。");
       console.log(`harelay init --relay ${arg} --code ${code} --name worker01`);
-    } else if (group === "workers" && action === "list" && !id) {
-      for (const worker of db.workers()) console.log(worker.id);
+    } else if (group === "workers" && action === "list" && (!id || id === "--ids-only") && !extra.length) {
+      for (const worker of db.workers()) console.log(id === "--ids-only" ? worker.id : `${worker.id}\t${worker.name ?? "（未上报名称）"}`);
     } else if (group === "workers" && action === "revoke" && id && !extra.length) {
       if (!db.revoke(id)) throw new Error("Unknown worker ID");
       console.log("Worker access revoked");
     } else {
-      throw new Error("usage: harelay-relay [codes create | workers list | workers revoke <device-id>]");
+      throw new Error("usage: harelay-relay [codes create | workers list [--ids-only] | workers revoke <device-id>]");
     }
   } finally { db.close(); }
 } else {

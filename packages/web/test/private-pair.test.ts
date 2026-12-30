@@ -43,8 +43,13 @@ test("private relay: CLI enrollment, browser approval, independent routes, unpai
     expect((await cli([...init.slice(0, 4), "invalid", "--name", "wrong"], winner)).exit).toBe(1);
     expect(loadConfig(winner)).toMatchObject({ name: "worker01", privateRelay: true });
     const worker = deviceIdOf(loadIdentity(winner)!);
+    expect(db.workers()).toEqual([{ id: worker, name: "worker01" }]);
+    expect((await cli(["init", "--name", "办公 Mac"], winner)).exit).toBe(0);
+    expect(db.workers()).toEqual([{ id: worker, name: "办公 Mac" }]);
+    saveConfig(winner, { ...loadConfig(winner), name: "worker-renamed" });
     agent = new Agent(winner, [], () => {});
     await agent.start();
+    expect(db.workers()).toEqual([{ id: worker, name: "worker-renamed" }]);
     net.start();
     const links = Promise.withResolvers<string>();
     const confirm = Promise.withResolvers<boolean>();
@@ -63,6 +68,7 @@ test("private relay: CLI enrollment, browser approval, independent routes, unpai
 
     const otherWorker = generateIdentity();
     db.redeem(db.createCode().code, deviceIdOf(otherWorker));
+    expect(db.workers()).toContainEqual({ id: deviceIdOf(otherWorker), name: null });
     const target = probe(otherWorker);
     const denied = Promise.withResolvers<string>();
     const source = new RelayClient({ url: relay.url, identity: browser, onEnvelope: () => {}, onPeerOffline: denied.resolve });

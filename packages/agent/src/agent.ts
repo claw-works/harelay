@@ -109,14 +109,18 @@ export class Agent {
     this.groups = new GroupService({
       home,identity:id,registry:this.registry,workspace:this.workspace,sessions:this.sessions,log:this.log,
       send:(to,box)=>{ this.relay.send(to,box,"group_env"); }, changed:()=>this.indexChanged(),
-      routes:()=>syncAdmission(home,this.config.relay,id,undefined,this.config.privateRelay??false,()=>this.groups.peers()).then(()=>{}),
+      routes:()=>syncAdmission(home,this.config.relay,id,{ requirePrivate: this.config.privateRelay ?? false, groupPeers: () => this.groups.peers() }).then(()=>{}),
     });
     this.registry.onChange(() => this.indexChanged());
     this.relay = new RelayClient({
       url: this.config.relay,
       identity: id,
       requirePrivate: this.config.privateRelay,
-      admission: () => ({ peers: loadPeers(home).map(p => p.id), groupPeers:this.groups.peers() }),
+      admission: () => {
+        const config = loadConfig(home);
+        const workerName = config.relay === this.config.relay ? config.name : this.config.name;
+        return { workerName, peers: loadPeers(home).map(p => p.id), groupPeers: this.groups.peers() };
+      },
       onGroupEnvelope: (from,box)=>this.groups.envelope(from,box),
       onEnvelope: (from, box) => this.onEnvelope(from, box),
       onPeerOffline: (to) => this.subscribers.delete(to),

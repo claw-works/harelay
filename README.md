@@ -121,7 +121,9 @@ harelay-relay codes create
 
 终端会打印包含 `--relay`、`--code` 和 `--name worker01` 的完整 `harelay init` 命令。通过私密渠道交给工作机用户。**在工作机上**把 `worker01` 改为要显示的名称，再执行这条命令。每个接入码为 20 个字符，30 分钟内可登记一台工作机。登记后用原身份重连即可。接入码用于登记工作机，浏览器随后用自己的配对链接连接。
 
-relay 将登记记录和转发权限存放在 `~/.harelay-relay/admission.sqlite`。自定义 `HARELAY_RELAY_HOME` 时，服务和管理命令都要指向同一目录。管理员可用 `harelay-relay workers list` 查看设备 ID，用 `harelay-relay workers revoke DEVICE_ID` 撤销指定工作机的接入权限。
+relay 将登记记录和转发权限存放在 `~/.harelay-relay/admission.sqlite`。自定义 `HARELAY_RELAY_HOME` 时，服务和管理命令都要指向同一目录。管理员用 `harelay-relay workers list` 可查看每台已登记工作机的完整设备 ID 和名称。脚本可用 `harelay-relay workers list --ids-only` 每行读取一个 ID。撤销接入权限时使用 `harelay-relay workers revoke DEVICE_ID`。
+
+私有 relay 在工作机登记和重连时接收工作机的显示名称。旧记录显示「未上报名称」，升级工作机并重启 agent 后会自动补齐。已登记的工作机也可以用原系统用户和状态目录运行新版 `harelay init --name 新名称` 更新名称，原设备 ID 和配对继续有效。
 
 ### 运行工作机并配对
 

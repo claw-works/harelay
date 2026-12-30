@@ -13,6 +13,7 @@ test("single-use registration survives restarts, lost replies, expiry and revoca
     expect(code).toMatch(/^[A-HJ-NP-Z2-9]{20}$/);
     expect(expires).toBe(100 + CODE_TTL);
     expect(second.redeem(code, "one", expires - 1)).toBe(true);
+    second.setWorkerName("one", "  开发\n机\u001b\u202e  ");
     expect(first.redeem(code, "two", expires - 1)).toBe(false);
     expect(first.redeem(code, "one", expires + 1)).toBe(true);
     const expired = first.createCode(100);
@@ -20,11 +21,15 @@ test("single-use registration survives restarts, lost replies, expiry and revoca
     second.replacePeers("one", ["browser"]);
     const reopened = new Admission(home);
     try {
+      expect(reopened.workers()).toEqual([{ id: "one", name: "开发 机" }]);
       expect(reopened.isMember("browser")).toBe(true);
       expect(reopened.linked("browser", "one")).toBe(true);
       expect(reopened.revoke("one")).toBe(true);
+      expect(reopened.workers()).toEqual([]);
       expect(reopened.isMember("browser")).toBe(false);
       expect(first.redeem(code, "one", expires - 1)).toBe(false);
+      expect(first.redeem(first.createCode().code, "one")).toBe(true);
+      expect(first.workers()).toEqual([{ id: "one", name: null }]);
     } finally { reopened.close(); }
   } finally { first.close(); second.close(); rmSync(home, { recursive: true }); }
 });

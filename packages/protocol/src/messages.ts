@@ -4,6 +4,7 @@ import type { DeviceId } from "./identity";
 // ---- relay framing (visible to relay) ----
 export interface RelayAdmission {
   code?: string;
+  workerName?: string;
   peers?: DeviceId[];
   groupPeers?: DeviceId[];
   pairWindow?: { route: string; exp: number };

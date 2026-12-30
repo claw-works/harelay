@@ -38,8 +38,9 @@ export class PrivateRouting {
     if (w !== undefined && (!w || !routeValid(w.route) || !Number.isSafeInteger(w.exp) || w.exp <= Date.now() || this.windows.has(w.route))) return false;
     if ((args.peers !== undefined || args.groupPeers !== undefined) && (this.workerRevisions.get(id) ?? 0) > challengedAt) return "retry";
     if (args.code !== undefined && !this.db.redeem(args.code, id)) return false;
-    if (w || args.peers !== undefined || args.groupPeers !== undefined) {
+    if (w || args.peers !== undefined || args.groupPeers !== undefined || args.workerName !== undefined) {
       if (!this.db.isWorker(id)) return false;
+      if (typeof args.workerName === "string") this.db.setWorkerName(id, args.workerName);
       if (args.peers !== undefined) {
         this.db.replacePeers(id, args.peers);
         this.workerRevisions.set(id, ++this.revision);

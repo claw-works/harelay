@@ -20,6 +20,9 @@ export class Admission {
       PRAGMA journal_mode = WAL;
       PRAGMA foreign_keys = ON;
       CREATE TABLE IF NOT EXISTS workers (id TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS worker_names (
+        id TEXT PRIMARY KEY REFERENCES workers(id) ON DELETE CASCADE, name TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS peers (
         worker TEXT REFERENCES workers(id) ON DELETE CASCADE, client TEXT NOT NULL,
         PRIMARY KEY(worker, client)
@@ -78,7 +81,16 @@ export class Admission {
       for (const client of peers) this.db.run("INSERT OR IGNORE INTO peers VALUES (?, ?)", [id, client]);
     }).immediate();
   }
-  workers() { return this.db.query<{ id: string }, []>("SELECT id FROM workers ORDER BY id").all(); }
+  setWorkerName(id: string, input: string) {
+    // A worker-supplied display name must fit on one terminal line.
+    const name = Array.from(input.replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, " ").trim()).slice(0, 80).join("");
+    if (name) this.db.run(`INSERT INTO worker_names(id,name) VALUES (?,?)
+      ON CONFLICT(id) DO UPDATE SET name=excluded.name WHERE name<>excluded.name`, [id, name]);
+  }
+  workers() {
+    return this.db.query<{ id: string; name: string | null }, []>(
+      "SELECT w.id, n.name FROM workers w LEFT JOIN worker_names n ON n.id=w.id ORDER BY w.id").all();
+  }
   revoke(id: string) {
     return this.db.transaction(() => {
       const changed = this.db.run("DELETE FROM workers WHERE id = ?", [id]).changes;

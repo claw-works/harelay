@@ -63,7 +63,7 @@ switch (cmd) {
     if (cfg.relay !== prev.relay) delete cfg.privateRelay;
     const code = flag("code");
     if (relayFlag || code !== undefined || cfg.privateRelay) {
-      const privateMode = await syncAdmission(home, cfg.relay, identity, code, code !== undefined || !!cfg.privateRelay)
+      const privateMode = await syncAdmission(home, cfg.relay, identity, { code, workerName: cfg.name, requirePrivate: code !== undefined || !!cfg.privateRelay })
         .catch(e => die(e.message, 1));
       if (privateMode) cfg.privateRelay = true;
     }
